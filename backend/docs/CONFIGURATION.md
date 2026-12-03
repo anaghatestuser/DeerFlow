@@ -1732,6 +1732,17 @@ reclaim its warm VM on the next acquire; different threads cannot share a VM.
 evicted; active VMs continue and the provider may temporarily exceed the cap if
 all boxes are active.
 
+For AIO sandboxes, `sandbox.auto_restart` defaults to `true`. DeerFlow checks
+cached containers before reuse on acquire or the next tool call. A confirmed
+failure triggers a replacement through the normal ownership checks. The
+Kubernetes provisioner reports when the sandbox container is crash-looping.
+An indeterminate Kubernetes status keeps the cached sandbox.
+
+Set `sandbox.auto_restart` to `false` to skip liveness-based replacement.
+Configured Docker network restrictions are still checked before reuse.
+Restart the Gateway to apply a change. A command already in progress can fail
+when its sandbox crashes. The next tool call can acquire a replacement.
+
 **Docker Execution with Kubernetes** (runs sandbox code in Kubernetes pods via provisioner service):
 
 This mode runs each sandbox in an isolated Kubernetes Pod on your **host machine's cluster**. Requires Docker Desktop K8s, OrbStack, or similar local K8s setup.
