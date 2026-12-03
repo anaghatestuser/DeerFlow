@@ -17,7 +17,7 @@ from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.command_scope import COMMAND_OWNER_ENV, CommandScopeCancelled, command_lock, current_command_scope
 from deerflow.sandbox.download import DEFAULT_DOWNLOAD_LIMIT as _MAX_DOWNLOAD_SIZE
 from deerflow.sandbox.download import download_limit, read_download_stream
-from deerflow.sandbox.read_file_contract import slice_file_lines
+from deerflow.sandbox.read_file_contract import confirmed_file_text, slice_file_lines
 from deerflow.sandbox.remote_list_dir import parse_remote_find_output, parse_remote_list_dir_output, remote_list_dir_command
 from deerflow.sandbox.sandbox import Sandbox, _validate_extra_env
 from deerflow.sandbox.search import (
@@ -1282,9 +1282,9 @@ class AioSandbox(Sandbox):
         except Exception as e:
             logger.error(f"Failed to read file in sandbox: {e}")
             return f"Error: {e}"
-        if start_line is None and end_line is None:
-            return content
-        return slice_file_lines(content, start_line, end_line)
+        if start_line is not None or end_line is not None:
+            content = slice_file_lines(content, start_line, end_line)
+        return confirmed_file_text(content)
 
     def download_file(self, path: str, *, max_bytes: int | None = None) -> bytes:
         """Download file bytes from the sandbox.

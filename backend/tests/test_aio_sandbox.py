@@ -3423,6 +3423,22 @@ def test_read_file_success_returns_content(aio_files):
     assert routes.routes == ["/v1/file/download"]
 
 
+def test_read_file_distinguishes_error_prefixed_content_from_download_failure(aio_files):
+    from deerflow.sandbox.read_file_contract import is_read_error_text
+
+    sandbox, routes = aio_files
+    path = "/workspace/log.txt"
+    routes.files[path] = b"Error: first entry\r\nError: second entry\r\n"
+    full = sandbox.read_file(path)
+    ranged = sandbox.read_file(path, start_line=2, end_line=2)
+
+    assert full == "Error: first entry\r\nError: second entry\r\n"
+    assert ranged == "Error: second entry"
+    assert not is_read_error_text(full)
+    assert not is_read_error_text(ranged)
+    assert is_read_error_text(sandbox.read_file("/workspace/absent.txt"))
+
+
 def test_read_file_unexpected_error_still_logged(aio_files, caplog):
     """Other failures keep the error log and the generic error string; only
     a missing file is downgraded to debug."""
