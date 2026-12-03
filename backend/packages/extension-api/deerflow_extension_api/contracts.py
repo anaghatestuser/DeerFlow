@@ -1,8 +1,8 @@
 """The extension contracts and their data types.
 
 Compatibility rules enforced throughout this module:
-  * every Protocol method carries a default implementation, so adding a method
-    later stays additive for already-released extensions;
+  * Protocol method defaults help subclasses, but new capabilities use their
+    own protocols to preserve existing structural implementations;
   * every optional dataclass field carries a default, so adding a field stays
     additive.
 """
@@ -257,6 +257,7 @@ class ExtensionRuntimeDeps:
     # expiry/revocation stay the extension's contract via the validator. None on
     # hosts without the delegated-restore capability.
     agent_runs_restore: Any | None = None
+    multi_process: bool = False
 
 
 class ExtensionService(Protocol):
@@ -274,8 +275,8 @@ class ExtensionService(Protocol):
 class ExtensionRegistry(Protocol):
     """The write-only registration surface handed to ``install()``.
 
-    Structural and minimal on purpose. Every method has a default so additive
-    contract releases remain compatible with older registry implementations.
+    Structural and minimal on purpose. Keep optional capabilities in separate
+    protocols so older registries still satisfy this contract.
     The host's concrete registry additionally carries host-only machinery
     (attribution, positional rollback, build) that is deliberately absent here.
     """

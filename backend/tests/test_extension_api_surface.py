@@ -48,6 +48,10 @@ def test_every_contract_kind_added_for_the_0_2_series_is_exported():
         "AgentAssemblyObserver",
         "CompactionEvent",
         "ContentKind",
+        "ModelInvocationDrain",
+        "SignedWebhook",
+        "SignedWebhookRegistry",
+        "SignedWebhookResponse",
         "ContextCompactionObserver",
         "ExtensionPrincipal",
         "MessageProvenance",
@@ -79,3 +83,19 @@ def test_registry_protocol_declares_every_registration_method():
         "plugin",
     ):
         assert hasattr(ExtensionRegistry, method), f"ExtensionRegistry must declare {method}()"
+
+
+def test_signed_webhooks_are_an_optional_registry_capability():
+    from deerflow_extension_api import ExtensionRegistry, SignedWebhookRegistry
+
+    from deerflow.extensions.registry import ExtensionRegistry as HostRegistry
+
+    class LegacyRegistry(ExtensionRegistry):
+        pass
+
+    host = HostRegistry()
+    assert isinstance(host, ExtensionRegistry)
+    assert isinstance(host, SignedWebhookRegistry)
+    legacy_host = LegacyRegistry()
+    assert isinstance(legacy_host, ExtensionRegistry)
+    assert not isinstance(legacy_host, SignedWebhookRegistry)

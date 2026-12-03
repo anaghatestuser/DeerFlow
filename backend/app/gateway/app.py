@@ -1354,9 +1354,11 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # runs at import time, and lifespan still performs strict config loading
     # before serving.
     try:
-        configured_plugins = get_app_config().plugins
+        extension_config = get_app_config()
+        configured_plugins = extension_config.plugins
     except FileNotFoundError:
         logger.debug("config.yaml not found while constructing Gateway app; loading no extensions for this app instance")
+        extension_config = None
         configured_plugins = []
 
     try:
@@ -1540,9 +1542,11 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     # registration order, so every host route (including conditional routes
     # and /health) keeps precedence. Definite shadows are rejected with an
     # attributed diagnostic while unrelated extension routers still mount.
-    from deerflow.extensions.gateway import include_contributed_routers
+    from deerflow.extensions.gateway import include_contributed_routers, include_contributed_signed_webhooks
 
     record_runtime_diagnostics(include_contributed_routers(app, loaded_extensions))
+    if loaded_extensions.signed_webhooks:
+        record_runtime_diagnostics(include_contributed_signed_webhooks(app, loaded_extensions, multi_process=multi_process_deployment(extension_config)))
 
     return app
 

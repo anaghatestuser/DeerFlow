@@ -49,6 +49,7 @@ from deerflow_extension_api.contracts import (
 )
 from deerflow_extension_api.host_capabilities import HostCapabilityError
 from deerflow_extension_api.model_invocation import (
+    ModelInvocationDrain,
     ModelInvocationError,
     ModelInvocationFailed,
     ModelInvocationRequest,
@@ -101,10 +102,11 @@ from deerflow_extension_api.runtime_bridge import (
 from deerflow_extension_api.settings import SettingsField
 from deerflow_extension_api.skill_mutations import AssessmentRef, AssetRevision, BundleFile, HostCheckResult, MutationCapabilities, Operation, Proposal, ProposalBundle, SkillMutationService, SkillRevisionView
 from deerflow_extension_api.state import ExtensionData
+from deerflow_extension_api.webhooks import SignedWebhook, SignedWebhookRegistry, SignedWebhookResponse
 
 #: Contract version. Before 1.0, minors may break and patches are additive.
 #: From 1.0 on, bump the major for breaking changes.
-API_VERSION = "0.2.13"
+API_VERSION = "0.2.14"
 
 __all__ = [
     "AGENT_RUNS_CONTEXT_KEY",
@@ -115,6 +117,7 @@ __all__ = [
     "ExecutionFence",
     "require_agent_runs",
     "resolve_agent_runs",
+    "ModelInvocationDrain",
     "ModelInvocationError",
     "ModelInvocationFailed",
     "ModelInvocationRequest",
@@ -122,6 +125,9 @@ __all__ = [
     "ModelInvocationUnauthorized",
     "ModelInvocationUnavailable",
     "ModelInvoker",
+    "SignedWebhook",
+    "SignedWebhookRegistry",
+    "SignedWebhookResponse",
     "ModelMessage",
     "ModelOutputValidationError",
     "ModelUsage",
