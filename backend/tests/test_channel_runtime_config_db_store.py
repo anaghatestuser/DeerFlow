@@ -11,6 +11,7 @@ closes.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
+from support.symlinks import symlink_or_skip
 
 from app.channels.runtime_config_store import (
     RUNTIME_CHANNEL_DISABLED_FLAG,
@@ -30,10 +32,13 @@ from app.channels.runtime_config_store import (
     SqlChannelRuntimeConfigStore,
     resolve_runtime_config_store,
 )
+from app.channels.service import ChannelService, _prepare_runtime_config
+from deerflow.config import paths
 from deerflow.config.app_config import AppConfig
 from deerflow.config.credentials_key import CredentialsCipher
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_runtime_configs import ChannelRuntimeConfigRow, SqlChannelRuntimeConfigRepository
+from deerflow.persistence.engine import close_engine, init_engine_from_config
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 
 SLACK = {"enabled": True, "bot_token": "xoxb-secret-token", "app_token": "xapp-secret-token"}
@@ -225,6 +230,63 @@ def test_replicas_importing_the_same_file_neither_duplicate_nor_fail(session_fac
     assert _store(session_factory, cipher=cipher).versions() == {"slack": 1}
 
 
+def test_import_removes_the_plaintext_target_of_a_symlink(session_factory, tmp_path):
+    from support.symlinks import symlink_or_skip
+
+    from app.channels.runtime_config_store import ChannelRuntimeConfigStore
+
+    configured = tmp_path / "runtime-config.json"
+    target = tmp_path / "current.json"
+    symlink_or_skip(configured, target)
+    config = {"enabled": True, "bot_token": "fixture-token"}
+    ChannelRuntimeConfigStore(configured).set_provider_config("telegram", config)
+    assert target.is_file()
+
+    store = _store(session_factory, cipher=_cipher(), legacy_path=configured)
+    assert store.import_legacy_json() == 1
+    assert store.get_provider_config("telegram") == config
+    assert configured.is_symlink()
+    assert not target.exists()
+    assert store.import_legacy_json() == 0
+
+
+@pytest.mark.parametrize("import_to_sql", [False, True], ids=["json-startup", "sql-import"])
+def test_symlinked_legacy_store_cleans_both_credential_staging_locations(session_factory, tmp_path, import_to_sql):
+    import os
+    import time
+
+    from support.symlinks import symlink_or_skip
+
+    from app.channels.credential_staging import credential_staging_prefix
+    from app.channels.runtime_config_store import ChannelRuntimeConfigStore
+
+    configured = tmp_path / "runtime-config.json"
+    target = tmp_path / "active" / "current.json"
+    target.parent.mkdir()
+    _write_legacy(target, {"telegram": {"enabled": True, "bot_token": "fixture-token"}})
+    symlink_or_skip(configured, target)
+    expected_removed = []
+    expected_preserved = []
+    stale = time.time() - 48 * 60 * 60
+    for path in (configured, target):
+        prefix = credential_staging_prefix(path)
+        orphan = path.with_name(f"{prefix}orphan.tmp")
+        orphan.write_bytes(path.read_bytes())
+        os.utime(orphan, (stale, stale))
+        expected_removed.append(orphan)
+        fresh = path.with_name(f"{prefix}fresh.tmp")
+        fresh.write_bytes(path.read_bytes())
+        expected_preserved.append(fresh)
+
+    if import_to_sql:
+        assert _store(session_factory, cipher=_cipher(), legacy_path=configured).import_legacy_json() == 1
+    else:
+        assert ChannelRuntimeConfigStore(configured).get_provider_config("telegram")["bot_token"] == "fixture-token"
+
+    assert all(path.is_file() for path in expected_preserved)
+    assert not any(path.exists() for path in expected_removed)
+
+
 def test_a_corrupt_legacy_file_is_kept(session_factory, tmp_path):
     legacy = tmp_path / "runtime-config.json"
     legacy.write_text("{not json", encoding="utf-8")
@@ -269,6 +331,64 @@ def test_import_skips_malformed_entries(session_factory, tmp_path):
 def test_no_legacy_file_is_a_no_op(session_factory, tmp_path):
     assert _store(session_factory, cipher=_cipher(), legacy_path=tmp_path / "missing.json").import_legacy_json() == 0
     assert _store(session_factory, cipher=_cipher()).import_legacy_json() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_kind", ["loop", "directory", "missing", "file", "symlink"])
+async def test_channel_preparation_preserves_sql_config_during_legacy_import(tmp_path, monkeypatch, caplog, legacy_kind):
+    monkeypatch.setattr(paths, "_paths", paths.Paths(base_dir=tmp_path / "home"))
+    app_config = _app_config(tmp_path, "sqlite")
+    app_config.channel_connections.enabled = True
+    app_config.channel_connections.slack.enabled = True
+    app_config.channel_connections.telegram.enabled = True
+    legacy = tmp_path / "home" / "channels" / "runtime-config.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    target = legacy.with_name("target.json")
+    telegram = {"enabled": True, "bot_token": "fixture-telegram"}
+    if legacy_kind == "loop":
+        symlink_or_skip(legacy, target)
+        symlink_or_skip(target, legacy)
+    elif legacy_kind == "directory":
+        legacy.mkdir()
+    elif legacy_kind == "file":
+        _write_legacy(legacy, {"telegram": telegram})
+    elif legacy_kind == "symlink":
+        _write_legacy(target, {"telegram": telegram})
+        symlink_or_skip(legacy, target)
+
+    cipher = _cipher()
+    await init_engine_from_config(app_config.database)
+    try:
+        store = resolve_runtime_config_store(app_config, cipher=cipher)
+        store.set_provider_config("slack", SLACK)
+        channels_config = {}
+        prepared = await asyncio.to_thread(_prepare_runtime_config, channels_config, app_config, credentials_cipher=cipher)
+        assert channels_config["slack"]["bot_token"] == SLACK["bot_token"]
+        expected = {"slack": SLACK}
+        versions = {"slack": 1}
+        if legacy_kind in {"file", "symlink"}:
+            expected["telegram"] = telegram
+            versions["telegram"] = 1
+            assert channels_config["telegram"]["bot_token"] == telegram["bot_token"]
+        assert prepared.load_all() == expected
+        service = await asyncio.to_thread(ChannelService.from_app_config, app_config, credentials_cipher=cipher)
+        assert service._runtime_config_store.load_all() == expected
+        assert service._runtime_config_store.versions() == versions
+        if legacy_kind in {"loop", "symlink"}:
+            assert legacy.is_symlink() and legacy.readlink() == target
+        if legacy_kind == "loop":
+            assert target.is_symlink() and target.readlink() == legacy
+        elif legacy_kind == "directory":
+            assert legacy.is_dir()
+        else:
+            assert not legacy.exists() and not target.exists()
+        warnings = [record.getMessage() for record in caplog.records if record.name == "app.channels.runtime_config_store" and record.levelno >= logging.WARNING]
+        if legacy_kind in {"loop", "directory"}:
+            assert any(str(legacy) in message and "skipping the import" in message for message in warnings)
+        else:
+            assert not warnings
+    finally:
+        await close_engine()
 
 
 # -- selection -------------------------------------------------------------
