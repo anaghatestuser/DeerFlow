@@ -354,6 +354,7 @@ def test_agent_exposes_only_query_on_single_search_tool() -> None:
 
 def test_tool_assembly_hides_credentials_without_network_io(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lightrag_tools, "_build_client", lambda settings: pytest.fail("tool assembly must not perform network IO"))
+    # LINEAJE BUILD-TIME VIOLATION AI_DAT_SEC_001: a secret is hardcoded here. Remove it from source, load it from a secret manager or environment variable, and rotate the exposed credential.
     tool_config = ToolConfig(
         name="knowledge_search",
         group="knowledge",

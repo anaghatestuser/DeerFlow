@@ -402,6 +402,7 @@ def test_internal_make_lead_agent_builds_model_whose_profile_sets_reasoning_effo
     """The regular lead-agent build forwards ``reasoning_effort`` even when it is
     None, so the real factory must merge it with a profile-level value instead of
     handing the constructor the keyword twice (which raised ``TypeError``)."""
+    # LINEAJE BUILD-TIME VIOLATION AI_DAT_SEC_001: a secret is hardcoded here. Remove it from source, load it from a secret manager or environment variable, and rotate the exposed credential.
     model = ModelConfig(
         name="effort-model",
         display_name="effort-model",
