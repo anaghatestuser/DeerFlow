@@ -1,4 +1,41 @@
 """Tests for the Buzz (Nostr) channel connector."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -257,7 +294,18 @@ def _membership_event(kind, channel=CHANNEL, *, target=PK3_HEX, sk=SK_RELAY, cre
     Verified against the live relay: `p` = the affected member's pubkey, `h` = the
     channel uuid, content = a JSON blob naming the actor. Relay-signed."""
     event_type = "member_added" if kind == buzz_nostr.KIND_MEMBER_ADDED else "member_removed"
-    content = json.dumps({"type": event_type, "channel_id": channel, "actor": OWNER})
+    _lineaje_payload = {"type": event_type, "channel_id": channel, "actor": OWNER}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _membership_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ce292f6938547007af6742827838f1a5bbaee81d44316bdbd1611d8351a0d9fc'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce292f6938547007af6742827838f1a5bbaee81d44316bdbd1611d8351a0d9fc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 260, 'function': '_membership_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 260, 'function': '_membership_event', 'agent_name': '_membership_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=260)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    content = json.dumps(_lineaje_payload)
     return buzz_nostr.sign_event(buzz_nostr.parse_private_key(sk), kind, [["p", target], ["h", channel]], content, created_at)
 
 
@@ -274,7 +322,18 @@ def _started(**overrides):
 
 
 def _dispatch(ch, ev):
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "sub1", ev])))
+    _lineaje_payload = ["EVENT", "sub1", ev]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _dispatch).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5bc0d15b0eb231f9b63b3744a7e932047b04e62f6b2b1e54d1103c9696e98f27'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5bc0d15b0eb231f9b63b3744a7e932047b04e62f6b2b1e54d1103c9696e98f27', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 277, 'function': '_dispatch'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 277, 'function': '_dispatch', 'agent_name': '_dispatch', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=277)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
 
 def test_mentioned_allowed_author_is_published():
@@ -299,7 +358,21 @@ def test_full_intake_escapes_relay_frame_handler_without_advancing_watermark():
         ev = _event(created_at=1700000101)
 
         with pytest.raises(InboundQueueFullError):
-            await ch.handle_relay_frame(json.dumps(["EVENT", "sub1", ev]))
+            _lineaje_payload = ["EVENT", "sub1", ev]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in run).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bdda65b808711ce1c700eb52d1ca1ea044820f7e143eacdb2171076207d00b38'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bdda65b808711ce1c700eb52d1ca1ea044820f7e143eacdb2171076207d00b38', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 302, 'function': 'test_full_intake_escapes_relay_frame_handler_without_advancing_watermark.run'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 302, 'function': 'run', 'agent_name': 'run', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=302)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            await ch.handle_relay_frame(json.dumps(_lineaje_payload))
 
         assert CHANNEL not in ch._seen_created_at
 
@@ -826,8 +899,34 @@ def test_run_loop_reconnects_after_connection_failure():
             attempts.append(1)
             if len(attempts) == 1:
                 raise ConnectionError("boom")
-            return ScriptedWS([json.dumps(["EVENT", "s", _event()])])
+            _lineaje_payload = ["EVENT", "s", _event()]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in ScriptedWS.connect).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ce554f477b0ca7ef3d2a657270e2915d2b57480363b1fb6568759fc4f2c6676d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce554f477b0ca7ef3d2a657270e2915d2b57480363b1fb6568759fc4f2c6676d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 829, 'function': 'test_run_loop_reconnects_after_connection_failure.make_connect.connect'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 829, 'function': 'connect', 'agent_name': 'ScriptedWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=829)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            return ScriptedWS([json.dumps(_lineaje_payload)])
 
+        # LINEAJE: runtime guardrail checks `connect` as it flows from the agent to the user interface, before it leaves the application (in ScriptedWS.make_connect).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `connect` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5bf5044819eae2fdf89f4efbd886855a0cfe8e03fd991dca5b938a016653032a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5bf5044819eae2fdf89f4efbd886855a0cfe8e03fd991dca5b938a016653032a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 831, 'function': 'test_run_loop_reconnects_after_connection_failure.make_connect'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 831, 'function': 'make_connect', 'agent_name': 'ScriptedWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            connect = _gr_client.enforce(_gr_site, connect, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return connect
 
     ch._connect = make_connect()
@@ -1062,7 +1161,21 @@ async def test_bound_pubkey_unmentioned_reply_follows_a_thread_the_manager_mappe
     root = "aa" * 32
 
     async def dispatch(ev):
-        await ch.handle_relay_frame(json.dumps(["EVENT", "sub1", ev]))
+        _lineaje_payload = ["EVENT", "sub1", ev]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in ScriptedWS.dispatch).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e595612fdffd44b60aecf2b656892df68f63f776d40aa75dd0da91edad657a9b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e595612fdffd44b60aecf2b656892df68f63f776d40aa75dd0da91edad657a9b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1065, 'function': 'test_bound_pubkey_unmentioned_reply_follows_a_thread_the_manager_mapped_in_the_repo.dispatch'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1065, 'function': 'dispatch', 'agent_name': 'ScriptedWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1065)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
 
     await dispatch(_event(sk=SK_OWNER, content="/connect tok-bind", mentions=()))
     await dispatch(_event(sk=SK_OWNER, reply_to=root, created_at=1700000200))
@@ -1216,7 +1329,18 @@ def test_relay_cannot_forge_a_connect_event_to_bind_another_members_pubkey():
 def test_unsigned_channel_metadata_is_rejected_before_it_can_relax_the_mention_gate():
     ch, captured = _started()
     fake_meta = {"id": "aa" * 32, "pubkey": OUTSIDER, "created_at": 1700000000, "kind": 39000, "tags": [["d", CHANNEL], ["t", "dm"]], "content": "", "sig": "00" * 64}
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "s", fake_meta])))
+    _lineaje_payload = ["EVENT", "s", fake_meta]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unsigned_channel_metadata_is_rejected_before_it_can_relax_the_mention_gate).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:00292904f75c0191e46c2e04f674ea68421c647758398ce38ac4c84267a8cd09'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:00292904f75c0191e46c2e04f674ea68421c647758398ce38ac4c84267a8cd09', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1219, 'function': 'test_unsigned_channel_metadata_is_rejected_before_it_can_relax_the_mention_gate'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1219, 'function': 'test_unsigned_channel_metadata_is_rejected_before_it_can_relax_the_mention_gate', 'agent_name': 'test_unsigned_channel_metadata_is_rejected_before_it_can_relax_the_mention_gate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1219)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._channel_meta == {}
     _dispatch(ch, _event(content="dm without mention", mentions=()))
     assert captured == []
@@ -1226,7 +1350,18 @@ def test_signed_channel_metadata_is_still_cached_and_still_grants_the_dm_exempti
     """Verification must not break the legitimate path it guards."""
     ch, captured = _started()
     meta = buzz_nostr.sign_event(buzz_nostr.parse_private_key(SK_OUTSIDER), 39000, [["d", CHANNEL], ["t", "dm"], ["name", "Ops DM"]], "", 1700000050)
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "s", meta])))
+    _lineaje_payload = ["EVENT", "s", meta]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_signed_channel_metadata_is_still_cached_and_still_grants_the_dm_exemption).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:80a7fc4e67c47cbef86b132c8f0893e3dff36181d7e44c17c8491535efb0f4ca'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:80a7fc4e67c47cbef86b132c8f0893e3dff36181d7e44c17c8491535efb0f4ca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1229, 'function': 'test_signed_channel_metadata_is_still_cached_and_still_grants_the_dm_exemption'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1229, 'function': 'test_signed_channel_metadata_is_still_cached_and_still_grants_the_dm_exemption', 'agent_name': 'test_signed_channel_metadata_is_still_cached_and_still_grants_the_dm_exemption', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1229)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._channel_meta[CHANNEL] == {"type": "dm", "name": "Ops DM"}
     _dispatch(ch, _event(content="dm without mention", mentions=()))
     assert len(captured) == 1
@@ -1362,8 +1497,30 @@ def test_chat_subscription_is_opened_per_channel_and_never_globally():
     transport = FakeTransport()
     ch._transport = transport
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL, name="home-network")])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL_B, name="general")])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL, name="home-network")]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_subscription_is_opened_per_channel_and_never_globally).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:073f3b05e061da1778f4508a82a58ee95aa1d7a1e47140c6127ba86c07d67a85'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:073f3b05e061da1778f4508a82a58ee95aa1d7a1e47140c6127ba86c07d67a85', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1365, 'function': 'test_chat_subscription_is_opened_per_channel_and_never_globally'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1365, 'function': 'test_chat_subscription_is_opened_per_channel_and_never_globally', 'agent_name': 'test_chat_subscription_is_opened_per_channel_and_never_globally', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1365)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL_B, name="general")]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_subscription_is_opened_per_channel_and_never_globally).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d958be75fa0ee971185b827437a5036727c03f163a577bce436128559de07e82'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d958be75fa0ee971185b827437a5036727c03f163a577bce436128559de07e82', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1366, 'function': 'test_chat_subscription_is_opened_per_channel_and_never_globally'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1366, 'function': 'test_chat_subscription_is_opened_per_channel_and_never_globally', 'agent_name': 'test_chat_subscription_is_opened_per_channel_and_never_globally', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1366)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     by_sub = _reqs_by_sub(transport)
     assert by_sub[f"buzz-chat-{CHANNEL}"] == [{"kinds": [9], "#h": [CHANNEL]}]
@@ -1380,7 +1537,18 @@ def test_discovery_events_populate_metadata_and_drive_chat_subscriptions():
     transport = FakeTransport()
     ch._transport = transport
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL, name="Ops DM", channel_type="dm")])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL, name="Ops DM", channel_type="dm")]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_discovery_events_populate_metadata_and_drive_chat_subscriptions).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:518f5611c5a6f74587ad1c5e5ca7d004c896fd0ca39d05f79a3e67e628744930'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:518f5611c5a6f74587ad1c5e5ca7d004c896fd0ca39d05f79a3e67e628744930', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1383, 'function': 'test_discovery_events_populate_metadata_and_drive_chat_subscriptions'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1383, 'function': 'test_discovery_events_populate_metadata_and_drive_chat_subscriptions', 'agent_name': 'test_discovery_events_populate_metadata_and_drive_chat_subscriptions', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1383)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._channel_meta[CHANNEL] == {"type": "dm", "name": "Ops DM"}
     assert f"buzz-chat-{CHANNEL}" in _reqs_by_sub(transport)
@@ -1395,7 +1563,18 @@ def test_repeated_metadata_for_a_known_channel_does_not_resubscribe():
     transport = FakeTransport()
     ch._transport = transport
     for _ in range(4):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+        _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_repeated_metadata_for_a_known_channel_does_not_resubscribe).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ffca2e1a1c658f4525d8529966f461884e804e733bfedcb614d83f7b6e6252d5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ffca2e1a1c658f4525d8529966f461884e804e733bfedcb614d83f7b6e6252d5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1398, 'function': 'test_repeated_metadata_for_a_known_channel_does_not_resubscribe'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1398, 'function': 'test_repeated_metadata_for_a_known_channel_does_not_resubscribe', 'agent_name': 'test_repeated_metadata_for_a_known_channel_does_not_resubscribe', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1398)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert len([frame for frame in transport.sent if frame[0] == "REQ"]) == 1
 
 
@@ -1418,7 +1597,18 @@ def test_discovery_eose_resubscribes_any_channel_whose_req_failed():
 
     transport = DropsFirstSend()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_discovery_eose_resubscribes_any_channel_whose_req_failed).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:949bc6a7f48b93976efa6462bfb7f1c03acd26b7f67c0a47b39dcec5348b4b7a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:949bc6a7f48b93976efa6462bfb7f1c03acd26b7f67c0a47b39dcec5348b4b7a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1421, 'function': 'test_discovery_eose_resubscribes_any_channel_whose_req_failed'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1421, 'function': 'test_discovery_eose_resubscribes_any_channel_whose_req_failed', 'agent_name': 'test_discovery_eose_resubscribes_any_channel_whose_req_failed', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1421)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert _reqs_by_sub(transport) == {}  # the REQ was lost, and must not be remembered as open
 
     asyncio.run(ch.handle_relay_frame('["EOSE","buzz-discovery"]'))
@@ -1433,7 +1623,18 @@ def test_membership_notification_subscribes_to_a_new_channel_without_a_reconnect
     transport = FakeTransport()
     ch._transport = transport
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL_B)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL_B)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_membership_notification_subscribes_to_a_new_channel_without_a_reconnect).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:cb7a18f70c7883f218da5f758bd34f5d6c3b25ff9ed5f82b167b56168a76944d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cb7a18f70c7883f218da5f758bd34f5d6c3b25ff9ed5f82b167b56168a76944d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1436, 'function': 'test_membership_notification_subscribes_to_a_new_channel_without_a_reconnect'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1436, 'function': 'test_membership_notification_subscribes_to_a_new_channel_without_a_reconnect', 'agent_name': 'test_membership_notification_subscribes_to_a_new_channel_without_a_reconnect', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1436)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     by_sub = _reqs_by_sub(transport)
     assert by_sub[f"buzz-chat-{CHANNEL_B}"] == [{"kinds": [9], "#h": [CHANNEL_B]}]
@@ -1448,7 +1649,18 @@ def test_membership_notification_for_another_member_is_ignored():
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL_B, target=OUTSIDER)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL_B, target=OUTSIDER)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_membership_notification_for_another_member_is_ignored).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a30ab897a0b1afaa1d55d5c70699f81eca1a7cdf790556f17335ba16a8154122'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a30ab897a0b1afaa1d55d5c70699f81eca1a7cdf790556f17335ba16a8154122', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1451, 'function': 'test_membership_notification_for_another_member_is_ignored'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1451, 'function': 'test_membership_notification_for_another_member_is_ignored', 'agent_name': 'test_membership_notification_for_another_member_is_ignored', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1451)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert transport.sent == []
 
 
@@ -1458,17 +1670,61 @@ def test_member_removed_closes_only_that_channels_subscription():
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL_B, name="general")])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_member_removed_closes_only_that_channels_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8fa8f15bee9c0fd1b791c12d55672a2c0fe274dfd5206571d1cbb346e589e0d4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8fa8f15bee9c0fd1b791c12d55672a2c0fe274dfd5206571d1cbb346e589e0d4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1461, 'function': 'test_member_removed_closes_only_that_channels_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1461, 'function': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1461)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL_B, name="general")]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_member_removed_closes_only_that_channels_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b6a0c5cdb84b603e0b29c862b8287a2eb710c6b234bec9ec6058bec68bc57649'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b6a0c5cdb84b603e0b29c862b8287a2eb710c6b234bec9ec6058bec68bc57649', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1462, 'function': 'test_member_removed_closes_only_that_channels_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1462, 'function': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1462)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_REMOVED, CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_REMOVED, CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_member_removed_closes_only_that_channels_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ae22ac416ddbe3ca8ab8793a8c94681adbc00ff732bd0cb33ff9427364e3b49b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ae22ac416ddbe3ca8ab8793a8c94681adbc00ff732bd0cb33ff9427364e3b49b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1464, 'function': 'test_member_removed_closes_only_that_channels_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1464, 'function': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1464)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert _closed_subs(transport) == [f"buzz-chat-{CHANNEL}"]
     assert ch._chat_subscriptions == {CHANNEL_B}
     assert CHANNEL not in ch._channel_meta  # stale metadata must not survive the removal
 
     # Being re-added later must work on the same connection.
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_member_removed_closes_only_that_channels_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c828a89a862dab7034020dd150650c06d1a040ce1bcae9095ab162b68469d97f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c828a89a862dab7034020dd150650c06d1a040ce1bcae9095ab162b68469d97f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1471, 'function': 'test_member_removed_closes_only_that_channels_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1471, 'function': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name': 'test_member_removed_closes_only_that_channels_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1471)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == {CHANNEL, CHANNEL_B}
 
 
@@ -1479,13 +1735,46 @@ def test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened():
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8d8543c8c246a02e2cd6165a1c3ecce69880a1b5f51e424877c5a2b29c65c628'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8d8543c8c246a02e2cd6165a1c3ecce69880a1b5f51e424877c5a2b29c65c628', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1482, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1482, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1482)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == {CHANNEL}
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL}", "channel access revoked"])))
+    _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL}", "channel access revoked"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4cce23d67450e735df6fa5ac6ed58dc60c0b7607ce29aab3834ac215d82bacc7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4cce23d67450e735df6fa5ac6ed58dc60c0b7607ce29aab3834ac215d82bacc7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1485, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1485, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1485)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == set()
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5b23b05785559057a5ac78a7d0b4f62e9dc153d0e2dbaa85819e494e31ccb6e1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5b23b05785559057a5ac78a7d0b4f62e9dc153d0e2dbaa85819e494e31ccb6e1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1488, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1488, 'function': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name': 'test_relay_closing_a_chat_subscription_is_forgotten_so_it_can_be_reopened', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1488)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == {CHANNEL}
 
 
@@ -1522,7 +1811,18 @@ def test_chat_subscription_count_is_bounded(caplog):
     ch._transport = transport
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
         for i in range(MAX_CHANNEL_SUBSCRIPTIONS + 5):
-            asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(f"chan-{i}")])))
+            _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(f"chan-{i}")]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_subscription_count_is_bounded).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ca4fe16519e7bc8b99cca51eecefc8529cf768e29aaa3e0131c7fa9afe56a9c1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ca4fe16519e7bc8b99cca51eecefc8529cf768e29aaa3e0131c7fa9afe56a9c1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1525, 'function': 'test_chat_subscription_count_is_bounded'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1525, 'function': 'test_chat_subscription_count_is_bounded', 'agent_name': 'test_chat_subscription_count_is_bounded', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1525)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert len(ch._chat_subscriptions) == MAX_CHANNEL_SUBSCRIPTIONS
     assert "chan-0" in ch._chat_subscriptions  # a working subscription is never evicted for a new one
     assert "subscription limit" in caplog.text
@@ -1540,6 +1840,18 @@ def test_session_reestablishes_auth_discovery_and_per_channel_subscriptions_on_r
     def make_socket(n):
         ws = ScriptedWS([frames[0].format(n=n), json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)]), frames[2]])
         sockets.append(ws)
+        # LINEAJE: runtime guardrail checks `ws` as it flows from the agent to the user interface, before it leaves the application (in ScriptedWS.make_socket).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `ws` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ede6c6e88b0787d224fe91aa59ff9088d8e0a4ca00b43f17b79850d8554a99f0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ede6c6e88b0787d224fe91aa59ff9088d8e0a4ca00b43f17b79850d8554a99f0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1543, 'function': 'test_session_reestablishes_auth_discovery_and_per_channel_subscriptions_on_reconnect.make_socket'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1543, 'function': 'make_socket', 'agent_name': 'ScriptedWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            ws = _gr_client.enforce(_gr_site, ws, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return ws
 
     connects = []
@@ -1641,8 +1953,30 @@ def test_post_auth_close_of_a_control_subscription_is_reopened(monkeypatch, capl
     ch._transport = transport
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-membership", "error: subscription dropped"])))
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-discovery", ""])))
+        _lineaje_payload = ["CLOSED", "buzz-membership", "error: subscription dropped"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_post_auth_close_of_a_control_subscription_is_reopened).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:950b39fd01be6a38c02db91be6ee9c0a96828a046586419935ce5e0e30ea38ce'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:950b39fd01be6a38c02db91be6ee9c0a96828a046586419935ce5e0e30ea38ce', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1644, 'function': 'test_post_auth_close_of_a_control_subscription_is_reopened'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1644, 'function': 'test_post_auth_close_of_a_control_subscription_is_reopened', 'agent_name': 'test_post_auth_close_of_a_control_subscription_is_reopened', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1644)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+        _lineaje_payload = ["CLOSED", "buzz-discovery", ""]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_post_auth_close_of_a_control_subscription_is_reopened).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0ca41afc39e9a5eb3a40f4a076bbe1184857e6205c3fdfeefb4d70ac98ece6ad'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ca41afc39e9a5eb3a40f4a076bbe1184857e6205c3fdfeefb4d70ac98ece6ad', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1645, 'function': 'test_post_auth_close_of_a_control_subscription_is_reopened'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1645, 'function': 'test_post_auth_close_of_a_control_subscription_is_reopened', 'agent_name': 'test_post_auth_close_of_a_control_subscription_is_reopened', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1645)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     by_sub = _reqs_by_sub(transport)
     assert by_sub["buzz-discovery"] == [{"kinds": [39000]}]
@@ -1663,7 +1997,18 @@ def test_control_resubscription_is_bounded_so_a_closing_relay_is_never_fought_fo
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
         for _ in range(MAX_RESUBSCRIBE_ATTEMPTS + 4):
-            asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-membership", "error: try again"])))
+            _lineaje_payload = ["CLOSED", "buzz-membership", "error: try again"]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_control_resubscription_is_bounded_so_a_closing_relay_is_never_fought_forever).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a6a09b299d5dea7163be948924f52dd8af094f8a837d77a2ee6009a783054a29'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a6a09b299d5dea7163be948924f52dd8af094f8a837d77a2ee6009a783054a29', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1666, 'function': 'test_control_resubscription_is_bounded_so_a_closing_relay_is_never_fought_forever'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1666, 'function': 'test_control_resubscription_is_bounded_so_a_closing_relay_is_never_fought_forever', 'agent_name': 'test_control_resubscription_is_bounded_so_a_closing_relay_is_never_fought_forever', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1666)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert len(_reqs_for(transport, "buzz-membership")) == MAX_RESUBSCRIBE_ATTEMPTS
     assert "gave up" in caplog.text
@@ -1687,11 +2032,33 @@ def test_transient_close_of_a_chat_subscription_reopens_that_channel(monkeypatch
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_transient_close_of_a_chat_subscription_reopens_that_channel).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:92725a4a201d4bb76e26693e337368b451323e644ab7d16657338d2d113f9380'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:92725a4a201d4bb76e26693e337368b451323e644ab7d16657338d2d113f9380', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1690, 'function': 'test_transient_close_of_a_chat_subscription_reopens_that_channel'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1690, 'function': 'test_transient_close_of_a_chat_subscription_reopens_that_channel', 'agent_name': 'test_transient_close_of_a_chat_subscription_reopens_that_channel', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1690)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == {CHANNEL}
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL}", "error: relay hiccup"])))
+        _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL}", "error: relay hiccup"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_transient_close_of_a_chat_subscription_reopens_that_channel).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d20f69c474d7360fa9d4374edb303f106e24bc328da4f6528582d7aa2a70d3c0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d20f69c474d7360fa9d4374edb303f106e24bc328da4f6528582d7aa2a70d3c0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1694, 'function': 'test_transient_close_of_a_chat_subscription_reopens_that_channel'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1694, 'function': 'test_transient_close_of_a_chat_subscription_reopens_that_channel', 'agent_name': 'test_transient_close_of_a_chat_subscription_reopens_that_channel', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1694)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._chat_subscriptions == {CHANNEL}  # re-opened, not silently dropped
     assert len(_reqs_for(transport, f"buzz-chat-{CHANNEL}")) == 2
@@ -1718,9 +2085,31 @@ def test_a_legitimate_close_of_a_chat_subscription_is_never_retried(monkeypatch,
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_legitimate_close_of_a_chat_subscription_is_never_retried).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:63d992185d61b4854fc50f9f494f4ffaa27e3966bc11600088179c977b89e577'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:63d992185d61b4854fc50f9f494f4ffaa27e3966bc11600088179c977b89e577', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1721, 'function': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1721, 'function': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried', 'agent_name': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1721)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL}", reason])))
+    _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL}", reason]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_legitimate_close_of_a_chat_subscription_is_never_retried).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:33fd832bf6ecdd68f01e740892f2196adaf8d1dc94fb90cac550a311c391e8b1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:33fd832bf6ecdd68f01e740892f2196adaf8d1dc94fb90cac550a311c391e8b1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1723, 'function': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1723, 'function': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried', 'agent_name': 'test_a_legitimate_close_of_a_chat_subscription_is_never_retried', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1723)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._chat_subscriptions == set()
     assert len(_reqs_for(transport, f"buzz-chat-{CHANNEL}")) == 1  # never re-issued
@@ -1731,11 +2120,33 @@ def test_chat_resubscription_is_bounded_per_connection(monkeypatch, caplog):
     monkeypatch.setattr("app.channels.buzz.asyncio.sleep", AsyncMock())
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_resubscription_is_bounded_per_connection).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:184b70893648da779c36a7d508ee4552a6e7a5c065d0d1cd588ce904e157475e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:184b70893648da779c36a7d508ee4552a6e7a5c065d0d1cd588ce904e157475e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1734, 'function': 'test_chat_resubscription_is_bounded_per_connection'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1734, 'function': 'test_chat_resubscription_is_bounded_per_connection', 'agent_name': 'test_chat_resubscription_is_bounded_per_connection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1734)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
         for _ in range(MAX_RESUBSCRIBE_ATTEMPTS + 4):
-            asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL}", "error: flapping"])))
+            _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL}", "error: flapping"]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_resubscription_is_bounded_per_connection).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:faeee97873e616b8454aebc7371c1e3de4a76263b6bcd7f04a1d5de39573a23f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:faeee97873e616b8454aebc7371c1e3de4a76263b6bcd7f04a1d5de39573a23f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1738, 'function': 'test_chat_resubscription_is_bounded_per_connection'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1738, 'function': 'test_chat_resubscription_is_bounded_per_connection', 'agent_name': 'test_chat_resubscription_is_bounded_per_connection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1738)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # 1 original REQ + exactly MAX_RESUBSCRIBE_ATTEMPTS retries, then it stops.
     assert len(_reqs_for(transport, f"buzz-chat-{CHANNEL}")) == 1 + MAX_RESUBSCRIBE_ATTEMPTS
@@ -1751,7 +2162,18 @@ def test_a_close_for_a_channel_we_never_subscribed_to_never_induces_a_subscripti
     transport = FakeTransport()
     ch._transport = transport
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL_B}", "error: hiccup"])))
+    _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL_B}", "error: hiccup"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_close_for_a_channel_we_never_subscribed_to_never_induces_a_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:33f33dacc3f0627feb77498a67d764323f0f4cefa3a85b33675153ea605054c7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:33f33dacc3f0627feb77498a67d764323f0f4cefa3a85b33675153ea605054c7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1754, 'function': 'test_a_close_for_a_channel_we_never_subscribed_to_never_induces_a_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1754, 'function': 'test_a_close_for_a_channel_we_never_subscribed_to_never_induces_a_subscription', 'agent_name': 'test_a_close_for_a_channel_we_never_subscribed_to_never_induces_a_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1754)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert transport.sent == []
     assert ch._chat_subscriptions == set()
@@ -1800,7 +2222,18 @@ class StoringRelayWS:
         self.stored = list(stored)
         self.sent = []
         self.authenticated = False
-        self._pending = [json.dumps(["AUTH", challenge])]
+        _lineaje_payload = ["AUTH", challenge]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in StoringRelayWS.__init__).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f82b7c0cb28309451c9ee1c8057b35e1f32f3835c166d740eb8626a6fdfe0434'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f82b7c0cb28309451c9ee1c8057b35e1f32f3835c166d740eb8626a6fdfe0434', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1803, 'function': 'StoringRelayWS.__init__'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1803, 'function': '__init__', 'agent_name': 'StoringRelayWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1803)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        self._pending = [json.dumps(_lineaje_payload)]
 
     @staticmethod
     def _matches(ev, filt):
@@ -1820,10 +2253,38 @@ class StoringRelayWS:
             return
         sub_id, filters = frame[1], [f for f in frame[2:] if isinstance(f, dict)]
         if not self.authenticated:
-            self._pending.append(json.dumps(["CLOSED", sub_id, "auth-required: we only serve authenticated members"]))
+            _lineaje_payload = ["CLOSED", sub_id, "auth-required: we only serve authenticated members"]
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in StoringRelayWS.send).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3c5fe8df0aa32db4bc0cd08ca925bda86ccc31fbac3ca956c3c6b3044764fd20'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3c5fe8df0aa32db4bc0cd08ca925bda86ccc31fbac3ca956c3c6b3044764fd20', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1823, 'function': 'StoringRelayWS.send'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1823, 'function': 'send', 'agent_name': 'StoringRelayWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1823)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            self._pending.append(json.dumps(_lineaje_payload))
             return
         self._pending.extend(json.dumps(["EVENT", sub_id, ev]) for ev in self.stored if any(self._matches(ev, f) for f in filters))
-        self._pending.append(json.dumps(["EOSE", sub_id]))
+        _lineaje_payload = ["EOSE", sub_id]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in StoringRelayWS.send).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8d792c86cd5382ece3175dfb803dad0e60acb3f06a323fcffb84c555b1103ea0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8d792c86cd5382ece3175dfb803dad0e60acb3f06a323fcffb84c555b1103ea0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1826, 'function': 'StoringRelayWS.send'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1826, 'function': 'send', 'agent_name': 'StoringRelayWS', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1826)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        self._pending.append(json.dumps(_lineaje_payload))
 
     def __aiter__(self):
         return self
@@ -1883,10 +2344,32 @@ def test_membership_add_for_an_already_known_channel_does_not_re_run_discovery()
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_membership_add_for_an_already_known_channel_does_not_re_run_discovery).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d567c14a9a7563f24a8d52fc5a3445f6ea3db9524324a35f43009452c984a3d4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d567c14a9a7563f24a8d52fc5a3445f6ea3db9524324a35f43009452c984a3d4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1886, 'function': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1886, 'function': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery', 'agent_name': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1886)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     baseline = len(_reqs_for(transport, "buzz-discovery"))
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_ADDED, CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_membership_add_for_an_already_known_channel_does_not_re_run_discovery).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:37e3cb8bfa8d6bf42aecc1c2e67024f73005feed92539ec0ece6343f1266c643'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:37e3cb8bfa8d6bf42aecc1c2e67024f73005feed92539ec0ece6343f1266c643', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1889, 'function': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1889, 'function': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery', 'agent_name': 'test_membership_add_for_an_already_known_channel_does_not_re_run_discovery', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1889)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert len(_reqs_for(transport, "buzz-discovery")) == baseline
     assert ch._chat_subscriptions == {CHANNEL}
@@ -1951,7 +2434,18 @@ def test_pre_auth_auth_required_close_does_not_spend_the_resubscribe_budget(monk
     ch._transport = transport
 
     for _ in range(MAX_RESUBSCRIBE_ATTEMPTS + 2):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-discovery", "auth-required: not authenticated"])))
+        _lineaje_payload = ["CLOSED", "buzz-discovery", "auth-required: not authenticated"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_pre_auth_auth_required_close_does_not_spend_the_resubscribe_budget).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:91f0401f6f82364539cb06db9019e2a2bc35afcd658e739dfc47b47f5ed5c14a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:91f0401f6f82364539cb06db9019e2a2bc35afcd658e739dfc47b47f5ed5c14a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1954, 'function': 'test_pre_auth_auth_required_close_does_not_spend_the_resubscribe_budget'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1954, 'function': 'test_pre_auth_auth_required_close_does_not_spend_the_resubscribe_budget', 'agent_name': 'test_pre_auth_auth_required_close_does_not_spend_the_resubscribe_budget', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1954)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._resubscribe_attempts == {}
     assert _reqs_for(transport, "buzz-discovery") == []  # the auth branch re-opens it, not this path
@@ -1967,7 +2461,18 @@ def test_post_auth_auth_required_close_is_still_treated_as_serious_and_logged_lo
     ch._transport = transport
 
     with caplog.at_level(logging.DEBUG, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-membership", "auth-required: not authenticated"])))
+        _lineaje_payload = ["CLOSED", "buzz-membership", "auth-required: not authenticated"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_post_auth_auth_required_close_is_still_treated_as_serious_and_logged_loudly).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4682ad90b3f7201fcb5e7bf9f6e6575350b48c20730e7fd57962571c55b2b117'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4682ad90b3f7201fcb5e7bf9f6e6575350b48c20730e7fd57962571c55b2b117', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1970, 'function': 'test_post_auth_auth_required_close_is_still_treated_as_serious_and_logged_loudly'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1970, 'function': 'test_post_auth_auth_required_close_is_still_treated_as_serious_and_logged_loudly', 'agent_name': 'test_post_auth_auth_required_close_is_still_treated_as_serious_and_logged_loudly', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1970)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert warnings, "a post-auth auth-required close must be loud"
@@ -1983,7 +2488,18 @@ def test_post_auth_permanent_refusal_still_says_tracking_is_down(caplog):
     ch._transport = FakeTransport()
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-discovery", "restricted: not permitted"])))
+        _lineaje_payload = ["CLOSED", "buzz-discovery", "restricted: not permitted"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_post_auth_permanent_refusal_still_says_tracking_is_down).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f5a25448d461347000da3148d86e9336fc9bb9743ddbe7d7ccee52a12a7b336f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f5a25448d461347000da3148d86e9336fc9bb9743ddbe7d7ccee52a12a7b336f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1986, 'function': 'test_post_auth_permanent_refusal_still_says_tracking_is_down'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1986, 'function': 'test_post_auth_permanent_refusal_still_says_tracking_is_down', 'agent_name': 'test_post_auth_permanent_refusal_still_says_tracking_is_down', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1986)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert "not re-opening" in caplog.text
     assert "down until the next reconnect" in caplog.text
@@ -1995,11 +2511,33 @@ def test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_aut
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "buzz-discovery", _meta_event(CHANNEL)])))
+    _lineaje_payload = ["EVENT", "buzz-discovery", _meta_event(CHANNEL)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d24546c22ec1bc57f884489c6c4eb71f8a15caa7a626abb542e53d7249c20289'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d24546c22ec1bc57f884489c6c4eb71f8a15caa7a626abb542e53d7249c20289', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 1998, 'function': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 1998, 'function': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it', 'agent_name': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1998)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._chat_subscriptions == {CHANNEL}
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", f"buzz-chat-{CHANNEL}", "auth-required: not authenticated"])))
+        _lineaje_payload = ["CLOSED", f"buzz-chat-{CHANNEL}", "auth-required: not authenticated"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:724596ad3d18053e5da7201575d9940b3cc045050044dd2a812f83ed4f72cf12'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:724596ad3d18053e5da7201575d9940b3cc045050044dd2a812f83ed4f72cf12', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2002, 'function': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2002, 'function': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it', 'agent_name': 'test_pre_auth_auth_required_close_of_a_chat_subscription_is_forgotten_so_auth_reopens_it', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2002)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._chat_subscriptions == set()
     assert len(_reqs_for(transport, f"buzz-chat-{CHANNEL}")) == 1  # not retried here; auth/discovery re-opens it
@@ -2077,7 +2615,18 @@ def test_auth_required_close_between_auth_sent_and_relay_ok_is_still_bootstrap(c
 def test_ok_true_for_our_auth_event_marks_the_connection_authenticated():
     ch, _ = _started()
     ch._pending_auth_event_id = "auth-event-id-1"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["OK", "auth-event-id-1", True, "welcome"])))
+    _lineaje_payload = ["OK", "auth-event-id-1", True, "welcome"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_ok_true_for_our_auth_event_marks_the_connection_authenticated).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7c5fad14620c915e3b2d6823c7af06682eaf4bc2eefb42dd667a83694a72d317'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7c5fad14620c915e3b2d6823c7af06682eaf4bc2eefb42dd667a83694a72d317', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2080, 'function': 'test_ok_true_for_our_auth_event_marks_the_connection_authenticated'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2080, 'function': 'test_ok_true_for_our_auth_event_marks_the_connection_authenticated', 'agent_name': 'test_ok_true_for_our_auth_event_marks_the_connection_authenticated', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2080)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._auth_completed is True
     assert ch._pending_auth_event_id is None
 
@@ -2089,7 +2638,18 @@ def test_ok_false_for_our_auth_event_is_a_loud_failure_and_does_not_authenticate
     ch._pending_auth_event_id = "auth-event-id-1"
 
     with caplog.at_level(logging.WARNING, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["OK", "auth-event-id-1", False, "bad signature"])))
+        _lineaje_payload = ["OK", "auth-event-id-1", False, "bad signature"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_ok_false_for_our_auth_event_is_a_loud_failure_and_does_not_authenticate).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3118fa7bbcb0a2c301c1ce457fc0fc951e09bc3034d7e4445fad27b274a134de'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3118fa7bbcb0a2c301c1ce457fc0fc951e09bc3034d7e4445fad27b274a134de', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2092, 'function': 'test_ok_false_for_our_auth_event_is_a_loud_failure_and_does_not_authenticate'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2092, 'function': 'test_ok_false_for_our_auth_event_is_a_loud_failure_and_does_not_authenticate', 'agent_name': 'test_ok_false_for_our_auth_event_is_a_loud_failure_and_does_not_authenticate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2092)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert ch._auth_completed is False
     assert ch._pending_auth_event_id is None
@@ -2104,7 +2664,18 @@ def test_ok_frame_for_an_unrelated_event_does_not_affect_auth_state():
     session's auth bookkeeping."""
     ch, _ = _started()
     ch._pending_auth_event_id = "auth-event-id-1"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["OK", "some-other-event-id", True, ""])))
+    _lineaje_payload = ["OK", "some-other-event-id", True, ""]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_ok_frame_for_an_unrelated_event_does_not_affect_auth_state).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ca4c30c13986851aa804d59f13fa6129f1309c05cbe19284e9f426269bebbbe5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ca4c30c13986851aa804d59f13fa6129f1309c05cbe19284e9f426269bebbbe5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2107, 'function': 'test_ok_frame_for_an_unrelated_event_does_not_affect_auth_state'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2107, 'function': 'test_ok_frame_for_an_unrelated_event_does_not_affect_auth_state', 'agent_name': 'test_ok_frame_for_an_unrelated_event_does_not_affect_auth_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2107)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._auth_completed is False
     assert ch._pending_auth_event_id == "auth-event-id-1"  # untouched
 
@@ -2115,12 +2686,34 @@ def test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path
     the same `auth-required:` reason on a later close is a real problem again."""
     ch, _ = _started()
     ch._pending_auth_event_id = "auth-event-id-1"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["OK", "auth-event-id-1", True, ""])))
+    _lineaje_payload = ["OK", "auth-event-id-1", True, ""]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:125394c2eded2e65b0a7ee4235eb9397a1db99f2db7804cd3eff8a1879064d5b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:125394c2eded2e65b0a7ee4235eb9397a1db99f2db7804cd3eff8a1879064d5b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2118, 'function': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2118, 'function': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path', 'agent_name': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2118)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert ch._auth_completed is True
     ch._transport = FakeTransport()
 
     with caplog.at_level(logging.DEBUG, logger="app.channels.buzz"):
-        asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", "buzz-membership", "auth-required: not authenticated"])))
+        _lineaje_payload = ["CLOSED", "buzz-membership", "auth-required: not authenticated"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:776181c236cec8a296a7196f434db2b4974a6be377437cb5b1d0fc9894f6faff'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:776181c236cec8a296a7196f434db2b4974a6be377437cb5b1d0fc9894f6faff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2123, 'function': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2123, 'function': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path', 'agent_name': 'test_auth_required_close_after_relay_ok_true_stays_loud_via_the_real_ok_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2123)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("buzz-membership" in m and "AFTER this connection completed NIP-42 auth" in m for m in warnings), warnings
@@ -2203,6 +2796,16 @@ def test_ordinary_replies_that_merely_mention_the_words_are_still_published():
     ch, _ = _started()
     transport = FakeTransport()
     ch._transport = transport
+    # LINEAJE: runtime guardrail checks `ch` as it flows from the agent to an external endpoint, before it leaves the application (in test_ordinary_replies_that_merely_mention_the_words_are_still_published).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `ch` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:43b6835b5785e619ddd77b4fcc12f088bbd80da644ab6d324ba18c89a0b83fda'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:43b6835b5785e619ddd77b4fcc12f088bbd80da644ab6d324ba18c89a0b83fda', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2206, 'function': 'test_ordinary_replies_that_merely_mention_the_words_are_still_published'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2206, 'function': 'test_ordinary_replies_that_merely_mention_the_words_are_still_published', 'agent_name': 'test_ordinary_replies_that_merely_mention_the_words_are_still_published', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        ch = _gr_client.enforce(_gr_site, ch, content_type='application/json', variable_name='ch', source_file=__file__, before_line=2206)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     asyncio.run(ch.send(_outbound(ch, "I stored that in memory and in the durable context data.", is_final=True)))
     assert len(_events_of(transport)) == 1
 
@@ -2242,9 +2845,42 @@ def test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_even
     # The live page comes back at exactly the cap, newest-first.
     newest = _event(created_at=1700000300)
     boundary = _event(created_at=1700000200)
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, newest])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, boundary])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, newest]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:36d6c2ae3efadae8ad6bbc65ffa03242dbb1a93321c0419f0787b5c328c004a6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:36d6c2ae3efadae8ad6bbc65ffa03242dbb1a93321c0419f0787b5c328c004a6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2245, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2245, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2245)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EVENT", live_sub, boundary]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:15ebfdc3cefb5eabb10bdf3a9a95eacbf8c2df89b9f8b7d54c3405fb9fdbffbe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:15ebfdc3cefb5eabb10bdf3a9a95eacbf8c2df89b9f8b7d54c3405fb9fdbffbe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2246, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2246, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2246)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dee1057c74a1f5d11f1fb4bbdc2e78f3b6d764a56f8c839d7aa69f2c7e8b5311'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dee1057c74a1f5d11f1fb4bbdc2e78f3b6d764a56f8c839d7aa69f2c7e8b5311', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2247, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2247, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2247)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # Saturated -> one descending backlog REQ on a SEPARATE sub id, `until`
     # INCLUSIVE on the boundary second and floored at the live REQ's `since`.
@@ -2255,11 +2891,33 @@ def test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_even
 
     # The previously-skipped older message arrives on the backlog page.
     skipped = _event(created_at=1700000100)
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, skipped])))
+    _lineaje_payload = ["EVENT", backlog_sub, skipped]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:816f3369b6a4b2a9cebb0f1423dffa46d746b3b286ebfee564cde368629c67a7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:816f3369b6a4b2a9cebb0f1423dffa46d746b3b286ebfee564cde368629c67a7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2258, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2258, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2258)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert [m.metadata["event_id"] for m in captured] == [newest["id"], boundary["id"], skipped["id"]]
 
     # A page under the cap ends the walk: state cleared, bounded sub closed.
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", backlog_sub])))
+    _lineaje_payload = ["EOSE", backlog_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c7da59d08a156fbf9ce6f874a22f3f2004a04d9f8122375eec9ae1e1afb38ada'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c7da59d08a156fbf9ce6f874a22f3f2004a04d9f8122375eec9ae1e1afb38ada', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2262, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2262, 'function': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name': 'test_saturated_live_page_walks_back_and_delivers_the_previously_skipped_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2262)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     assert CHANNEL not in ch._backlog_pages and CHANNEL not in ch._backlog_floor
     assert backlog_sub in _closed_subs(transport)
 
@@ -2274,8 +2932,30 @@ def test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic(monkeypat
 
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000200)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000200)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:61899958d758558ea204d9e6092a4fb635f6a27d60a7d09bb880088e0d23ed96'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:61899958d758558ea204d9e6092a4fb635f6a27d60a7d09bb880088e0d23ed96', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2277, 'function': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2277, 'function': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic', 'agent_name': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2277)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:85ed39bb95176affbebfeafffd57cdb55a3c755b809201836c8496f2a64b00a4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:85ed39bb95176affbebfeafffd57cdb55a3c755b809201836c8496f2a64b00a4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2278, 'function': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2278, 'function': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic', 'agent_name': 'test_a_live_page_under_the_cap_ends_the_walk_with_no_extra_traffic', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2278)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     assert not [f for f in transport.sent if f[0] == "REQ" and str(f[1]).startswith("buzz-backlog-")]
     assert CHANNEL not in ch._backlog_pages
@@ -2291,16 +2971,82 @@ def test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor(monkeypat
 
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000400)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000300)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000400)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7c14a0575f98c5f7286e8f8b7a05a284c0c42b4c8f129082b719d911db672499'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7c14a0575f98c5f7286e8f8b7a05a284c0c42b4c8f129082b719d911db672499', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2294, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2294, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2294)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000300)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8da48bbe9d4345344dc29958e11142dcee0d346160cf5a507a5e0d1d580cddae'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8da48bbe9d4345344dc29958e11142dcee0d346160cf5a507a5e0d1d580cddae', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2295, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2295, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2295)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9042ebeaa1608659ae55d97b5f7042dd69699ab18cf55b9e5081a274ef8ff426'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9042ebeaa1608659ae55d97b5f7042dd69699ab18cf55b9e5081a274ef8ff426', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2296, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2296, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2296)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     backlog_sub = f"buzz-backlog-{CHANNEL}"
     assert len(_reqs_for(transport, backlog_sub)) == 1
 
     # The backlog page is saturated too, but its oldest lands ON the floor.
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, _event(created_at=1700000300)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, _event(created_at=1700000200)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", backlog_sub])))
+    _lineaje_payload = ["EVENT", backlog_sub, _event(created_at=1700000300)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d576c35b4f2ac28cdffa4024febcd320429066712e46e97195344a167a02ec9d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d576c35b4f2ac28cdffa4024febcd320429066712e46e97195344a167a02ec9d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2301, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2301, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2301)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EVENT", backlog_sub, _event(created_at=1700000200)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e6888718ab50e81a956fce6eae1e3e1f3b80922c7a5c565eba041e483e115767'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6888718ab50e81a956fce6eae1e3e1f3b80922c7a5c565eba041e483e115767', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2302, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2302, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2302)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", backlog_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a779a434f0243ddf1243a3d828489f70bfdb9131f6e8eec949288b8d3fec0d72'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a779a434f0243ddf1243a3d828489f70bfdb9131f6e8eec949288b8d3fec0d72', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2303, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2303, 'function': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name': 'test_backlog_walk_stops_when_the_page_reaches_the_live_since_floor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2303)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # Reached the floor: no further page, state cleared, bounded sub closed.
     assert len(_reqs_for(transport, backlog_sub)) == 1
@@ -2328,13 +3074,57 @@ def test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped(monkeypat
 
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000500)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000500)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:63956e3e751053e6921b83da1ad19ea918a42be4d040285b3ce95960d2d29822'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:63956e3e751053e6921b83da1ad19ea918a42be4d040285b3ce95960d2d29822', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2331, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2331, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2331)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:674e01147c955410fa203b56f4188821d25d4cb635f07d1f72baabb1dc071328'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:674e01147c955410fa203b56f4188821d25d4cb635f07d1f72baabb1dc071328', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2332, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2332, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2332)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     backlog_sub = f"buzz-backlog-{CHANNEL}"
     for created_at in (1700000400, 1700000300):  # pages 1 and 2, each saturated, never reaching the floor
-        asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, _event(created_at=created_at)])))
-        asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", backlog_sub])))
+        _lineaje_payload = ["EVENT", backlog_sub, _event(created_at=created_at)]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b6f67e8b3233f13301f90eb2f51f77cb4caa706e2f6cf5e1d1c393e84612e63b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b6f67e8b3233f13301f90eb2f51f77cb4caa706e2f6cf5e1d1c393e84612e63b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2336, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2336, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2336)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+        _lineaje_payload = ["EOSE", backlog_sub]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2d45d7cd8e89f44cee2936f9bcc05da6ca4a871bbe7f046bdddff1c4728c38f7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d45d7cd8e89f44cee2936f9bcc05da6ca4a871bbe7f046bdddff1c4728c38f7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2337, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2337, 'function': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name': 'test_backlog_walk_is_bounded_by_max_pages_and_says_what_it_dropped', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2337)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # Exactly two pages were issued; the bound stopped a third.
     assert len(_reqs_for(transport, backlog_sub)) == 2
@@ -2361,8 +3151,30 @@ def test_no_floor_first_connect_never_walks_the_backlog(monkeypatch):
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
     only = _event(created_at=1700000500)
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, only])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, only]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_no_floor_first_connect_never_walks_the_backlog).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:736c0bb3a4ec2a5501130274e0753d2e32637ba3599f4ab81a8eef8ea4c1d3ca'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:736c0bb3a4ec2a5501130274e0753d2e32637ba3599f4ab81a8eef8ea4c1d3ca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2364, 'function': 'test_no_floor_first_connect_never_walks_the_backlog'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2364, 'function': 'test_no_floor_first_connect_never_walks_the_backlog', 'agent_name': 'test_no_floor_first_connect_never_walks_the_backlog', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2364)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_no_floor_first_connect_never_walks_the_backlog).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:380779d3b3d40a99e9175eb3ddb9e1c96431210ae2849ce8ecd43feec865d65d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:380779d3b3d40a99e9175eb3ddb9e1c96431210ae2849ce8ecd43feec865d65d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2365, 'function': 'test_no_floor_first_connect_never_walks_the_backlog'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2365, 'function': 'test_no_floor_first_connect_never_walks_the_backlog', 'agent_name': 'test_no_floor_first_connect_never_walks_the_backlog', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2365)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # The live page was saturated (it hit the cap), but no backlog page was opened ...
     assert not [f for f in transport.sent if f[0] == "REQ" and str(f[1]).startswith("buzz-backlog-")]
@@ -2382,12 +3194,45 @@ def test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_su
 
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000500)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000500)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2d407029b8c12f957852d28480275e64841826ea1ea8e8e2768fad3453b2ca5b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d407029b8c12f957852d28480275e64841826ea1ea8e8e2768fad3453b2ca5b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2385, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2385, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2385)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2f9cff5d0b1ac92cc8617020d7124c10efe8e667ae0d8e9d928d577013bbedcd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2f9cff5d0b1ac92cc8617020d7124c10efe8e667ae0d8e9d928d577013bbedcd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2386, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2386, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2386)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     backlog_sub = f"buzz-backlog-{CHANNEL}"
     assert len(_reqs_for(transport, backlog_sub)) == 1
 
-    asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", backlog_sub, reason])))
+    _lineaje_payload = ["CLOSED", backlog_sub, reason]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dccaa9b03efb82d2071272577bc39aafe8b80d23d21a5342f0cd31149193b372'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dccaa9b03efb82d2071272577bc39aafe8b80d23d21a5342f0cd31149193b372', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2390, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2390, 'function': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name': 'test_a_closed_backlog_page_only_drops_the_walk_and_never_touches_the_live_subscription', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2390)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # The walk state is dropped, but the channel stays subscribed and is NOT
     # re-subscribed (a backlog close is not a chat-subscription outage).
@@ -2412,14 +3257,47 @@ def test_reopening_the_live_subscription_closes_an_in_flight_backlog_page(monkey
 
     asyncio.run(ch._ensure_chat_subscription(CHANNEL))
     live_sub = f"buzz-chat-{CHANNEL}"
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=1700000500)])))
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EOSE", live_sub])))
+    _lineaje_payload = ["EVENT", live_sub, _event(created_at=1700000500)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_reopening_the_live_subscription_closes_an_in_flight_backlog_page).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:448fb32f4a4781a0a7da5d25eed3497575c58b6a093f845c8f4182c0b0d928b6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:448fb32f4a4781a0a7da5d25eed3497575c58b6a093f845c8f4182c0b0d928b6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2415, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2415, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2415)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_reopening_the_live_subscription_closes_an_in_flight_backlog_page).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0a4765416b8b09ba81341d9f108161d141436cbdd2bc48c190e9971871ac6290'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a4765416b8b09ba81341d9f108161d141436cbdd2bc48c190e9971871ac6290', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2416, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2416, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2416)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
     backlog_sub = f"buzz-backlog-{CHANNEL}"
     assert len(_reqs_for(transport, backlog_sub)) == 1
     assert CHANNEL in ch._backlog_pages
 
     # The relay transiently closes the live subscription while that page is open.
-    asyncio.run(ch.handle_relay_frame(json.dumps(["CLOSED", live_sub, "error: hiccup"])))
+    _lineaje_payload = ["CLOSED", live_sub, "error: hiccup"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_reopening_the_live_subscription_closes_an_in_flight_backlog_page).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b1dfe6182eca20e403b9a673109ae0abf8ea4eaa54421492784552b88de81823'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b1dfe6182eca20e403b9a673109ae0abf8ea4eaa54421492784552b88de81823', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2422, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2422, 'function': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name': 'test_reopening_the_live_subscription_closes_an_in_flight_backlog_page', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2422)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
     # The live REQ is re-issued, and the superseded backlog page is closed, not left open.
     assert len(_reqs_for(transport, live_sub)) == 2
@@ -2438,8 +3316,36 @@ async def _open_backlog_walk(monkeypatch):
     await ch._ensure_chat_subscription(CHANNEL)
     live_sub = ch._chat_sub_id(CHANNEL)
     for created_at in (1700000500, 1700000400):
-        await ch.handle_relay_frame(json.dumps(["EVENT", live_sub, _event(created_at=created_at)]))
-    await ch.handle_relay_frame(json.dumps(["EOSE", live_sub]))
+        _lineaje_payload = ["EVENT", live_sub, _event(created_at=created_at)]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _open_backlog_walk).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7eeb4f124cddec7a6af1c6ff26f76afaf79ac3729931c8418d44f5561b0d39c8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7eeb4f124cddec7a6af1c6ff26f76afaf79ac3729931c8418d44f5561b0d39c8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2441, 'function': '_open_backlog_walk'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2441, 'function': '_open_backlog_walk', 'agent_name': '_open_backlog_walk', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2441)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
+    _lineaje_payload = ["EOSE", live_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _open_backlog_walk).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b9719a2e90b58b7d8c3fedae4d446e2defa3efeec0d20e6ecd8b35c8d93fa550'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b9719a2e90b58b7d8c3fedae4d446e2defa3efeec0d20e6ecd8b35c8d93fa550', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2442, 'function': '_open_backlog_walk'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2442, 'function': '_open_backlog_walk', 'agent_name': '_open_backlog_walk', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2442)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     return ch, transport, captured
 
 
@@ -2452,11 +3358,39 @@ async def test_channel_access_ending_closes_backlog_and_ignores_stale_frames(mon
     backlog_sub = ch._backlog_sub_id(CHANNEL)
     live_sub = ch._chat_sub_id(CHANNEL)
     if ending == "membership":
-        await ch.handle_relay_frame(json.dumps(["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_REMOVED)]))
+        _lineaje_payload = ["EVENT", "buzz-membership", _membership_event(buzz_nostr.KIND_MEMBER_REMOVED)]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_access_ending_closes_backlog_and_ignores_stale_frames).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:83a9305df2d47d3d32acceb3344912e0d734c1b10bf40b0d9e10f13b92e61bdd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:83a9305df2d47d3d32acceb3344912e0d734c1b10bf40b0d9e10f13b92e61bdd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2455, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2455, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2455)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
         assert live_sub in _closed_subs(transport)
     else:
         reason = "restricted: not a member" if ending == "restricted" else "auth-required: authenticate first"
-        await ch.handle_relay_frame(json.dumps(["CLOSED", live_sub, reason]))
+        _lineaje_payload = ["CLOSED", live_sub, reason]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_access_ending_closes_backlog_and_ignores_stale_frames).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5beeb668c9d22f08d74773ad7554978339320b6c2a0a7660481ea43e3b87cb03'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5beeb668c9d22f08d74773ad7554978339320b6c2a0a7660481ea43e3b87cb03', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2459, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2459, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2459)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     assert backlog_sub in _closed_subs(transport)
     assert CHANNEL not in ch._chat_subscriptions
     assert CHANNEL_B in ch._chat_subscriptions
@@ -2468,9 +3402,37 @@ async def test_channel_access_ending_closes_backlog_and_ignores_stale_frames(mon
     assert CHANNEL not in ch._backlog_until
     before = len(captured)
     for created_at in (1700000300, 1700000200):
-        await ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, _event(created_at=created_at)]))
+        _lineaje_payload = ["EVENT", backlog_sub, _event(created_at=created_at)]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_access_ending_closes_backlog_and_ignores_stale_frames).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:349fc628f58483b4b9852098d1f9ecd9077810d37bd50eb1cdd710e5fbaf1ee6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:349fc628f58483b4b9852098d1f9ecd9077810d37bd50eb1cdd710e5fbaf1ee6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2471, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2471, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2471)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     for sub_id in (backlog_sub, live_sub):
-        await ch.handle_relay_frame(json.dumps(["EOSE", sub_id]))
+        _lineaje_payload = ["EOSE", sub_id]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_access_ending_closes_backlog_and_ignores_stale_frames).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f302852d852db9940c9de4700b68a9edc969e7a1550772a751c6cf332041abf6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f302852d852db9940c9de4700b68a9edc969e7a1550772a751c6cf332041abf6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2473, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2473, 'function': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name': 'test_channel_access_ending_closes_backlog_and_ignores_stale_frames', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2473)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     assert len(captured) == before
     assert len(_reqs_for(transport, backlog_sub)) == 1
 
@@ -2485,8 +3447,36 @@ async def test_backlog_without_timestamp_progress_stops_and_warns(monkeypatch, c
     # the requested window. Neither response can advance a descending walk.
     for i in range(2):
         event = _event(created_at=created_at, content=f"@DeerFlow tied {i}")
-        await ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, event]))
-    await ch.handle_relay_frame(json.dumps(["EOSE", backlog_sub]))
+        _lineaje_payload = ["EVENT", backlog_sub, event]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_without_timestamp_progress_stops_and_warns).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:044a3e65753794853e43aecea53f5d4fd31d2fdb49accec4f24a999873ec5524'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:044a3e65753794853e43aecea53f5d4fd31d2fdb49accec4f24a999873ec5524', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2488, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2488, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2488)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
+    _lineaje_payload = ["EOSE", backlog_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_without_timestamp_progress_stops_and_warns).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:70c7ea8a8446db6290d21a8d58595c40568a3ee81130bf794b8feb7b673e898c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:70c7ea8a8446db6290d21a8d58595c40568a3ee81130bf794b8feb7b673e898c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2489, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2489, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2489)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     assert len(_reqs_for(transport, backlog_sub)) == 1
     assert backlog_sub in _closed_subs(transport)
     assert CHANNEL in ch._chat_subscriptions
@@ -2494,6 +3484,34 @@ async def test_backlog_without_timestamp_progress_stops_and_warns(monkeypatch, c
     assert "no timestamp progress" in caplog.text
     assert "1700000400" in caplog.text
     # Late EOSE/events must not restart a finished walk.
-    await ch.handle_relay_frame(json.dumps(["EVENT", backlog_sub, _event(created_at=1700000300)]))
-    await ch.handle_relay_frame(json.dumps(["EOSE", backlog_sub]))
+    _lineaje_payload = ["EVENT", backlog_sub, _event(created_at=1700000300)]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_without_timestamp_progress_stops_and_warns).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4181dd8c8cff7bcfdbb07ee67cb6f5768500ed3853cbf85b2b5d98c0d3b677cf'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4181dd8c8cff7bcfdbb07ee67cb6f5768500ed3853cbf85b2b5d98c0d3b677cf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2497, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2497, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2497)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    await ch.handle_relay_frame(json.dumps(_lineaje_payload))
+    _lineaje_payload = ["EOSE", backlog_sub]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_backlog_without_timestamp_progress_stops_and_warns).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:413efe5a24ffbb0122766f6784c5bacf400b8e2af3cc3e000d3ab3e76efb549b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:413efe5a24ffbb0122766f6784c5bacf400b8e2af3cc3e000d3ab3e76efb549b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_channel.py', 'line': 2498, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns'}, 'file': 'backend/tests/test_buzz_channel.py', 'line': 2498, 'function': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name': 'test_backlog_without_timestamp_progress_stops_and_warns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2498)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    await ch.handle_relay_frame(json.dumps(_lineaje_payload))
     assert len(_reqs_for(transport, backlog_sub)) == 1

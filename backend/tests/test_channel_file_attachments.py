@@ -1,6 +1,43 @@
 """Tests for channel file attachment support (ResolvedAttachment, resolution, send_file)."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import os
@@ -32,7 +69,18 @@ def _run(coro):
 class TestResolvedAttachment:
     def test_basic_construction(self, tmp_path):
         f = tmp_path / "test.pdf"
-        f.write_bytes(b"PDF content")
+        _lineaje_payload = b"PDF content"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolvedAttachment.test_basic_construction).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d4ee463296fe192f51f78e3c654cf760b2c00ca68a2a6f7c6cf260fc6d5fb274'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d4ee463296fe192f51f78e3c654cf760b2c00ca68a2a6f7c6cf260fc6d5fb274', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 35, 'function': 'TestResolvedAttachment.test_basic_construction'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 35, 'function': 'test_basic_construction', 'agent_name': 'TestResolvedAttachment', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=35)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_bytes(_lineaje_payload)
 
         att = ResolvedAttachment(
             virtual_path="/mnt/user-data/outputs/test.pdf",
@@ -48,7 +96,18 @@ class TestResolvedAttachment:
 
     def test_image_detection(self, tmp_path):
         f = tmp_path / "photo.png"
-        f.write_bytes(b"\x89PNG")
+        _lineaje_payload = b"\x89PNG"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolvedAttachment.test_image_detection).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:80349f3e4aa909d0a482582f26363ba9ccabf72251d57a01d8bdb22d8c523a3e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:80349f3e4aa909d0a482582f26363ba9ccabf72251d57a01d8bdb22d8c523a3e', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 51, 'function': 'TestResolvedAttachment.test_image_detection'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 51, 'function': 'test_image_detection', 'agent_name': 'TestResolvedAttachment', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=51)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_bytes(_lineaje_payload)
 
         att = ResolvedAttachment(
             virtual_path="/mnt/user-data/outputs/photo.png",
@@ -78,7 +137,18 @@ class TestOutboundMessageAttachments:
 
     def test_attachments_populated(self, tmp_path):
         f = tmp_path / "file.txt"
-        f.write_text("content")
+        _lineaje_payload = "content"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestOutboundMessageAttachments.test_attachments_populated).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b99df2c0ba47100e08b0935ef2d7c06049b47361127132ffaf1815b1fbdd155a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b99df2c0ba47100e08b0935ef2d7c06049b47361127132ffaf1815b1fbdd155a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 81, 'function': 'TestOutboundMessageAttachments.test_attachments_populated'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 81, 'function': 'test_attachments_populated', 'agent_name': 'TestOutboundMessageAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=81)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_text(_lineaje_payload)
 
         att = ResolvedAttachment(
             virtual_path="/mnt/user-data/outputs/file.txt",
@@ -114,7 +184,18 @@ class TestResolveAttachments:
         outputs_dir = tmp_path / "threads" / thread_id / "user-data" / "outputs"
         outputs_dir.mkdir(parents=True)
         test_file = outputs_dir / "report.pdf"
-        test_file.write_bytes(b"%PDF-1.4 fake content")
+        _lineaje_payload = b"%PDF-1.4 fake content"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolveAttachments.test_resolves_existing_file).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5d14c4536bc979da9536a5c55932b4f5d32247501db3e132afcd6dfc51149e3d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5d14c4536bc979da9536a5c55932b4f5d32247501db3e132afcd6dfc51149e3d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 117, 'function': 'TestResolveAttachments.test_resolves_existing_file'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 117, 'function': 'test_resolves_existing_file', 'agent_name': 'TestResolveAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=117)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        test_file.write_bytes(_lineaje_payload)
 
         mock_paths = MagicMock()
         mock_paths.resolve_virtual_path.return_value = test_file
@@ -137,7 +218,18 @@ class TestResolveAttachments:
         outputs_dir = tmp_path / "threads" / thread_id / "user-data" / "outputs"
         outputs_dir.mkdir(parents=True)
         img = outputs_dir / "chart.png"
-        img.write_bytes(b"\x89PNG fake image")
+        _lineaje_payload = b"\x89PNG fake image"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolveAttachments.test_resolves_image_file).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e9becb063a3bf4fb5e6d7f10de277a2c459de2804ff4d474fd279ee2011e8d8c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9becb063a3bf4fb5e6d7f10de277a2c459de2804ff4d474fd279ee2011e8d8c', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 140, 'function': 'TestResolveAttachments.test_resolves_image_file'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 140, 'function': 'test_resolves_image_file', 'agent_name': 'TestResolveAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=140)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        img.write_bytes(_lineaje_payload)
 
         mock_paths = MagicMock()
         mock_paths.resolve_virtual_path.return_value = img
@@ -212,7 +304,18 @@ class TestResolveAttachments:
         # Simulate a resolved path that escapes outside the outputs directory
         escaped_file = tmp_path / "threads" / thread_id / "user-data" / "uploads" / "stolen.txt"
         escaped_file.parent.mkdir(parents=True, exist_ok=True)
-        escaped_file.write_text("sensitive")
+        _lineaje_payload = "sensitive"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolveAttachments.test_rejects_path_traversal_escape).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a7501b5634b53e3d40e30d7be0afe5350192b849f651d6212ca0854d722bb213'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a7501b5634b53e3d40e30d7be0afe5350192b849f651d6212ca0854d722bb213', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 215, 'function': 'TestResolveAttachments.test_rejects_path_traversal_escape'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 215, 'function': 'test_rejects_path_traversal_escape', 'agent_name': 'TestResolveAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=215)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        escaped_file.write_text(_lineaje_payload)
 
         mock_paths = MagicMock()
         mock_paths.resolve_virtual_path.return_value = escaped_file
@@ -238,7 +341,18 @@ class TestResolveAttachments:
         outputs_dir.mkdir(parents=True)
         uploads_dir.mkdir(parents=True)
         victim = uploads_dir / "secret.pdf"
-        victim.write_bytes(b"%PDF-1.4 secret")
+        _lineaje_payload = b"%PDF-1.4 secret"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolveAttachments.test_rejects_symlink_planted_in_outputs).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:62d70a9e63d1c3fddf4fdf3e189700ecd6ae0af713d40eb0d2f7c07672830898'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:62d70a9e63d1c3fddf4fdf3e189700ecd6ae0af713d40eb0d2f7c07672830898', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 241, 'function': 'TestResolveAttachments.test_rejects_symlink_planted_in_outputs'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 241, 'function': 'test_rejects_symlink_planted_in_outputs', 'agent_name': 'TestResolveAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=241)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        victim.write_bytes(_lineaje_payload)
         symlink_or_skip(outputs_dir / "report.pdf", victim)
 
         with patch("app.gateway.path_utils.get_paths", return_value=paths):
@@ -254,7 +368,18 @@ class TestResolveAttachments:
         outputs_dir = tmp_path / "outputs"
         outputs_dir.mkdir()
         good_file = outputs_dir / "data.csv"
-        good_file.write_text("a,b,c")
+        _lineaje_payload = "a,b,c"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestResolveAttachments.test_multiple_artifacts_partial_resolution).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1f32fe3132a6fa1298cd8aff20a41cfc6922a55220810b96bb01a44c88474a89'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1f32fe3132a6fa1298cd8aff20a41cfc6922a55220810b96bb01a44c88474a89', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 257, 'function': 'TestResolveAttachments.test_multiple_artifacts_partial_resolution'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 257, 'function': 'test_multiple_artifacts_partial_resolution', 'agent_name': 'TestResolveAttachments', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=257)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        good_file.write_text(_lineaje_payload)
 
         mock_paths = MagicMock()
         mock_paths.sandbox_outputs_dir.return_value = outputs_dir
@@ -495,7 +620,18 @@ class TestInboundFileIngestion:
         uploads_dir = tmp_path / "uploads"
         uploads_dir.mkdir()
         outside_file = tmp_path / "outside-created.txt"
-        outside_file.write_text("protected", encoding="utf-8")
+        _lineaje_payload = "protected"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileIngestion.test_hardlinked_existing_file_is_not_overwritten).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:500c697d53f4de717d3c8df8f20a2ec64dcc610a715aa4ce062fb7d0ec84b572'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:500c697d53f4de717d3c8df8f20a2ec64dcc610a715aa4ce062fb7d0ec84b572', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 498, 'function': 'TestInboundFileIngestion.test_hardlinked_existing_file_is_not_overwritten'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 498, 'function': 'test_hardlinked_existing_file_is_not_overwritten', 'agent_name': 'TestInboundFileIngestion', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=498)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        outside_file.write_text(_lineaje_payload, encoding="utf-8")
         os.link(outside_file, uploads_dir / "victim.txt")
 
         msg = InboundMessage(
@@ -539,7 +675,18 @@ class TestInboundFileSandboxPerms:
         from app.channels.manager import _make_inbound_file_sandbox_readable
 
         f = tmp_path / "photo.jpg"
-        f.write_bytes(b"\x89PNG data")
+        _lineaje_payload = b"\x89PNG data"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_sets_group_other_read).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4524e75890b99b408913f9f8d9559aa91c207afcf54766122b4fb6247ba9ed8b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4524e75890b99b408913f9f8d9559aa91c207afcf54766122b4fb6247ba9ed8b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 542, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_sets_group_other_read'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 542, 'function': 'test_make_inbound_file_sandbox_readable_sets_group_other_read', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=542)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_bytes(_lineaje_payload)
         os.chmod(f, 0o600)
 
         _make_inbound_file_sandbox_readable(f)
@@ -554,7 +701,18 @@ class TestInboundFileSandboxPerms:
         from app.channels.manager import _make_inbound_file_sandbox_readable
 
         f = tmp_path / "report.pdf"
-        f.write_bytes(b"pdf")
+        _lineaje_payload = b"pdf"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_preserves_owner_bits).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1031376af57b84717fc95f25d9eb373270f9bd96ead234870d610aa7ddf2790b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1031376af57b84717fc95f25d9eb373270f9bd96ead234870d610aa7ddf2790b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 557, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_preserves_owner_bits'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 557, 'function': 'test_make_inbound_file_sandbox_readable_preserves_owner_bits', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=557)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_bytes(_lineaje_payload)
         os.chmod(f, 0o640)
 
         _make_inbound_file_sandbox_readable(f)
@@ -572,7 +730,18 @@ class TestInboundFileSandboxPerms:
         from app.channels.manager import _make_inbound_file_sandbox_readable
 
         target = tmp_path / "target.txt"
-        target.write_text("secret")
+        _lineaje_payload = "secret"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_skips_symlink).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b2f6477a2fe5aac542f6b034659fd60c13be53610293aaa4dd8d9d143b5f4321'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b2f6477a2fe5aac542f6b034659fd60c13be53610293aaa4dd8d9d143b5f4321', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 575, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_skips_symlink'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 575, 'function': 'test_make_inbound_file_sandbox_readable_skips_symlink', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=575)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_text(_lineaje_payload)
         os.chmod(target, 0o600)
         link = tmp_path / "link.txt"
         symlink_or_skip(link, target)
@@ -595,13 +764,35 @@ class TestInboundFileSandboxPerms:
         # An unrelated target OUTSIDE the uploads dir with restrictive perms.
         target = tmp_path / "outside" / "secret.txt"
         target.parent.mkdir()
-        target.write_text("secret")
+        _lineaje_payload = "secret"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5bcb517ba00bb721dba5b4ff8a20b174313e793ce3435ab41fbd841852766621'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5bcb517ba00bb721dba5b4ff8a20b174313e793ce3435ab41fbd841852766621', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 598, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 598, 'function': 'test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=598)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_text(_lineaje_payload)
         os.chmod(target, 0o600)
 
         uploads_dir = tmp_path / "uploads"
         uploads_dir.mkdir()
         upload = uploads_dir / "report.txt"
-        upload.write_bytes(b"upload")  # a regular file at lstat time
+        _lineaje_payload = b"upload"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2036016f29811a5d709f546da9213ba82f739627aaeba8cd9f694502d901b920'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2036016f29811a5d709f546da9213ba82f739627aaeba8cd9f694502d901b920', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 604, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 604, 'function': 'test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=604)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        upload.write_bytes(_lineaje_payload)  # a regular file at lstat time
 
         # Select the symlink-following chmod fallback: a platform whose os.chmod
         # is not in os.supports_follow_symlinks degrades to a following chmod.
@@ -614,8 +805,30 @@ class TestInboundFileSandboxPerms:
             # The sandbox swaps the just-validated regular file for a symlink to
             # the out-of-dir target immediately after lstat (the TOCTOU race).
             if path == upload:
+                # LINEAJE: runtime guardrail checks `path` as it flows from the agent to system, at a security decision (in TestInboundFileSandboxPerms.racing_lstat).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:077923d2fd259a781dd7529fbf672dc29bda64687beebca8772604341fd339e1'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:077923d2fd259a781dd7529fbf672dc29bda64687beebca8772604341fd339e1', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 617, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink.racing_lstat'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 617, 'function': 'racing_lstat', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    path = _gr_client.enforce(_gr_site, path, content_type='application/json', variable_name='path', source_file=__file__, before_line=617)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 os.unlink(path)
                 os.symlink(target, path)
+            # LINEAJE: runtime guardrail checks `st` as it flows from the agent to the user interface, before it leaves the application (in TestInboundFileSandboxPerms.racing_lstat).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `st` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:91e193fb997394e98bdd157aee8da51ebc034ad99ef3f67c34dde9e6a629e770'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:91e193fb997394e98bdd157aee8da51ebc034ad99ef3f67c34dde9e6a629e770', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 619, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_follow_symlink.racing_lstat'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 619, 'function': 'racing_lstat', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                st = _gr_client.enforce(_gr_site, st, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return st
 
         # Staging the TOCTOU swap needs symlink creation; a host without the
@@ -642,7 +855,18 @@ class TestInboundFileSandboxPerms:
         uploads_dir = tmp_path / "uploads"
         uploads_dir.mkdir()
         upload = uploads_dir / "report.txt"
-        upload.write_bytes(b"upload")  # a regular file at lstat time
+        _lineaje_payload = b"upload"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_block_on_fifo).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d31842437a6f646442cdc89ea49133185cedb08a77cf0fa091c44356da716a64'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d31842437a6f646442cdc89ea49133185cedb08a77cf0fa091c44356da716a64', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 645, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_block_on_fifo'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 645, 'function': 'test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_block_on_fifo', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=645)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        upload.write_bytes(_lineaje_payload)  # a regular file at lstat time
 
         real_lstat = os.lstat
 
@@ -653,8 +877,30 @@ class TestInboundFileSandboxPerms:
             # below blocks in the kernel waiting for a writer, before the
             # S_ISREG type check can skip the non-regular inode.
             if path == upload:
+                # LINEAJE: runtime guardrail checks `path` as it flows from the agent to system, at a security decision (in TestInboundFileSandboxPerms.racing_lstat).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f8206a38cb7c42bf15529ef36c00ece01a4a7498d0625140c0f7bb64c1075a69'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f8206a38cb7c42bf15529ef36c00ece01a4a7498d0625140c0f7bb64c1075a69', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 656, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_block_on_fifo.racing_lstat'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 656, 'function': 'racing_lstat', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    path = _gr_client.enforce(_gr_site, path, content_type='application/json', variable_name='path', source_file=__file__, before_line=656)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 os.unlink(path)
                 os.mkfifo(path)
+            # LINEAJE: runtime guardrail checks `st` as it flows from the agent to the user interface, before it leaves the application (in TestInboundFileSandboxPerms.racing_lstat).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `st` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5819282ce69f438c4752e557ae5111b3210fb763a815c0a87a1fda25f550fb24'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5819282ce69f438c4752e557ae5111b3210fb763a815c0a87a1fda25f550fb24', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 658, 'function': 'TestInboundFileSandboxPerms.test_make_inbound_file_sandbox_readable_swap_after_lstat_does_not_block_on_fifo.racing_lstat'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 658, 'function': 'racing_lstat', 'agent_name': 'TestInboundFileSandboxPerms', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                st = _gr_client.enforce(_gr_site, st, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return st
 
         monkeypatch.setattr(os, "lstat", racing_lstat)
@@ -824,7 +1070,18 @@ def _file_reply(tmp_path, *, channel_name="dummy", text="Your files are ready.",
     attachments = []
     for name in ("first.csv", "second.csv"):
         path = tmp_path / name
-        path.write_text("value\n1\n")
+        _lineaje_payload = "value\n1\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _file_reply).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bfeffd170fe486c6463cd53502988cf265f208e67b9df7c022618b16a5307c6a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bfeffd170fe486c6463cd53502988cf265f208e67b9df7c022618b16a5307c6a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 827, 'function': '_file_reply'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 827, 'function': '_file_reply', 'agent_name': '_file_reply', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=827)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_text(_lineaje_payload)
         attachments.append(ResolvedAttachment(f"/mnt/user-data/outputs/{name}", path, name, "text/csv", path.stat().st_size, False))
     return OutboundMessage(channel_name=channel_name, chat_id="chat-1", thread_id="thread-1", thread_ts="source-1", connection_id="connection-1", owner_user_id="owner-1", text=text, attachments=attachments, metadata=metadata or {})
 
@@ -861,9 +1118,31 @@ class TestBaseChannelOnOutbound:
         ch = _DummyChannel(bus)
 
         f1 = tmp_path / "a.txt"
-        f1.write_text("aaa")
+        _lineaje_payload = "aaa"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestBaseChannelOnOutbound.test_send_file_called_for_each_attachment).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:331646bc70022781d58662547b78422c345d60a4035ebc062d549c90cddfd295'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:331646bc70022781d58662547b78422c345d60a4035ebc062d549c90cddfd295', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 864, 'function': 'TestBaseChannelOnOutbound.test_send_file_called_for_each_attachment'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 864, 'function': 'test_send_file_called_for_each_attachment', 'agent_name': 'TestBaseChannelOnOutbound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=864)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f1.write_text(_lineaje_payload)
         f2 = tmp_path / "b.png"
-        f2.write_bytes(b"\x89PNG")
+        _lineaje_payload = b"\x89PNG"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestBaseChannelOnOutbound.test_send_file_called_for_each_attachment).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8c0d4ec35b845b2733806fc5c6b66b8532006b882e55f4cea80a32d74c296f79'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c0d4ec35b845b2733806fc5c6b66b8532006b882e55f4cea80a32d74c296f79', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 866, 'function': 'TestBaseChannelOnOutbound.test_send_file_called_for_each_attachment'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 866, 'function': 'test_send_file_called_for_each_attachment', 'agent_name': 'TestBaseChannelOnOutbound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=866)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f2.write_bytes(_lineaje_payload)
 
         att1 = ResolvedAttachment("/mnt/user-data/outputs/a.txt", f1, "a.txt", "text/plain", 3, False)
         att2 = ResolvedAttachment("/mnt/user-data/outputs/b.png", f2, "b.png", "image/png", 4, True)
@@ -922,9 +1201,31 @@ class TestBaseChannelOnOutbound:
         ch.send_file = flaky_send_file  # type: ignore
 
         f1 = tmp_path / "fail.txt"
-        f1.write_text("x")
+        _lineaje_payload = "x"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestBaseChannelOnOutbound.test_send_file_failure_does_not_block_others).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:25dfd57cf9df1ccd34c3c5b6c233c19dd7905e1943ad1c1d0ad0053bde247d87'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:25dfd57cf9df1ccd34c3c5b6c233c19dd7905e1943ad1c1d0ad0053bde247d87', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 925, 'function': 'TestBaseChannelOnOutbound.test_send_file_failure_does_not_block_others'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 925, 'function': 'test_send_file_failure_does_not_block_others', 'agent_name': 'TestBaseChannelOnOutbound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=925)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f1.write_text(_lineaje_payload)
         f2 = tmp_path / "ok.txt"
-        f2.write_text("y")
+        _lineaje_payload = "y"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestBaseChannelOnOutbound.test_send_file_failure_does_not_block_others).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:31519a0a362faea2e22624220e46323160d73f61f30cc1bdc6c148f7a7fd8586'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:31519a0a362faea2e22624220e46323160d73f61f30cc1bdc6c148f7a7fd8586', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 927, 'function': 'TestBaseChannelOnOutbound.test_send_file_failure_does_not_block_others'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 927, 'function': 'test_send_file_failure_does_not_block_others', 'agent_name': 'TestBaseChannelOnOutbound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=927)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f2.write_text(_lineaje_payload)
 
         att1 = ResolvedAttachment("/mnt/user-data/outputs/fail.txt", f1, "fail.txt", "text/plain", 1, False)
         att2 = ResolvedAttachment("/mnt/user-data/outputs/ok.txt", f2, "ok.txt", "text/plain", 1, False)
@@ -1044,7 +1345,18 @@ class TestBaseChannelOnOutbound:
         ch.send = failing_send  # type: ignore
 
         f = tmp_path / "a.pdf"
-        f.write_bytes(b"%PDF")
+        _lineaje_payload = b"%PDF"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestBaseChannelOnOutbound.test_send_raises_skips_file_uploads).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8bc9d5874e238f7b1e38b4f0b9b09f54dc2a08fffe70180fdc01316eeeffc8f8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8bc9d5874e238f7b1e38b4f0b9b09f54dc2a08fffe70180fdc01316eeeffc8f8', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1047, 'function': 'TestBaseChannelOnOutbound.test_send_raises_skips_file_uploads'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1047, 'function': 'test_send_raises_skips_file_uploads', 'agent_name': 'TestBaseChannelOnOutbound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1047)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        f.write_bytes(_lineaje_payload)
         att = ResolvedAttachment("/mnt/user-data/outputs/a.pdf", f, "a.pdf", "application/pdf", 4, False)
         msg = OutboundMessage(
             channel_name="dummy",
@@ -1672,6 +1984,18 @@ class TestWeChatDownloadGuardLabels:
         channel = WechatChannel(MessageBus(), config={"bot_token": "test-token"})
         channel._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))  # type: ignore[assignment]
         self._aes_key = base64.b64encode(b"\x01" * 16).decode()
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestWeChatDownloadGuardLabels._channel_with).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:177a77e9d855460513eb35c1f02030551861deddd750b44c07afcc461bd88f85'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:177a77e9d855460513eb35c1f02030551861deddd750b44c07afcc461bd88f85', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1675, 'function': 'TestWeChatDownloadGuardLabels._channel_with'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1675, 'function': '_channel_with', 'agent_name': 'TestWeChatDownloadGuardLabels', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     @staticmethod
@@ -1793,6 +2117,18 @@ def test_embedded_upload_retries_claim_collision(tmp_path, monkeypatch, channel_
             content = f"other-publisher-{len(other_files)}".encode()
             write_upload_file_no_symlink(uploads, chosen, content, exclusive=True)
             other_files[chosen] = content
+        # LINEAJE: runtime guardrail checks `chosen` as it flows from the agent to the user interface, before it leaves the application (in TestWeChatDownloadGuardLabels.publish_after_claim).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `chosen` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6f86fac7bd07f9e2c9e35f790eb588283261b4705c9e9ca340fd6842a25ec729'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6f86fac7bd07f9e2c9e35f790eb588283261b4705c9e9ca340fd6842a25ec729', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1796, 'function': 'test_embedded_upload_retries_claim_collision.publish_after_claim'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1796, 'function': 'publish_after_claim', 'agent_name': 'TestWeChatDownloadGuardLabels', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            chosen = _gr_client.enforce(_gr_site, chosen, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return chosen
 
     monkeypatch.setattr(module, "claim_unique_filename", publish_after_claim)
@@ -1842,6 +2178,18 @@ class TestWecomMediaSizeLimits:
         channel = WeComChannel(MessageBus(), {})
         channel._ws_client = SimpleNamespace(reply=AsyncMock())
         channel._upload_media_ws = AsyncMock(return_value="media-1")
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestWecomMediaSizeLimits._channel).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0daf2efca213fb441c58fbc96c17f0e8f7a879a7702338e96e21a56b649c7345'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0daf2efca213fb441c58fbc96c17f0e8f7a879a7702338e96e21a56b649c7345', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1845, 'function': 'TestWecomMediaSizeLimits._channel'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1845, 'function': '_channel', 'agent_name': 'TestWecomMediaSizeLimits', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     def test_image_above_two_megabytes_reaches_the_uploader(self, tmp_path):
@@ -1851,7 +2199,18 @@ class TestWecomMediaSizeLimits:
         channel._ws_stream_ids[msg.thread_ts] = "stream-1"
 
         path = tmp_path / "chart.png"
-        path.write_bytes(b"\x89PNG\r\n\x1a\n")
+        _lineaje_payload = b"\x89PNG\r\n\x1a\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestWecomMediaSizeLimits.test_image_above_two_megabytes_reaches_the_uploader).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:deef5bc14d77dd252c1e42736c2fc47c548d1344421abf8bc19078251e62c714'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:deef5bc14d77dd252c1e42736c2fc47c548d1344421abf8bc19078251e62c714', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1854, 'function': 'TestWecomMediaSizeLimits.test_image_above_two_megabytes_reaches_the_uploader'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1854, 'function': 'test_image_above_two_megabytes_reaches_the_uploader', 'agent_name': 'TestWecomMediaSizeLimits', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1854)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_bytes(_lineaje_payload)
         attachment = ResolvedAttachment(
             "/mnt/user-data/outputs/chart.png",
             path,
@@ -1871,7 +2230,18 @@ class TestWecomMediaSizeLimits:
         channel._ws_stream_ids[msg.thread_ts] = "stream-1"
 
         path = tmp_path / "huge.png"
-        path.write_bytes(b"\x89PNG\r\n\x1a\n")
+        _lineaje_payload = b"\x89PNG\r\n\x1a\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestWecomMediaSizeLimits.test_image_above_the_platform_limit_is_still_skipped).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e23aa1416146013c5a3222544d9e190832949454bf024c1c57ee67539c84ef39'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e23aa1416146013c5a3222544d9e190832949454bf024c1c57ee67539c84ef39', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1874, 'function': 'TestWecomMediaSizeLimits.test_image_above_the_platform_limit_is_still_skipped'}, 'file': 'backend/tests/test_channel_file_attachments.py', 'line': 1874, 'function': 'test_image_above_the_platform_limit_is_still_skipped', 'agent_name': 'TestWecomMediaSizeLimits', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1874)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_bytes(_lineaje_payload)
         attachment = ResolvedAttachment(
             "/mnt/user-data/outputs/huge.png",
             path,

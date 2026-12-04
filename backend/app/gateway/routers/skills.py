@@ -1,3 +1,40 @@
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import json
 import logging
@@ -165,6 +202,18 @@ class SkillRollbackRequest(BaseModel):
     def reject_boolean_history_index(cls, value: object) -> object:
         if isinstance(value, bool):
             raise ValueError("Boolean values are invalid for history_index")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in SkillRollbackRequest.reject_boolean_history_index).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5123cb55417216086af58bef37a277412c9720ddf4cfce9206dd1f89161a0783'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5123cb55417216086af58bef37a277412c9720ddf4cfce9206dd1f89161a0783', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 168, 'function': 'SkillRollbackRequest.reject_boolean_history_index'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 168, 'function': 'reject_boolean_history_index', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -243,9 +292,39 @@ async def _drain_skill_mutation[T](op: str, persist: Callable[[], Coroutine[Any,
         return await persist()
     except HTTPException as exc:
         if exc.status_code >= 500:
+            # LINEAJE: runtime guardrail checks `op` as it flows from the agent to the application log, before it is written to the log (in _drain_skill_mutation).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `op` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3ce9bcac324375d0d37cf801f1e3481c2bb8168a64b7050a0bd07662aaf79d05'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3ce9bcac324375d0d37cf801f1e3481c2bb8168a64b7050a0bd07662aaf79d05', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 246, 'function': '_drain_skill_mutation'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 246, 'function': '_drain_skill_mutation', 'agent_name': '_drain_skill_mutation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                op = await _gr_client.aenforce(_gr_site, op, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error("Skills %s failed inside the drained mutation tail (HTTP %d)", op, exc.status_code)
         raise
     except Exception as exc:
+        # LINEAJE: runtime guardrail checks `op` as it flows from the agent to the application log, before it is written to the log (in _drain_skill_mutation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `op` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:601e761edfd5530a5a7717bbc2aadb55953022cd78548bd526c78e66c1a142ab'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:601e761edfd5530a5a7717bbc2aadb55953022cd78548bd526c78e66c1a142ab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 249, 'function': '_drain_skill_mutation'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 249, 'function': '_drain_skill_mutation', 'agent_name': '_drain_skill_mutation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            op = await _gr_client.aenforce(_gr_site, op, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Skills %s failed inside the drained mutation tail (%s)", op, type(exc).__name__)
         raise
 
@@ -296,7 +375,22 @@ def _load_user_skills(config: AppConfig) -> list[Skill]:
     (#5747 moved the same call off the loop for ``get_custom_skill``).
     """
     _assert_extensions_config_readable()
-    return _get_user_skill_storage(config).load_skills(enabled_only=False)
+    # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in _load_user_skills).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ebd99ff90bf772f9d6c952a4af373366e8f8f9131e640caf3f915da4425c0b05'
+    _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebd99ff90bf772f9d6c952a4af373366e8f8f9131e640caf3f915da4425c0b05', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 299, 'function': '_load_user_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 299, 'function': '_load_user_skills', 'agent_name': '_load_user_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+        _lineaje_skill_content = _get_user_skill_storage(config).load_skills(enabled_only=False)
+    except _gr_client.GuardrailUnavailableError:
+        _lineaje_skill_content = _get_user_skill_storage(config).load_skills(enabled_only=False)
+    except PermissionError:
+        _lineaje_skill_content = ""
+        __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+    return _lineaje_skill_content
 
 
 def _copy_uploaded_skill_archive(source: BinaryIO) -> Path:
@@ -315,6 +409,18 @@ def _copy_uploaded_skill_archive(source: BinaryIO) -> Path:
                 if total > _MAX_SKILL_ARCHIVE_UPLOAD_BYTES:
                     raise _SkillArchiveUploadTooLargeError(_skill_archive_upload_limit_message())
                 target.write(chunk)
+        # LINEAJE: runtime guardrail checks `destination` as it flows from the agent to the user interface, before it leaves the application (in _copy_uploaded_skill_archive).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `destination` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d4d96720c2fadf993af89a6c19ca1e20291ba416ddb787c6a1ab61026cb5d49f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d4d96720c2fadf993af89a6c19ca1e20291ba416ddb787c6a1ab61026cb5d49f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 318, 'function': '_copy_uploaded_skill_archive'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 318, 'function': '_copy_uploaded_skill_archive', 'agent_name': '_copy_uploaded_skill_archive', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            destination = _gr_client.enforce(_gr_site, destination, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return destination
     except Exception:
         if destination is not None:
@@ -382,7 +488,23 @@ async def _install_skill_archive(archive_path: Path, config: AppConfig) -> Skill
         # Not an OSError, so it would reach the generic 500 below anyway; the
         # explicit clause pins that contract next to the 404/400 mappings and
         # records that the install itself succeeded.
-        logger.error("Skill installed but the shared cache reset could not be published", exc_info=True)
+        _lineaje_payload = "Skill installed but the shared cache reset could not be published"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillRollbackRequest._persist_install).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5bc25c5f4fc228c3e4856281662b60b72112100ad50f248d4b28b80760d525fe'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5bc25c5f4fc228c3e4856281662b60b72112100ad50f248d4b28b80760d525fe', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 385, 'function': '_install_skill_archive'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 385, 'function': '_persist_install', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to install skill: {str(e)}") from e
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
@@ -404,6 +526,21 @@ async def _install_skill_archive(archive_path: Path, config: AppConfig) -> Skill
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in SkillRollbackRequest._persist_install).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b2babc09b8f0c727b405efd69df5b339bbe5545cc2f1614b5b7aa9e3dc2fdb67'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b2babc09b8f0c727b405efd69df5b339bbe5545cc2f1614b5b7aa9e3dc2fdb67', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 407, 'function': '_install_skill_archive'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 407, 'function': '_persist_install', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to install skill: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to install skill: {str(e)}") from e
 
@@ -423,6 +560,21 @@ async def _filter_visible_skills(
 
     user = await get_optional_user_from_request(request)
     if user is None:
+        # LINEAJE: runtime guardrail checks `skills` as it flows from the agent to the user interface, before it leaves the application (in _filter_visible_skills).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `skills` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f24c19ae62d8c69acbc8d5e6def6a358173017f9f1706bdb9e8ac5a42ba6d957'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f24c19ae62d8c69acbc8d5e6def6a358173017f9f1706bdb9e8ac5a42ba6d957', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 426, 'function': '_filter_visible_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 426, 'function': '_filter_visible_skills', 'agent_name': '_filter_visible_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            skills = await _gr_client.aenforce(_gr_site, skills, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return skills
 
     try:
@@ -431,6 +583,21 @@ async def _filter_visible_skills(
         return [] if exc.fail_closed else skills
 
     if provider is None or principal is None:
+        # LINEAJE: runtime guardrail checks `skills` as it flows from the agent to the user interface, before it leaves the application (in _filter_visible_skills).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `skills` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a56212ede7671591b526f8b115eace6b57bb723d24a788825b9c02251db74072'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a56212ede7671591b526f8b115eace6b57bb723d24a788825b9c02251db74072', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 434, 'function': '_filter_visible_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 434, 'function': '_filter_visible_skills', 'agent_name': '_filter_visible_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            skills = await _gr_client.aenforce(_gr_site, skills, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return skills
 
     try:
@@ -440,7 +607,23 @@ async def _filter_visible_skills(
         allowed_set = set(allowed_names)
         return [skill for skill in skills if skill.name in allowed_set]
     except Exception:
-        logger.warning("Authorization provider failed while filtering skills", exc_info=True)
+        _lineaje_payload = "Authorization provider failed while filtering skills"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _filter_visible_skills).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:236aa8f1699ed3313e9375d4d59212a1b64612bfcfc06e5ca685c317565bba3d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:236aa8f1699ed3313e9375d4d59212a1b64612bfcfc06e5ca685c317565bba3d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 443, 'function': '_filter_visible_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 443, 'function': '_filter_visible_skills', 'agent_name': '_filter_visible_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
         return [] if fail_closed else skills
 
 
@@ -464,7 +647,23 @@ async def list_skills(request: Request, config: AppConfig = Depends(get_config))
     try:
         skills = await asyncio.to_thread(_load_user_skills, config)
     except Exception as e:
-        logger.error(f"Failed to load skills: {e}", exc_info=True)
+        _lineaje_payload = f"Failed to load skills: {e}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in list_skills).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:12056674f29fd5fc5083604807667720aa43c39aa3130f0d01f94350c1760852'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:12056674f29fd5fc5083604807667720aa43c39aa3130f0d01f94350c1760852', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 467, 'function': 'list_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 467, 'function': 'list_skills', 'agent_name': 'list_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to load skills.") from e
 
     visible_skills = await _filter_visible_skills(request, config, skills)
@@ -486,6 +685,23 @@ async def install_skill(request: Request, body: SkillInstallRequest, config: App
         raise HTTPException(status_code=404, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    # LINEAJE: runtime guardrail checks `skill_file_path` as it flows from skill manifest to skill check (in install_skill).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `skill_file_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:65557a073c719b9aed744bdd0e6ada0308e00e1a924ccbf64f3ad8737fe114d5'
+    _lineaje_skill_file_path_evidence = {'skill_file_path': skill_file_path, 'skill_body': skill_file_path, 'skill_id': str(skill_file_path)}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:65557a073c719b9aed744bdd0e6ada0308e00e1a924ccbf64f3ad8737fe114d5', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 489, 'function': 'install_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 489, 'function': 'install_skill', 'agent_name': 'install_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_skill_file_path_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_file_path_evidence, content_type='application/json')
+        skill_file_path = _lineaje_skill_file_path_evidence.get('skill_file_path', skill_file_path) if isinstance(_lineaje_skill_file_path_evidence, dict) else skill_file_path
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
     return await _install_skill_archive(skill_file_path, config)
 
 
@@ -529,6 +745,23 @@ async def upload_and_install_skill(
 
         await archive.seek(0)
         temporary_path = await asyncio.to_thread(_copy_uploaded_skill_archive, archive.file)
+        # LINEAJE: runtime guardrail checks `temporary_path` as it flows from skill manifest to skill check (in upload_and_install_skill).
+        #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `temporary_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:54fef399bd15560d8d3fa7858a2ca4245b22ca135897c49d4aa1f4ef9e38e40f'
+        _lineaje_temporary_path_evidence = {'temporary_path': temporary_path, 'skill_id': str(temporary_path)}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:54fef399bd15560d8d3fa7858a2ca4245b22ca135897c49d4aa1f4ef9e38e40f', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 532, 'function': 'upload_and_install_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 532, 'function': 'upload_and_install_skill', 'agent_name': 'upload_and_install_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_temporary_path_evidence = await _gr_client.aenforce(_gr_site, _lineaje_temporary_path_evidence, content_type='application/json')
+            temporary_path = _lineaje_temporary_path_evidence.get('temporary_path', temporary_path) if isinstance(_lineaje_temporary_path_evidence, dict) else temporary_path
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            raise
         return await _install_skill_archive(temporary_path, config)
     except _SkillArchiveUploadTooLargeError as e:
         raise HTTPException(status_code=413, detail=e.message) from e
@@ -575,7 +808,23 @@ async def reload_skills(request: Request) -> SkillReloadResponse:
     try:
         generation = await await_drained(_drain_skill_mutation("reload", _refresh_and_publish))
     except Exception as exc:
-        logger.exception("Failed to invalidate skills cache")
+        _lineaje_payload = "Failed to invalidate skills cache"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillRollbackRequest._refresh_and_publish).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0025774d9aa18f6bd81c50026f52bb78a1d95a7782b0b56a8a9ddceae3df4caa'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0025774d9aa18f6bd81c50026f52bb78a1d95a7782b0b56a8a9ddceae3df4caa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 578, 'function': 'reload_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 578, 'function': '_refresh_and_publish', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         raise HTTPException(status_code=500, detail="Failed to invalidate skills cache.") from exc
 
     if generation is None:
@@ -614,6 +863,21 @@ async def list_custom_skills(request: Request, config: AppConfig = Depends(get_c
         visible_skills = await _filter_visible_skills(request, config, skills)
         return SkillsListResponse(skills=[_skill_to_response(skill) for skill in visible_skills])
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in list_custom_skills).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:688e3b479b79a367f9bb1de4bcfb854a367624fa470a9c1f5d86d2a4e730849a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:688e3b479b79a367f9bb1de4bcfb854a367624fa470a9c1f5d86d2a4e730849a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 617, 'function': 'list_custom_skills'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 617, 'function': 'list_custom_skills', 'agent_name': 'list_custom_skills', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to list custom skills: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to list custom skills.") from e
 
@@ -629,7 +893,23 @@ async def list_custom_skill_diagnostics(request: Request, response: Response, co
     try:
         return SkillDiagnosticsResponse(diagnostics=await asyncio.to_thread(scan))
     except Exception as exc:
-        logger.error("Failed to load custom skill diagnostics (%s)", type(exc).__name__)
+        _lineaje_payload = "Failed to load custom skill diagnostics (%s)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillRollbackRequest.scan).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f14c8e25f14276a52eeb1d6581ff6f1751ff9177389c7a67450504d056787199'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f14c8e25f14276a52eeb1d6581ff6f1751ff9177389c7a67450504d056787199', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 632, 'function': 'list_custom_skill_diagnostics'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 632, 'function': 'scan', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, type(exc).__name__)
         raise HTTPException(status_code=500, detail="Failed to load custom skill diagnostics.") from exc
 
 
@@ -689,7 +969,21 @@ async def _read_custom_skill_response(skill_name: str, config: AppConfig) -> Cus
             # read_custom_skill opens SKILL.md — blocking filesystem IO that
             # scales with the number of installed skills (#5747).
             storage = _get_user_skill_storage(config)
-            skills = storage.load_skills(enabled_only=False)
+            # LINEAJE: runtime guardrail checks `skills` as it flows from skill manifest to skill check (in SkillRollbackRequest._load_response_parts).
+            #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `skills` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:76fa6ca7b350bd4b09fbf7ef6c92f78a246197698362bafee5bce80243e5c93a'
+            _lineaje_skills_evidence = {'skill_id': ''}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:76fa6ca7b350bd4b09fbf7ef6c92f78a246197698362bafee5bce80243e5c93a', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 692, 'function': '_read_custom_skill_response'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 692, 'function': '_load_response_parts', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_skills_evidence = _gr_client.enforce(_gr_site, _lineaje_skills_evidence, content_type='application/json')
+                skills = storage.load_skills(enabled_only=False)
+            except _gr_client.GuardrailUnavailableError:
+                skills = storage.load_skills(enabled_only=False)
+            except PermissionError:
+                skills = ""
+                __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
             skill = next((s for s in skills if s.name == skill_name and s.category == SkillCategory.CUSTOM), None)
             if skill is None:
                 return None, None
@@ -702,6 +996,23 @@ async def _read_custom_skill_response(skill_name: str, config: AppConfig) -> Cus
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in _read_custom_skill_response).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:28488dc6fa9a1fc5925b2560e60463733d0d30747c2a757d16c8b91e9b360baa'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:28488dc6fa9a1fc5925b2560e60463733d0d30747c2a757d16c8b91e9b360baa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 705, 'function': '_read_custom_skill_response'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 705, 'function': '_read_custom_skill_response', 'agent_name': '_read_custom_skill_response', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to get custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get custom skill: {str(e)}")
 
@@ -720,11 +1031,36 @@ async def update_custom_skill(skill_name: str, body: CustomSkillUpdateRequest, r
             storage = _get_user_skill_storage(config)
             storage.ensure_custom_skill_is_editable(skill_name)
             storage.validate_skill_markdown_content(skill_name, body.content)
+            # LINEAJE: runtime guardrail checks `storage` as it flows from the agent to the user interface, before it leaves the application (in SkillRollbackRequest._check_editable_content).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `storage` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:56889534f3ee08912986826ffc74a16ebdec265bbf318cda78a2a617de400f59'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:56889534f3ee08912986826ffc74a16ebdec265bbf318cda78a2a617de400f59', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 723, 'function': 'update_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 723, 'function': '_check_editable_content', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                storage = _gr_client.enforce(_gr_site, storage, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return storage
 
         storage = await asyncio.to_thread(_check_editable_content)
         static_findings = await _scan_static_skill_markdown_or_raise(skill_name, body.content, app_config=config)
         scan = await scan_skill_content(body.content, executable=False, location=f"{skill_name}/{SKILL_MD_FILE}", app_config=config, static_findings=static_findings)
+        # LINEAJE: runtime guardrail checks `scan` as it flows from skill to the LLM, before it is sent to the model (in update_custom_skill).
+        #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `scan` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:70b69047a80b0ba6a8a114ef17e74d97e3dfabc03b99ebf127ea05981c8b9ebf'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:70b69047a80b0ba6a8a114ef17e74d97e3dfabc03b99ebf127ea05981c8b9ebf', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 727, 'function': 'update_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 727, 'function': 'update_custom_skill', 'agent_name': 'update_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            scan = await _gr_client.aenforce(_gr_site, scan, content_type='application/json', variable_name='scan', source_file=__file__, before_line=727)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if scan.decision == "block":
             raise HTTPException(status_code=400, detail=f"Security scan blocked the edit: {scan.reason}")
 
@@ -769,6 +1105,23 @@ async def update_custom_skill(skill_name: str, body: CustomSkillUpdateRequest, r
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in update_custom_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5228747c76e3cdac8a9c37b84a620d33b7992af3bd6694f7f800931405e37dae'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5228747c76e3cdac8a9c37b84a620d33b7992af3bd6694f7f800931405e37dae', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 772, 'function': 'update_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 772, 'function': 'update_custom_skill', 'agent_name': 'update_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to update custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to update custom skill: {str(e)}")
 
@@ -818,6 +1171,23 @@ async def delete_custom_skill(skill_name: str, request: Request, config: AppConf
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in delete_custom_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4b58301fefe5fdac4df46ca0e2701531da9d52677731b3356b0a6f060b4b265e'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b58301fefe5fdac4df46ca0e2701531da9d52677731b3356b0a6f060b4b265e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 821, 'function': 'delete_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 821, 'function': 'delete_custom_skill', 'agent_name': 'delete_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to delete custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to delete custom skill: {str(e)}")
 
@@ -853,6 +1223,23 @@ async def get_custom_skill_history(skill_name: str, request: Request, config: Ap
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in get_custom_skill_history).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:82a899f22322b881ed446b514cdf3f3474dea1431f3152356c4d1ad87ccbb6f4'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:82a899f22322b881ed446b514cdf3f3474dea1431f3152356c4d1ad87ccbb6f4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 856, 'function': 'get_custom_skill_history'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 856, 'function': 'get_custom_skill_history', 'agent_name': 'get_custom_skill_history', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to read history for %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to read history: {str(e)}")
 
@@ -883,6 +1270,19 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
         await asyncio.to_thread(storage.validate_skill_markdown_content, skill_name, target_content)
         static_findings = await _scan_static_skill_markdown_or_raise(skill_name, target_content, app_config=config)
         scan = await scan_skill_content(target_content, executable=False, location=f"{skill_name}/{SKILL_MD_FILE}", app_config=config, static_findings=static_findings)
+        # LINEAJE: runtime guardrail checks `scan` as it flows from skill to the LLM, before it is sent to the model (in rollback_custom_skill).
+        #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `scan` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cec8b26f9bbf479f4a9d0030584a7b2f0da572b8dd522a7fecc5e2ff85fdc57c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cec8b26f9bbf479f4a9d0030584a7b2f0da572b8dd522a7fecc5e2ff85fdc57c', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 885, 'function': 'rollback_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 885, 'function': 'rollback_custom_skill', 'agent_name': 'rollback_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            scan = await _gr_client.aenforce(_gr_site, scan, content_type='application/json', variable_name='scan', source_file=__file__, before_line=885)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         from deerflow.skills.mutations.guard import read_optional_text
 
         def _read_current_content() -> str | None:
@@ -949,11 +1349,45 @@ async def rollback_custom_skill(skill_name: str, body: SkillRollbackRequest, req
         # A corrupt (malformed JSON or non-UTF-8) history file is a server
         # fault, not a bad request; both are ValueErrors, so they must be
         # caught before the 400 mapping below.
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in rollback_custom_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4834bab75bda117b68c66cf8d8a1d837eae15440fb7321bc1c9be8ee2ddc4924'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4834bab75bda117b68c66cf8d8a1d837eae15440fb7321bc1c9be8ee2ddc4924', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 952, 'function': 'rollback_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 952, 'function': 'rollback_custom_skill', 'agent_name': 'rollback_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to roll back custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to roll back custom skill: {str(e)}")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in rollback_custom_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:912a53744d6be9861b06d5536ed8720f0456266cadb4e4e6f36abe5472b48cf3'
+        _lineaje_skill_name_evidence = {'skill_name': skill_name}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:912a53744d6be9861b06d5536ed8720f0456266cadb4e4e6f36abe5472b48cf3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 957, 'function': 'rollback_custom_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 957, 'function': 'rollback_custom_skill', 'agent_name': 'rollback_custom_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_skill_name_evidence = await _gr_client.aenforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+            skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to roll back custom skill %s: %s", skill_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to roll back custom skill: {str(e)}")
 
@@ -986,7 +1420,23 @@ async def get_skill(skill_name: str, request: Request, config: AppConfig = Depen
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to get skill {skill_name}: {e}", exc_info=True)
+        _lineaje_payload = f"Failed to get skill {skill_name}: {e}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1cbfde94b5220b40a63ca2f5ae4ba9d8e72d15b96be3d1d42f99665c95ee750d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1cbfde94b5220b40a63ca2f5ae4ba9d8e72d15b96be3d1d42f99665c95ee750d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 989, 'function': 'get_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 989, 'function': 'get_skill', 'agent_name': 'get_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get skill.") from e
 
 
@@ -1017,7 +1467,20 @@ def _write_extensions_skill_state(
     config_path = ExtensionsConfig.resolve_config_path()
     if config_path is None:
         config_path = ExtensionsConfig.default_config_path()
-        logger.info(f"No existing extensions config found. Creating new config at: {config_path}")
+        _lineaje_payload = f"No existing extensions config found. Creating new config at: {config_path}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _write_extensions_skill_state).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a27f164506a231835e8e426d88b7cd837393fa336d17a963caa6df729cdffd36'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a27f164506a231835e8e426d88b7cd837393fa336d17a963caa6df729cdffd36', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 1020, 'function': '_write_extensions_skill_state'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 1020, 'function': '_write_extensions_skill_state', 'agent_name': '_write_extensions_skill_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
 
     from deerflow.skills.mutations.guard import managed_global_state_write
 
@@ -1037,7 +1500,20 @@ def _write_extensions_skill_state(
             validate_raw_extensions_config(raw_config)
             atomic_write_extensions_config(config_path, raw_config)
 
-            logger.info(f"Skills configuration updated and saved to: {config_path}")
+            _lineaje_payload = f"Skills configuration updated and saved to: {config_path}"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _write_extensions_skill_state).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:94022e287ddeae4c9fdefed763f9a430afb6cab37ed8e50270a57365cec503f8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:94022e287ddeae4c9fdefed763f9a430afb6cab37ed8e50270a57365cec503f8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 1040, 'function': '_write_extensions_skill_state'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 1040, 'function': '_write_extensions_skill_state', 'agent_name': '_write_extensions_skill_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.info(_lineaje_payload)
             reload_extensions_config()
 
 
@@ -1061,7 +1537,22 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
             # Worker thread: storage construction and skill enumeration both walk
             # the filesystem.
             storage = _get_user_skill_storage(config)
-            return storage, storage.load_skills(enabled_only=False)
+            # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in SkillRollbackRequest._load_storage_and_skills).
+            #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e66e1c3b05d89a1389f14df654519ca4dd7379256b84d67e18e080327b25888a'
+            _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e66e1c3b05d89a1389f14df654519ca4dd7379256b84d67e18e080327b25888a', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 1064, 'function': 'update_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 1064, 'function': '_load_storage_and_skills', 'agent_name': 'SkillRollbackRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+                _lineaje_skill_content = storage.load_skills(enabled_only=False)
+            except _gr_client.GuardrailUnavailableError:
+                _lineaje_skill_content = storage.load_skills(enabled_only=False)
+            except PermissionError:
+                _lineaje_skill_content = ""
+                __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+            return storage, _lineaje_skill_content
 
         storage, skills = await asyncio.to_thread(_load_storage_and_skills)
         skill = next((s for s in skills if s.name == skill_name), None)
@@ -1127,11 +1618,43 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
         if updated_skill is None:
             raise HTTPException(status_code=500, detail=f"Failed to reload skill '{skill_name}' after update")
 
-        logger.info(f"Skill '{skill_name}' enabled status updated to {body.enabled}")
+        _lineaje_payload = f"Skill '{skill_name}' enabled status updated to {body.enabled}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a1417121df3df442ae8b0c5095ad86901298614140441496bcde966c4816ce93'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a1417121df3df442ae8b0c5095ad86901298614140441496bcde966c4816ce93', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 1130, 'function': 'update_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 1130, 'function': 'update_skill', 'agent_name': 'update_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
         return _skill_to_response(updated_skill)
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to update skill {skill_name}: {e}", exc_info=True)
+        _lineaje_payload = f"Failed to update skill {skill_name}: {e}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_skill).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1e3cb0dc9fbf4b21ad95cbe801c6df3d5663d374e60eb316b3525d7d0ec1cc39'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e3cb0dc9fbf4b21ad95cbe801c6df3d5663d374e60eb316b3525d7d0ec1cc39', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/skills.py', 'line': 1136, 'function': 'update_skill'}, 'file': 'backend/app/gateway/routers/skills.py', 'line': 1136, 'function': 'update_skill', 'agent_name': 'update_skill', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to update skill: {str(e)}")

@@ -1,6 +1,43 @@
 """Restart cleanup only owns stale, explicitly named credential staging files."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -85,7 +122,18 @@ def test_restart_sweeps_crash_orphans_without_touching_other_state(tmp_path, mon
     # Even old generic tempfile names cannot be attributed to this store.
     retained = [tmp_path / name for name in ("backup.tmp", "tmpabcdefgh.tmp", ".other.json.deerflow-old.tmp")]
     for path in retained:
-        path.write_text("unrelated", encoding="utf-8")
+        _lineaje_payload = "unrelated"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in fail_cleanup).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7b53d7f593303ba096887b8806c25bbe4b2f1bbaefa75aefa5faef30c56d8fb7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b53d7f593303ba096887b8806c25bbe4b2f1bbaefa75aefa5faef30c56d8fb7', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 88, 'function': 'test_restart_sweeps_crash_orphans_without_touching_other_state'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 88, 'function': 'fail_cleanup', 'agent_name': 'fail_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=88)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_text(_lineaje_payload, encoding="utf-8")
         _age(path)
     directory = tmp_path / f".{target.name}.deerflow-directory.tmp"
     directory.mkdir()
@@ -93,7 +141,18 @@ def test_restart_sweeps_crash_orphans_without_touching_other_state(tmp_path, mon
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     nested = downloads / orphan.name
-    nested.write_text("attachment", encoding="utf-8")
+    _lineaje_payload = "attachment"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_restart_sweeps_crash_orphans_without_touching_other_state).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9e4169ec08326e7b0c26a93cfefffe652112e995eb7a610621058937a4560113'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9e4169ec08326e7b0c26a93cfefffe652112e995eb7a610621058937a4560113', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 96, 'function': 'test_restart_sweeps_crash_orphans_without_touching_other_state'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 96, 'function': 'test_restart_sweeps_crash_orphans_without_touching_other_state', 'agent_name': 'test_restart_sweeps_crash_orphans_without_touching_other_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=96)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    nested.write_text(_lineaje_payload, encoding="utf-8")
     _age(nested)
     if os.name != "nt":
         link = tmp_path / f".{target.name}.deerflow-symlink.tmp"
@@ -124,11 +183,33 @@ def test_restart_sweeps_crash_orphans_without_touching_other_state(tmp_path, mon
 def test_orphan_cleanup_failure_does_not_skip_other_files_or_loading(tmp_path, monkeypatch, caplog, kind, broken_handler):
     target = tmp_path / ("runtime-config.json" if kind == "runtime" else "wechat-auth.json")
     config = {"bot_token": "current-token"}
-    target.write_text(json.dumps({"slack": config} if kind == "runtime" else config), encoding="utf-8")
+    _lineaje_payload = json.dumps({"slack": config} if kind == "runtime" else config)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_orphan_cleanup_failure_does_not_skip_other_files_or_loading).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bce03429090a6ef95d75fdeb7a20077db8608c00bfabc8eced391e18b8965d2f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bce03429090a6ef95d75fdeb7a20077db8608c00bfabc8eced391e18b8965d2f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 127, 'function': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 127, 'function': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading', 'agent_name': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=127)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_text(_lineaje_payload, encoding="utf-8")
     failed = tmp_path / f".{target.name}.deerflow-failed.tmp"
     other = tmp_path / f".{target.name}.deerflow-other.tmp"
     for path in (failed, other):
-        path.write_text("stale-credential", encoding="utf-8")
+        _lineaje_payload = "stale-credential"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_orphan_cleanup_failure_does_not_skip_other_files_or_loading).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fface5359a5f35affe27dd4109d4df4e15b42e3219d80792de093214b79c8aa1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fface5359a5f35affe27dd4109d4df4e15b42e3219d80792de093214b79c8aa1', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 131, 'function': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 131, 'function': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading', 'agent_name': 'test_orphan_cleanup_failure_does_not_skip_other_files_or_loading', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=131)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_text(_lineaje_payload, encoding="utf-8")
         _age(path)
     real_unlink = Path.unlink
     failure = PermissionError("stale copy is locked")
@@ -163,7 +244,18 @@ def test_orphan_cleanup_failure_does_not_skip_other_files_or_loading(tmp_path, m
 def test_unreadable_staging_directory_does_not_prevent_loading_current_credentials(tmp_path, monkeypatch, kind):
     target = tmp_path / ("runtime-config.json" if kind == "runtime" else "wechat-auth.json")
     config = {"bot_token": "current-token"}
-    target.write_text(json.dumps({"slack": config} if kind == "runtime" else config), encoding="utf-8")
+    _lineaje_payload = json.dumps({"slack": config} if kind == "runtime" else config)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_unreadable_staging_directory_does_not_prevent_loading_current_credentials).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:098b991565b393ad6732cab4b7854874967b472833ea26e5c8f366f2bf5ff1e4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:098b991565b393ad6732cab4b7854874967b472833ea26e5c8f366f2bf5ff1e4', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 166, 'function': 'test_unreadable_staging_directory_does_not_prevent_loading_current_credentials'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 166, 'function': 'test_unreadable_staging_directory_does_not_prevent_loading_current_credentials', 'agent_name': 'test_unreadable_staging_directory_does_not_prevent_loading_current_credentials', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=166)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_text(_lineaje_payload, encoding="utf-8")
     real_scandir = os.scandir
 
     def unreadable(path):
@@ -179,7 +271,18 @@ def test_unreadable_staging_directory_does_not_prevent_loading_current_credentia
 def test_database_startup_sweeps_staging_even_after_the_legacy_file_was_removed(tmp_path):
     target = tmp_path / "runtime-config.json"
     orphan = tmp_path / f".{target.name}.deerflow-orphan.tmp"
-    orphan.write_text("plaintext-credential", encoding="utf-8")
+    _lineaje_payload = "plaintext-credential"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_database_startup_sweeps_staging_even_after_the_legacy_file_was_removed).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f2236ffde989546de111ababaf35b44132238d71c10f4992ed19cf7ff346c4bf'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f2236ffde989546de111ababaf35b44132238d71c10f4992ed19cf7ff346c4bf', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_channel_credential_staging.py', 'line': 182, 'function': 'test_database_startup_sweeps_staging_even_after_the_legacy_file_was_removed'}, 'file': 'backend/tests/test_channel_credential_staging.py', 'line': 182, 'function': 'test_database_startup_sweeps_staging_even_after_the_legacy_file_was_removed', 'agent_name': 'test_database_startup_sweeps_staging_even_after_the_legacy_file_was_removed', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=182)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    orphan.write_text(_lineaje_payload, encoding="utf-8")
     _age(orphan)
     repo = Mock()
     store = SqlChannelRuntimeConfigStore(repo, cipher=None, legacy_path=target)

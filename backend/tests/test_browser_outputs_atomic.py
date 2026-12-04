@@ -2,6 +2,43 @@
 """Browser captures must not be published half written under the final name."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import os
@@ -22,7 +59,18 @@ def publisher(request):
 
 def test_publish_replaces_only_after_content_is_complete(tmp_path, monkeypatch, publisher):
     target = tmp_path / "shot.png"
-    target.write_bytes(b"old")
+    _lineaje_payload = b"old"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_publish_replaces_only_after_content_is_complete).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:112386b4f3f0bd62fe4ec581b9bdbecc3093aeed75143404eab048242a2ccf04'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:112386b4f3f0bd62fe4ec581b9bdbecc3093aeed75143404eab048242a2ccf04', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 25, 'function': 'test_publish_replaces_only_after_content_is_complete'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 25, 'function': 'test_publish_replaces_only_after_content_is_complete', 'agent_name': 'test_publish_replaces_only_after_content_is_complete', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=25)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     replace = os.replace
     publications = []
 
@@ -50,7 +98,18 @@ def test_publish_replaces_only_after_content_is_complete(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("mode", [0o600, 0o640, 0o644])
 def test_publish_preserves_existing_permissions(tmp_path, publisher, mode):
     target = tmp_path / "shot.png"
-    target.write_bytes(b"old")
+    _lineaje_payload = b"old"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_publish_preserves_existing_permissions).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ab1a34369e57b6920346cb643b88a53474d5fbf5414a0a00a93fc855013bf835'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ab1a34369e57b6920346cb643b88a53474d5fbf5414a0a00a93fc855013bf835', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 53, 'function': 'test_publish_preserves_existing_permissions'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 53, 'function': 'test_publish_preserves_existing_permissions', 'agent_name': 'test_publish_preserves_existing_permissions', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=53)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     target.chmod(mode)
 
     publisher(target, b"new")
@@ -80,7 +139,18 @@ def test_publish_new_file_uses_normal_creation_permissions(tmp_path, publisher, 
 def test_publish_failure_preserves_target_and_cleans_temporary(tmp_path, monkeypatch, publisher, stage, existing):
     target = tmp_path / "shot.png"
     if existing:
-        target.write_bytes(b"old")
+        _lineaje_payload = b"old"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_publish_failure_preserves_target_and_cleans_temporary).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:60d9573d2fb236a60595a3cc3feea78514fa3fa627b02c49b35b63214ce4e7cd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:60d9573d2fb236a60595a3cc3feea78514fa3fa627b02c49b35b63214ce4e7cd', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 83, 'function': 'test_publish_failure_preserves_target_and_cleans_temporary'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 83, 'function': 'test_publish_failure_preserves_target_and_cleans_temporary', 'agent_name': 'test_publish_failure_preserves_target_and_cleans_temporary', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=83)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_bytes(_lineaje_payload)
     old_mode = target.stat().st_mode if existing else None
 
     def fail(*args, **kwargs):
@@ -152,7 +222,18 @@ def test_descriptor_cleanup_failure_still_attempts_unlink(tmp_path, monkeypatch,
 @pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor permissions")
 def test_publish_permission_failure_keeps_previous_file(tmp_path, monkeypatch, publisher):
     target = tmp_path / "shot.png"
-    target.write_bytes(b"old")
+    _lineaje_payload = b"old"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_publish_permission_failure_keeps_previous_file).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1a2254bbe3ac22889ea120d3f201a28c2a4b660f0a931e0ac4eef5b24ff2908f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1a2254bbe3ac22889ea120d3f201a28c2a4b660f0a931e0ac4eef5b24ff2908f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 155, 'function': 'test_publish_permission_failure_keeps_previous_file'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 155, 'function': 'test_publish_permission_failure_keeps_previous_file', 'agent_name': 'test_publish_permission_failure_keeps_previous_file', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=155)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     target.chmod(0o640)
 
     def fail(*args):
@@ -171,7 +252,18 @@ def test_screenshot_writes_preserve_existing_output_on_replace_failure(tmp_path,
     outputs_path = tmp_path / "outputs"
     outputs_path.mkdir()
     target = outputs_path / "shot.png"
-    target.write_bytes(b"old screenshot")
+    _lineaje_payload = b"old screenshot"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_screenshot_writes_preserve_existing_output_on_replace_failure).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9d02d31979a31553e733cd27f55a4c147d45b81e85dcd900264da28b2a760145'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d02d31979a31553e733cd27f55a4c147d45b81e85dcd900264da28b2a760145', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 174, 'function': 'test_screenshot_writes_preserve_existing_output_on_replace_failure'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 174, 'function': 'test_screenshot_writes_preserve_existing_output_on_replace_failure', 'agent_name': 'test_screenshot_writes_preserve_existing_output_on_replace_failure', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=174)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
 
     def fail_replace(*args):
         raise OSError("replace interrupted")
@@ -220,7 +312,18 @@ def test_both_tools_share_the_atomic_publisher():
 def test_cleanup_failure_preserves_publication_error(tmp_path, monkeypatch, publisher, publish_error, existing, caplog):
     target = tmp_path / "shot.png"
     if existing:
-        target.write_bytes(b"old")
+        _lineaje_payload = b"old"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_cleanup_failure_preserves_publication_error).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:696383382c7723de32e49350d09bb78fe174a2e0b61a9f8848578f652b498348'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:696383382c7723de32e49350d09bb78fe174a2e0b61a9f8848578f652b498348', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 223, 'function': 'test_cleanup_failure_preserves_publication_error'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 223, 'function': 'test_cleanup_failure_preserves_publication_error', 'agent_name': 'test_cleanup_failure_preserves_publication_error', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=223)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_bytes(_lineaje_payload)
     cleanup_attempts = []
 
     def fail_publish(*args):
@@ -285,7 +388,18 @@ def test_both_cleanup_failures_are_logged_without_masking_interruption(tmp_path,
 def test_failing_log_handler_preserves_error_and_independent_cleanup(tmp_path, monkeypatch, publisher, caplog, publish_error_type, existing, cleanup_failure):
     target = tmp_path / "shot.png"
     if existing:
-        target.write_bytes(b"old")
+        _lineaje_payload = b"old"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_failing_log_handler_preserves_error_and_independent_cleanup).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8185268b82755ccd07703d21c9dfdfa66de2eb7bb37df738a3dfbd33756c981f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8185268b82755ccd07703d21c9dfdfa66de2eb7bb37df738a3dfbd33756c981f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 288, 'function': 'test_failing_log_handler_preserves_error_and_independent_cleanup'}, 'file': 'backend/tests/test_browser_outputs_atomic.py', 'line': 288, 'function': 'test_failing_log_handler_preserves_error_and_independent_cleanup', 'agent_name': 'test_failing_log_handler_preserves_error_and_independent_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=288)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_bytes(_lineaje_payload)
     publish_error = publish_error_type("publication failed")
     close = os.close
     unlink = Path.unlink

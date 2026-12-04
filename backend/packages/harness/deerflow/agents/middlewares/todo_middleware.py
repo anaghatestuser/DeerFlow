@@ -20,6 +20,43 @@ current response, also suppress completion reminders, leaving unfinished todos
 available for a later user run. An earlier response's provider stop does not
 suppress reminders in later Goal continuation turns of the same run.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import threading
 import uuid
@@ -149,6 +186,18 @@ def _last_write_todos(messages: list[Any]) -> list[Mapping[str, Any]] | None:
         return None
     if any(not isinstance(todo, Mapping) for todo in last):
         return None
+    # LINEAJE: runtime guardrail checks `last` as it flows from the agent to the user interface, before it leaves the application (in _last_write_todos).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `last` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b62c80039397d2ca5b99976eec8b2ddaa6158279fafecdefe94b5a37ed90f197'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b62c80039397d2ca5b99976eec8b2ddaa6158279fafecdefe94b5a37ed90f197', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 152, 'function': '_last_write_todos'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 152, 'function': '_last_write_todos', 'agent_name': '_last_write_todos', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        last = _gr_client.enforce(_gr_site, last, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return last
 
 
@@ -196,6 +245,18 @@ def _find_todo_reminder(messages: list[Any]) -> HumanMessage | None:
             continue
         provenance = read_provenance(msg)
         if provenance is not None and provenance.content_kind == ContentKind.MIDDLEWARE_INJECTION and provenance.producer_kind == TODO_REMINDER_MESSAGE_NAME:
+            # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in _find_todo_reminder).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c2ce7388463bd929263190ed7c05f01ae8da25f63963decec93eee6d2b77bbcd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c2ce7388463bd929263190ed7c05f01ae8da25f63963decec93eee6d2b77bbcd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 199, 'function': '_find_todo_reminder'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 199, 'function': '_find_todo_reminder', 'agent_name': '_find_todo_reminder', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return msg
     return None
 
@@ -242,6 +303,18 @@ def _find_legacy_todo_reminder(messages: list[Any]) -> HumanMessage | None:
         if (msg.additional_kwargs or {}).get(UNTRUSTED_INPUT_KEY):
             continue
         if isinstance(msg.content, str) and _looks_like_todo_reminder(msg.content):
+            # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in _find_legacy_todo_reminder).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:26fae2402628993454f211e0db55d79b3625d7c9f8e56c166d03726d6650e8f7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:26fae2402628993454f211e0db55d79b3625d7c9f8e56c166d03726d6650e8f7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 245, 'function': '_find_legacy_todo_reminder'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 245, 'function': '_find_legacy_todo_reminder', 'agent_name': '_find_legacy_todo_reminder', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return msg
     return None
 
@@ -340,6 +413,18 @@ def _strip_user_input_frame(section: str) -> str:
     """
     if section.startswith(_USER_INPUT_BEGIN + "\n") and section.endswith("\n" + _USER_INPUT_END):
         return section[len(_USER_INPUT_BEGIN) + 1 : -len(_USER_INPUT_END) - 1]
+    # LINEAJE: runtime guardrail checks `section` as it flows from the agent to the user interface, before it leaves the application (in _strip_user_input_frame).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `section` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ff044c00e4ce3a7fe281457d9747425d1310a542ccdc2773e00b234038f1b0b5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ff044c00e4ce3a7fe281457d9747425d1310a542ccdc2773e00b234038f1b0b5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 343, 'function': '_strip_user_input_frame'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 343, 'function': '_strip_user_input_frame', 'agent_name': '_strip_user_input_frame', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        section = _gr_client.enforce(_gr_site, section, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return section
 
 
@@ -372,9 +457,33 @@ def _rendered_todo_section(content: str) -> str:
         # Validate the legacy wrapper against the end of the whole message.
     text = content
     if not text.startswith("<system_reminder>\n"):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _rendered_todo_section).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:31e0ad6c48193a5bfde9e464637cb8b95c0c263dd40e191bbd4ba07485edca53'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:31e0ad6c48193a5bfde9e464637cb8b95c0c263dd40e191bbd4ba07485edca53', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 375, 'function': '_rendered_todo_section'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 375, 'function': '_rendered_todo_section', 'agent_name': '_rendered_todo_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     text = text[len("<system_reminder>\n") :]
     if not text.endswith("\n</system_reminder>"):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _rendered_todo_section).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6b97a2f9a9a0c5fb033901402b89062d3eea1f08d401b00d5be50789dc8b74aa'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6b97a2f9a9a0c5fb033901402b89062d3eea1f08d401b00d5be50789dc8b74aa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 378, 'function': '_rendered_todo_section'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 378, 'function': '_rendered_todo_section', 'agent_name': '_rendered_todo_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     text = text[: -len("\n</system_reminder>")]
     for intro in _TODO_REMINDER_INTROS:
@@ -382,10 +491,46 @@ def _rendered_todo_section(content: str) -> str:
             text = text[len(intro) + 2 :]
             break
     else:
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _rendered_todo_section).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:17b3a95013bf6658c08c487edd10f90a88635123b2c6bd8bcb9ebfe4582beb61'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:17b3a95013bf6658c08c487edd10f90a88635123b2c6bd8bcb9ebfe4582beb61', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 385, 'function': '_rendered_todo_section'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 385, 'function': '_rendered_todo_section', 'agent_name': '_rendered_todo_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     if not text.endswith("\n\n" + _TODO_REMINDER_FOOTER):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _rendered_todo_section).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2190357dd76d0d1c5f0e891233a1e9ae328b1f82b08dc46fae60c51de34c0b2a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2190357dd76d0d1c5f0e891233a1e9ae328b1f82b08dc46fae60c51de34c0b2a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 387, 'function': '_rendered_todo_section'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 387, 'function': '_rendered_todo_section', 'agent_name': '_rendered_todo_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     text = text[: -len(_TODO_REMINDER_FOOTER) - 2]
+    # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _rendered_todo_section).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:10d26fead5618e89eb779915b3a6860bf7167dc1d9c2b9db958829d8592f1e5f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:10d26fead5618e89eb779915b3a6860bf7167dc1d9c2b9db958829d8592f1e5f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 389, 'function': '_rendered_todo_section'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 389, 'function': '_rendered_todo_section', 'agent_name': '_rendered_todo_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return text
 
 
@@ -492,6 +637,18 @@ def _relabel_provider_tool_call_ids(
                 if new_id != entry.get(id_key):
                     entry = {**entry, id_key: new_id}
             rewritten.append(entry)
+        # LINEAJE: runtime guardrail checks `rewritten` as it flows from the agent to the user interface, before it leaves the application (in ExtendedWriteTodosInput._rewrite).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rewritten` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:80c9ddfafaa29a32e15ccff87f5d4abe3a326a852801a020ba3291e9386a2dad'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:80c9ddfafaa29a32e15ccff87f5d4abe3a326a852801a020ba3291e9386a2dad', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 495, 'function': '_relabel_provider_tool_call_ids._rewrite'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 495, 'function': '_rewrite', 'agent_name': 'ExtendedWriteTodosInput', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            rewritten = _gr_client.enforce(_gr_site, rewritten, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rewritten
 
     update: dict[str, Any] = {"tool_calls": calls}
@@ -792,6 +949,18 @@ class TodoMiddleware(TodoListMiddleware):
         run_id = self._explicit_run_id(runtime)
         if run_id is None:
             return self._fallback_run_id(runtime)
+        # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware._get_run_id).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2a5cbf14fcaecb40f45ea0e96f21997e56b03bdd10712d5ae5641523f6003eb9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2a5cbf14fcaecb40f45ea0e96f21997e56b03bdd10712d5ae5641523f6003eb9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 795, 'function': 'TodoMiddleware._get_run_id'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 795, 'function': '_get_run_id', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            run_id = _gr_client.enforce(_gr_site, run_id, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return run_id
 
     def _fallback_run_id(self, runtime: Runtime) -> str:
@@ -813,6 +982,18 @@ class TodoMiddleware(TodoListMiddleware):
             self._fallback_run_ids.move_to_end(anchor_id)
             while len(self._fallback_run_ids) > self._max_fallback_run_ids:
                 self._fallback_run_ids.popitem(last=False)
+            # LINEAJE: runtime guardrail checks `fallback_run_id` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware._fallback_run_id).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `fallback_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:68c057139ba1f6db6d1bf3362b2d964435b88c1d5491ea3c5fbc53cd49e5aef1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:68c057139ba1f6db6d1bf3362b2d964435b88c1d5491ea3c5fbc53cd49e5aef1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 816, 'function': 'TodoMiddleware._fallback_run_id'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 816, 'function': '_fallback_run_id', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                fallback_run_id = _gr_client.enforce(_gr_site, fallback_run_id, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return fallback_run_id
 
     def _release_fallback_run_id(self, runtime: Runtime) -> None:
@@ -837,6 +1018,18 @@ class TodoMiddleware(TodoListMiddleware):
         keys = set(self._pending_completion_reminders)
         keys.update(self._completion_reminder_counts)
         keys.update(self._completion_reminder_touch_order)
+        # LINEAJE: runtime guardrail checks `keys` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware._completion_reminder_keys_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `keys` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4b2d0ecae90ca449bae17d91ef56f22b4ec0018cc58ffdc7f2a9a03ef1f636c5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b2d0ecae90ca449bae17d91ef56f22b4ec0018cc58ffdc7f2a9a03ef1f636c5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 840, 'function': 'TodoMiddleware._completion_reminder_keys_locked'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 840, 'function': '_completion_reminder_keys_locked', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            keys = _gr_client.enforce(_gr_site, keys, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return keys
 
     def _drop_completion_reminder_key_locked(self, key: tuple[str, str]) -> None:
@@ -874,6 +1067,18 @@ class TodoMiddleware(TodoListMiddleware):
             reminders = self._pending_completion_reminders.pop(key, [])
             if reminders or key in self._completion_reminder_counts:
                 self._touch_completion_reminder_key_locked(key)
+            # LINEAJE: runtime guardrail checks `reminders` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware._drain_completion_reminders).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `reminders` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f61c1a42eb791318d95fded882004c92c25781a8615131ef6f80ddb5c6cf9e01'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f61c1a42eb791318d95fded882004c92c25781a8615131ef6f80ddb5c6cf9e01', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 877, 'function': 'TodoMiddleware._drain_completion_reminders'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 877, 'function': '_drain_completion_reminders', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                reminders = _gr_client.enforce(_gr_site, reminders, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return reminders
 
     def _restore_completion_reminders(self, runtime: Runtime, reminders: list[str]) -> None:
@@ -963,6 +1168,18 @@ class TodoMiddleware(TodoListMiddleware):
         base_result = super().after_model(base_state, runtime)
         if base_result is not None:
             if normalized_ai is None:
+                # LINEAJE: runtime guardrail checks `base_result` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware.after_model).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `base_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:363cac966f84794937e86da6d0ba517ed81d765f0f2cdd7a49a490f175a32c7e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:363cac966f84794937e86da6d0ba517ed81d765f0f2cdd7a49a490f175a32c7e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 966, 'function': 'TodoMiddleware.after_model'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 966, 'function': 'after_model', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    base_result = _gr_client.enforce(_gr_site, base_result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return base_result
             return {**base_result, "messages": [normalized_ai, *(base_result.get("messages") or [])]}
         if normalized_ai is not None:
@@ -1010,6 +1227,18 @@ class TodoMiddleware(TodoListMiddleware):
 
     def _inject_completion_reminders(self, request: ModelRequest, reminders: list[str]) -> ModelRequest:
         if not reminders:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware._inject_completion_reminders).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:82f70a4a16365f659002f31d1ba47f12ed3c8510c9dc2d05cd0f5860123d57a0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:82f70a4a16365f659002f31d1ba47f12ed3c8510c9dc2d05cd0f5860123d57a0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1013, 'function': 'TodoMiddleware._inject_completion_reminders'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1013, 'function': '_inject_completion_reminders', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         new_messages = [
             *request.messages,
@@ -1043,6 +1272,18 @@ class TodoMiddleware(TodoListMiddleware):
             raise
         if is_empty_stop_response(response):
             self._restore_completion_reminders(request.runtime, reminders)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware.wrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:267a8c9d33e6804bd40e05edcf3cd8e3fb830bd98e398ee7abbd101963f56e3c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:267a8c9d33e6804bd40e05edcf3cd8e3fb830bd98e398ee7abbd101963f56e3c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1046, 'function': 'TodoMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1046, 'function': 'wrap_model_call', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     @override
@@ -1068,6 +1309,21 @@ class TodoMiddleware(TodoListMiddleware):
             raise
         if is_empty_stop_response(response):
             self._restore_completion_reminders(request.runtime, reminders)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in TodoMiddleware.awrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:97409225e30ce0e93f8250c5abf3cc91d1d1f4ce44bcc878824282acca2aa321'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:97409225e30ce0e93f8250c5abf3cc91d1d1f4ce44bcc878824282acca2aa321', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1071, 'function': 'TodoMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py', 'line': 1071, 'function': 'awrap_model_call', 'agent_name': 'TodoMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     @override

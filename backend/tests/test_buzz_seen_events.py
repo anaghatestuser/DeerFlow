@@ -1,4 +1,41 @@
 """Tests for the Buzz connector's persistent replay guard (seen-event store)."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -65,7 +102,18 @@ def test_per_channel_id_cap_evicts_oldest(tmp_path):
 
 def test_corrupt_store_file_fails_open_to_empty(tmp_path):
     path = tmp_path / "seen.json"
-    path.write_text("{not json", encoding="utf-8")
+    _lineaje_payload = "{not json"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_corrupt_store_file_fails_open_to_empty).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a129b27c4cf29ce683997cc102ca51727a4e015f5c1ac210372cca14782d4cf5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a129b27c4cf29ce683997cc102ca51727a4e015f5c1ac210372cca14782d4cf5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_buzz_seen_events.py', 'line': 68, 'function': 'test_corrupt_store_file_fails_open_to_empty'}, 'file': 'backend/tests/test_buzz_seen_events.py', 'line': 68, 'function': 'test_corrupt_store_file_fails_open_to_empty', 'agent_name': 'test_corrupt_store_file_fails_open_to_empty', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=68)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    path.write_text(_lineaje_payload, encoding="utf-8")
     store = BuzzSeenEventStore(path)
     assert not store.seen(CHANNEL, "e1")
     store.record(CHANNEL, "e1")  # recovers by overwriting on next record
@@ -80,7 +128,18 @@ def test_empty_event_id_is_never_seen_or_recorded(tmp_path):
 
 def test_unwritable_path_fails_open(tmp_path):
     blocker = tmp_path / "blocker"
-    blocker.write_text("")  # a file where the store expects a parent directory
+    _lineaje_payload = ""
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_unwritable_path_fails_open).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3fdcd8a00e30ac0d0ea4d8a795d8995c93ee00478ee4689ab6dad4dc469b5a95'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3fdcd8a00e30ac0d0ea4d8a795d8995c93ee00478ee4689ab6dad4dc469b5a95', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_buzz_seen_events.py', 'line': 83, 'function': 'test_unwritable_path_fails_open'}, 'file': 'backend/tests/test_buzz_seen_events.py', 'line': 83, 'function': 'test_unwritable_path_fails_open', 'agent_name': 'test_unwritable_path_fails_open', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=83)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    blocker.write_text(_lineaje_payload)  # a file where the store expects a parent directory
     store = BuzzSeenEventStore(blocker / "seen.json")
     store.record(CHANNEL, "e1")  # write fails, logged, no raise
     assert store.seen(CHANNEL, "e1")  # in-memory state still works
@@ -110,7 +169,18 @@ def _started_with_store(store: BuzzSeenEventStore):
 
 
 def _dispatch(ch, ev):
-    asyncio.run(ch.handle_relay_frame(json.dumps(["EVENT", "sub1", ev])))
+    _lineaje_payload = ["EVENT", "sub1", ev]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _dispatch).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ce9cd242fa2f6997d42facf4e3506519f0f194dff14bac48018f659fd440aafb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce9cd242fa2f6997d42facf4e3506519f0f194dff14bac48018f659fd440aafb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_seen_events.py', 'line': 113, 'function': '_dispatch'}, 'file': 'backend/tests/test_buzz_seen_events.py', 'line': 113, 'function': '_dispatch', 'agent_name': '_dispatch', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=113)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    asyncio.run(ch.handle_relay_frame(json.dumps(_lineaje_payload)))
 
 
 def test_redelivered_event_is_dropped_within_one_process(tmp_path):
@@ -280,7 +350,21 @@ def test_channel_stop_flushes_pending_records(tmp_path):
     ev = _event()
 
     async def dispatch_then_stop():
-        await ch.handle_relay_frame(json.dumps(["EVENT", "sub1", ev]))
+        _lineaje_payload = ["EVENT", "sub1", ev]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in dispatch_then_stop).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d4105fd5bb5a60cf35e40b950c80bc9321aefbed91665f1847f8a123d0703162'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d4105fd5bb5a60cf35e40b950c80bc9321aefbed91665f1847f8a123d0703162', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_buzz_seen_events.py', 'line': 283, 'function': 'test_channel_stop_flushes_pending_records.dispatch_then_stop'}, 'file': 'backend/tests/test_buzz_seen_events.py', 'line': 283, 'function': 'dispatch_then_stop', 'agent_name': 'dispatch_then_stop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=283)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        await ch.handle_relay_frame(json.dumps(_lineaje_payload))
         assert not path.exists()  # flush still pending
         ch._running = True  # stop() is a no-op on a never-started channel
         ch.bus.subscribe_outbound(ch._on_outbound)

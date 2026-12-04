@@ -1,4 +1,41 @@
 """Provider contracts: actual HTTP serialization, business errors and MCP tools."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 
@@ -105,6 +142,19 @@ async def test_exact_installed_launcher_discovers_and_rejects_invalid_calls(prov
         await session.initialize()
         discovered = await session.list_tools()
         assert tool in {item.name for item in discovered.tools}
+        # LINEAJE: runtime guardrail checks `tool` as it flows from the agent to a tool, after the tool returns (in test_exact_installed_launcher_discovers_and_rejects_invalid_calls).
+        #   Detected: this statement moves data from the agent to a tool with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `tool` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:72dfcd1565490a99915f792598c08d38da211b4af500466be07f348d5e2efd42'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:72dfcd1565490a99915f792598c08d38da211b4af500466be07f348d5e2efd42', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='tool', components={'invocation': {'file': 'backend/tests/test_business_plugins.py', 'line': 108, 'function': 'test_exact_installed_launcher_discovers_and_rejects_invalid_calls'}, 'file': 'backend/tests/test_business_plugins.py', 'line': 108, 'function': 'test_exact_installed_launcher_discovers_and_rejects_invalid_calls', 'agent_name': 'test_exact_installed_launcher_discovers_and_rejects_invalid_calls', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            tool = await _gr_client.aenforce(_gr_site, tool, content_type='application/json', variable_name='tool', source_file=__file__, before_line=108)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         result = await session.call_tool(tool, arguments)
         assert result.isError
         for secret in credentials.values():
@@ -129,8 +179,7 @@ async def test_real_mcp_tool_invocation_with_simulated_provider(tmp_path, provid
     from mcp.client.stdio import stdio_client
 
     script = tmp_path / "business_fixture.py"
-    script.write_text(
-        """import httpx
+    _lineaje_payload = ("""import httpx
 from deerflow.capabilities.business import build_server
 import sys
 original = httpx.AsyncClient
@@ -142,12 +191,40 @@ def handle(request):
     return httpx.Response(200, json={"errcode": 0})
 httpx.AsyncClient = lambda: original(transport=httpx.MockTransport(handle))
 build_server(sys.argv[1]).run()
-""",
+""")
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_real_mcp_tool_invocation_with_simulated_provider).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a1a394d44f51e920c4f6561d64b30e6a871eeb7f2467bc48cd5d59f667d5894b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a1a394d44f51e920c4f6561d64b30e6a871eeb7f2467bc48cd5d59f667d5894b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_business_plugins.py', 'line': 132, 'function': 'test_real_mcp_tool_invocation_with_simulated_provider'}, 'file': 'backend/tests/test_business_plugins.py', 'line': 132, 'function': 'test_real_mcp_tool_invocation_with_simulated_provider', 'agent_name': 'test_real_mcp_tool_invocation_with_simulated_provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=132)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    script.write_text(
+        _lineaje_payload,
         encoding="utf-8",
     )
     params = StdioServerParameters(command=sys.executable, args=["-I", str(script), provider], env=connection_config(provider, credentials)["env"])
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
+        # LINEAJE: runtime guardrail checks `tool` as it flows from the agent to a tool, after the tool returns (in handle).
+        #   Detected: this statement moves data from the agent to a tool with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `tool` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b78fcc8c2537d3016e13341d2a40da1922b0c41b2531f248ac02199f3449b31e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b78fcc8c2537d3016e13341d2a40da1922b0c41b2531f248ac02199f3449b31e', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='tool', components={'invocation': {'file': 'backend/tests/test_business_plugins.py', 'line': 151, 'function': 'test_real_mcp_tool_invocation_with_simulated_provider'}, 'file': 'backend/tests/test_business_plugins.py', 'line': 151, 'function': 'handle', 'agent_name': 'handle', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            tool = await _gr_client.aenforce(_gr_site, tool, content_type='application/json', variable_name='tool', source_file=__file__, before_line=151)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         result = await session.call_tool(tool, arguments)
         assert not result.isError, result
         assert expected in result.model_dump_json()
