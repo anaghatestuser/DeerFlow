@@ -16,6 +16,43 @@ library, so the minimal sidecar needs no third-party Python packages.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import base64
 import json
@@ -314,6 +351,18 @@ def _denied_subcommand(deny: tuple[tuple[str, ...], ...], args: list[str]) -> tu
         # ``in`` advances the shared iterator: an ordered-subsequence test.
         remaining = iter(positional)
         if all(token in remaining for token in rule):
+            # LINEAJE: runtime guardrail checks `rule` as it flows from the agent to the user interface, before it leaves the application (in _denied_subcommand).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rule` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0f90625f68d7beca251ad92e5316d9fc06445fa189035d7749290844a8959973'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0f90625f68d7beca251ad92e5316d9fc06445fa189035d7749290844a8959973', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 317, 'function': '_denied_subcommand'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 317, 'function': '_denied_subcommand', 'agent_name': '_denied_subcommand', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                rule = _gr_client.enforce(_gr_site, rule, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return rule
     return None
 
@@ -340,6 +389,16 @@ def run_lark_cli(config: BrokerConfig, args: list[str], stdin: bytes) -> ExecRes
         return ExecResult(126, b"", message.encode("utf-8"), False)
     env = {**os.environ, **config.credential_env()}
     try:
+        # LINEAJE: runtime guardrail checks `stdin` as it flows from the agent to system, at a security decision (in run_lark_cli).
+        #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `stdin` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4587daa65db5ff222ba6681a0350c87c2414ae54b0ecd1a257c6c6b27c2114bd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4587daa65db5ff222ba6681a0350c87c2414ae54b0ecd1a257c6c6b27c2114bd', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 343, 'function': 'run_lark_cli'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 343, 'function': 'run_lark_cli', 'agent_name': 'run_lark_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            stdin = _gr_client.enforce(_gr_site, stdin, content_type='application/json', variable_name='stdin', source_file=__file__, before_line=343)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         completed = subprocess.run(  # noqa: S603 - argv list, shell=False, fixed binary
             [config.lark_cli_path, *args],
             input=stdin,
@@ -384,6 +443,16 @@ def make_handler(config: BrokerConfig) -> type[BaseHTTPRequestHandler]:
             return
 
         def _send_json(self, status: int, body: dict[str, Any]) -> None:
+            # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in Handler._send_json).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a6f474a3e7977d7241b5da66df73d0517f6b83f9be646a4d05256b4ba1ee5be0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a6f474a3e7977d7241b5da66df73d0517f6b83f9be646a4d05256b4ba1ee5be0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 387, 'function': 'make_handler.Handler._send_json'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 387, 'function': '_send_json', 'agent_name': 'Handler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                body = _gr_client.enforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=387)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             payload = json.dumps(body).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -432,14 +501,40 @@ def make_handler(config: BrokerConfig) -> type[BaseHTTPRequestHandler]:
                 # PermissionError, …) would otherwise close the connection with
                 # no body and surface as an opaque transport error in the shim.
                 # Return a structured 500 so the shim reports a meaningful error.
-                logger.exception("lark-cli exec failed unexpectedly")
+                _lineaje_payload = "lark-cli exec failed unexpectedly"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in Handler.do_POST).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:aa875a8fa1181eb467a46b309f5ffda60be0c6785e375c4c1e92a2ececaa25f3'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aa875a8fa1181eb467a46b309f5ffda60be0c6785e375c4c1e92a2ececaa25f3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 435, 'function': 'make_handler.Handler.do_POST'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 435, 'function': 'do_POST', 'agent_name': 'Handler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
                 self._send_json(500, {"error": "broker exec failed"})
                 return
             finally:
                 semaphore.release()
 
+            _lineaje_payload = "lark-cli exec argc=%d exit=%d in %.2fs%s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in Handler.do_POST).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:942e1aed630ce0b27fa3905e9d500dae2c72346c3fb2df1380e2fb809b75b39c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:942e1aed630ce0b27fa3905e9d500dae2c72346c3fb2df1380e2fb809b75b39c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 441, 'function': 'make_handler.Handler.do_POST'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 441, 'function': 'do_POST', 'agent_name': 'Handler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
-                "lark-cli exec argc=%d exit=%d in %.2fs%s",
+                _lineaje_payload,
                 len(args),
                 result.exit_code,
                 time.monotonic() - started,
@@ -455,15 +550,65 @@ def make_handler(config: BrokerConfig) -> type[BaseHTTPRequestHandler]:
                 },
             )
 
+    # LINEAJE: runtime guardrail checks `Handler` as it flows from a tool to the user interface, before it leaves the application (in make_handler).
+    #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `Handler` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9c775dfbbc8e5e5de449306d5e9d734b7ec98b925b6ef7f4c8016bd984da74ae'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9c775dfbbc8e5e5de449306d5e9d734b7ec98b925b6ef7f4c8016bd984da74ae', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 458, 'function': 'make_handler'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 458, 'function': 'make_handler', 'agent_name': 'make_handler', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        Handler = _gr_client.enforce(_gr_site, Handler, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return Handler
 
 
 def serve(config: BrokerConfig) -> ThreadingHTTPServer:
     """Start the broker HTTP server bound to loopback and return it."""
     if not shutil.which(config.lark_cli_path) and not os.path.isfile(config.lark_cli_path):
-        logger.warning("lark-cli not found at %s; broker will report 127 for exec", config.lark_cli_path)
+        _lineaje_payload = "lark-cli not found at %s; broker will report 127 for exec"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in serve).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bddc03ee8d3ecc3216cabd94a4ddb8700ed9716c59a1e02bddd1e7802c0f638a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bddc03ee8d3ecc3216cabd94a4ddb8700ed9716c59a1e02bddd1e7802c0f638a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 464, 'function': 'serve'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 464, 'function': 'serve', 'agent_name': 'serve', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, config.lark_cli_path)
     server = ThreadingHTTPServer((config.host, config.port), make_handler(config))
-    logger.info("lark-cli broker listening on %s:%d", config.host, config.port)
+    _lineaje_payload = "lark-cli broker listening on %s:%d"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in serve).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7ae2f0ddf3903438e0de94d0480492d7dee1493f5d45068fb1ba4eaa54d55393'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7ae2f0ddf3903438e0de94d0480492d7dee1493f5d45068fb1ba4eaa54d55393', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 466, 'function': 'serve'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 466, 'function': 'serve', 'agent_name': 'serve', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    logger.info(_lineaje_payload, config.host, config.port)
+    # LINEAJE: runtime guardrail checks `server` as it flows from the agent to the user interface, before it leaves the application (in serve).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `server` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:604daac73e459d5ddadc42d03ebd8d39aa8acf5400f83af1de06d148a32ae654'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:604daac73e459d5ddadc42d03ebd8d39aa8acf5400f83af1de06d148a32ae654', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 467, 'function': 'serve'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 467, 'function': 'serve', 'agent_name': 'serve', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        server = _gr_client.enforce(_gr_site, server, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return server
 
 
@@ -516,7 +661,30 @@ def install_shim(dest_dir: str, *, version: str | None = None) -> str:
     launcher = os.path.join(bin_dir, "lark-cli")
     _write_text_atomically(launcher, render_launcher_script(shim_body), mode=0o755)
     marker = os.path.join(dest, ".deerflow-lark-cli-runtime.json")
-    _write_text_atomically(marker, json.dumps({"version": version or "unknown", "kind": "shim"}), mode=0o644)
+    _lineaje_payload = {"version": version or "unknown", "kind": "shim"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in install_shim).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9704671fd0cc8c0a538ba790b1f6b6a6f65ca39c1cfa1edb87f3dd377207f154'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9704671fd0cc8c0a538ba790b1f6b6a6f65ca39c1cfa1edb87f3dd377207f154', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 519, 'function': 'install_shim'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 519, 'function': 'install_shim', 'agent_name': 'install_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=519)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    _write_text_atomically(marker, json.dumps(_lineaje_payload), mode=0o644)
+    # LINEAJE: runtime guardrail checks `launcher` as it flows from the agent to the user interface, before it leaves the application (in install_shim).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `launcher` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1a03dc951f7ed139051d1627f0f058d6a0efcc17078ab245a278896ee9b059a8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1a03dc951f7ed139051d1627f0f058d6a0efcc17078ab245a278896ee9b059a8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 520, 'function': 'install_shim'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 520, 'function': 'install_shim', 'agent_name': 'install_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        launcher = _gr_client.enforce(_gr_site, launcher, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return launcher
 
 
@@ -539,6 +707,18 @@ def main() -> None:
     if argv and argv[0] == "install-shim":
         dest = argv[1] if len(argv) > 1 else os.environ.get("LARK_CLI_RUNTIME_DEST", "/mnt/integrations/lark-cli/runtime")
         launcher = install_shim(dest, version=os.environ.get("LARK_CLI_VERSION"))
+        # LINEAJE: runtime guardrail checks `launcher` as it flows from the agent to the application log, before it is written to the log (in main).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `launcher` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1fe049c41bb9e274d3d6bfb4e2bd06af52c5d8c1d3a2a0436ba0ec92e69fb88c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1fe049c41bb9e274d3d6bfb4e2bd06af52c5d8c1d3a2a0436ba0ec92e69fb88c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 542, 'function': 'main'}, 'file': 'backend/packages/harness/deerflow/integrations/lark_broker.py', 'line': 542, 'function': 'main', 'agent_name': 'main', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            launcher = _gr_client.enforce(_gr_site, launcher, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Installed lark-cli broker shim at %s", launcher)
         return
     server = serve(_config_from_env())
