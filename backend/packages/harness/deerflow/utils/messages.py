@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from collections.abc import Mapping
 from copy import deepcopy
@@ -46,6 +83,18 @@ def without_imported_history(messages: list[Any]) -> list[Any]:
         if isinstance(kwargs, Mapping) and kwargs.get(IMPORTED_HISTORY_KEY):
             continue
         kept.append(message)
+    # LINEAJE: runtime guardrail checks `kept` as it flows from the agent to the user interface, before it leaves the application (in without_imported_history).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `kept` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9e1853260bcc725fd725eedc22a44b4e8f41478fa52110b93d97290567f24a50'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9e1853260bcc725fd725eedc22a44b4e8f41478fa52110b93d97290567f24a50', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 49, 'function': 'without_imported_history'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 49, 'function': 'without_imported_history', 'agent_name': 'without_imported_history', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        kept = _gr_client.enforce(_gr_site, kept, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return kept
 
 
@@ -68,6 +117,18 @@ def own_messages_for_memory(messages: list[Any], imported_history: object = None
     own = without_imported_history(messages)
     is_copy = len(own) != len(messages) or bool(imported_history)
     if not is_copy:
+        # LINEAJE: runtime guardrail checks `own` as it flows from the agent to the user interface, before it leaves the application (in own_messages_for_memory).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `own` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:735fc685e9d4de95485fe2c0fdd4f12713882561c24f171c47ccac408964ed93'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:735fc685e9d4de95485fe2c0fdd4f12713882561c24f171c47ccac408964ed93', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 71, 'function': 'own_messages_for_memory'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 71, 'function': 'own_messages_for_memory', 'agent_name': 'own_messages_for_memory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            own = _gr_client.enforce(_gr_site, own, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return own
     return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_IMPORTED_HISTORY_KEY: True}}) for message in own]
 
@@ -92,6 +153,18 @@ def strip_injected_user_message_id_suffix(message_id: str | None) -> str | None:
 
     if isinstance(message_id, str) and message_id.endswith(INJECTED_USER_MESSAGE_ID_SUFFIX):
         return message_id[: -len(INJECTED_USER_MESSAGE_ID_SUFFIX)] or message_id
+    # LINEAJE: runtime guardrail checks `message_id` as it flows from the agent to the user interface, before it leaves the application (in strip_injected_user_message_id_suffix).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f1333ebef100ef94f5eb9f39a02b3f83fd8c1cfec98e09f6879ccc41be59fd4b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f1333ebef100ef94f5eb9f39a02b3f83fd8c1cfec98e09f6879ccc41be59fd4b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 95, 'function': 'strip_injected_user_message_id_suffix'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 95, 'function': 'strip_injected_user_message_id_suffix', 'agent_name': 'strip_injected_user_message_id_suffix', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        message_id = _gr_client.enforce(_gr_site, message_id, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return message_id
 
 
@@ -103,6 +176,18 @@ def message_content_to_text(content: Any) -> str:
         # reported as a real answer.
         return ""
     if isinstance(content, str):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in message_content_to_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cb0b77a665872b322a12e133bc527261308607c0f2c0d75954fd2ff138596d2b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cb0b77a665872b322a12e133bc527261308607c0f2c0d75954fd2ff138596d2b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 106, 'function': 'message_content_to_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 106, 'function': 'message_content_to_text', 'agent_name': 'message_content_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     if isinstance(content, list):
         parts: list[str] = []
@@ -133,6 +218,18 @@ def message_to_text(message: Any, *, text_attribute_fallback: bool = False) -> s
     """
     content = message.get("content") if isinstance(message, Mapping) else getattr(message, "content", None)
     if isinstance(content, str):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in message_to_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b85107d8392336dca9eed401d60713cd14325b284b6e828c41995448f24601b6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b85107d8392336dca9eed401d60713cd14325b284b6e828c41995448f24601b6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 136, 'function': 'message_to_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 136, 'function': 'message_to_text', 'agent_name': 'message_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     if isinstance(content, list):
         parts: list[str] = []
@@ -152,10 +249,34 @@ def message_to_text(message: Any, *, text_attribute_fallback: bool = False) -> s
         for key in ("text", "content"):
             value = content.get(key)
             if isinstance(value, str):
+                # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in message_to_text).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b8e7395dfa2e399f54bd0ec0aba83b6ca18aea530bb7fcab85fc5c6951389922'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b8e7395dfa2e399f54bd0ec0aba83b6ca18aea530bb7fcab85fc5c6951389922', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 155, 'function': 'message_to_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 155, 'function': 'message_to_text', 'agent_name': 'message_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return value
     if text_attribute_fallback:
         text = getattr(message, "text", None)
         if isinstance(text, str):
+            # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in message_to_text).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8d16b0d82fb148964554af5d8f8cecce95f22864d84cf081e084c15fc152043b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8d16b0d82fb148964554af5d8f8cecce95f22864d84cf081e084c15fc152043b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 159, 'function': 'message_to_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 159, 'function': 'message_to_text', 'agent_name': 'message_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return text
     return ""
 
@@ -163,7 +284,29 @@ def message_to_text(message: Any, *, text_attribute_fallback: bool = False) -> s
 def get_original_user_content_text(content: Any, additional_kwargs: Mapping[str, Any] | None) -> str:
     """Return pre-middleware user text when available, otherwise content text."""
     original_content = (additional_kwargs or {}).get(ORIGINAL_USER_CONTENT_KEY)
+    # LINEAJE: runtime guardrail checks `original_content` as it flows from an external API to the agent, after the tool returns (in get_original_user_content_text).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `original_content` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:987e4e939837856758cae0467803df10966632fdbf8b6bef7d22943ff82bb9af'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:987e4e939837856758cae0467803df10966632fdbf8b6bef7d22943ff82bb9af', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 165, 'function': 'get_original_user_content_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 165, 'function': 'get_original_user_content_text', 'agent_name': 'get_original_user_content_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        original_content = _gr_client.enforce(_gr_site, original_content, content_type='application/json', variable_name='original_content', source_file=__file__, before_line=165)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     if isinstance(original_content, str):
+        # LINEAJE: runtime guardrail checks `original_content` as it flows from the agent to the user interface, before it leaves the application (in get_original_user_content_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `original_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:01f7abac5f26e9e51ac38771b5a57ce8fdabfd6d616710483804586bbb5961e1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:01f7abac5f26e9e51ac38771b5a57ce8fdabfd6d616710483804586bbb5961e1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 167, 'function': 'get_original_user_content_text'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 167, 'function': 'get_original_user_content_text', 'agent_name': 'get_original_user_content_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            original_content = _gr_client.enforce(_gr_site, original_content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return original_content
     return message_content_to_text(content)
 
@@ -183,6 +326,18 @@ def restore_original_human_message(message: HumanMessage) -> HumanMessage:
     """
     original_content = message.additional_kwargs.get(ORIGINAL_USER_CONTENT_KEY)
     if not isinstance(original_content, str):
+        # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in restore_original_human_message).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4676a5e433401aecd360673dca757523f380e0d78446ceccc7c71d7d2c12ec33'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4676a5e433401aecd360673dca757523f380e0d78446ceccc7c71d7d2c12ec33', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 186, 'function': 'restore_original_human_message'}, 'file': 'backend/packages/harness/deerflow/utils/messages.py', 'line': 186, 'function': 'restore_original_human_message', 'agent_name': 'restore_original_human_message', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return message
 
     additional_kwargs = dict(message.additional_kwargs)

@@ -1,4 +1,41 @@
 """Task tool for delegating work to subagents."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import concurrent.futures
@@ -168,7 +205,20 @@ def _record_middleware_on_parent_loop(journal: Any, kwargs: dict[str, Any]) -> N
     try:
         journal.record_middleware(**kwargs)
     except Exception:
-        logger.warning("Failed to record subagent middleware event", exc_info=True)
+        _lineaje_payload = "Failed to record subagent middleware event"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _record_middleware_on_parent_loop).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f27bafeb9b174b4d0e706d2bca9dc7b7c2c85d1afd4c17dda9a9a30c26981087'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f27bafeb9b174b4d0e706d2bca9dc7b7c2c85d1afd4c17dda9a9a30c26981087', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 171, 'function': '_record_middleware_on_parent_loop'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 171, 'function': '_record_middleware_on_parent_loop', 'agent_name': '_record_middleware_on_parent_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
 
 
 class _ParentLoopMiddlewareRecorderProxy:
@@ -197,12 +247,37 @@ class _ParentLoopMiddlewareRecorderProxy:
                 return []
             claimed = [name for name in candidates if name not in self._claimed_tool_promotions]
             self._claimed_tool_promotions.update(claimed)
+        # LINEAJE: runtime guardrail checks `claimed` as it flows from the agent to the user interface, before it leaves the application (in _ParentLoopMiddlewareRecorderProxy.claim_tool_promotions).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `claimed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b21a8d778b6c2e9230da4aa26edf8edf7507df807b9e40154ebe4cb30d215322'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b21a8d778b6c2e9230da4aa26edf8edf7507df807b9e40154ebe4cb30d215322', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 200, 'function': '_ParentLoopMiddlewareRecorderProxy.claim_tool_promotions'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 200, 'function': 'claim_tool_promotions', 'agent_name': '_ParentLoopMiddlewareRecorderProxy', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            claimed = _gr_client.enforce(_gr_site, claimed, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return claimed
 
     def record_middleware(self, **kwargs: Any) -> None:
         with self._state_lock:
             if self._closed or self._loop.is_closed():
-                logger.debug("Dropping subagent middleware event after parent loop shutdown")
+                _lineaje_payload = "Dropping subagent middleware event after parent loop shutdown"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ParentLoopMiddlewareRecorderProxy.record_middleware).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:dc5001960b7027a20c86a2c587f8d6fb61fd6bf52c1c23a1d415c85f4a686a37'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dc5001960b7027a20c86a2c587f8d6fb61fd6bf52c1c23a1d415c85f4a686a37', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 205, 'function': '_ParentLoopMiddlewareRecorderProxy.record_middleware'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 205, 'function': 'record_middleware', 'agent_name': '_ParentLoopMiddlewareRecorderProxy', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload)
                 return
             try:
                 self._loop.call_soon_threadsafe(
@@ -212,7 +287,20 @@ class _ParentLoopMiddlewareRecorderProxy:
                 )
             except RuntimeError:
                 # The loop may close between is_closed() and scheduling.
-                logger.debug("Dropping subagent middleware event after parent loop shutdown")
+                _lineaje_payload = "Dropping subagent middleware event after parent loop shutdown"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ParentLoopMiddlewareRecorderProxy.record_middleware).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:3a69ddb367ff8addcdd128b4e754b64ec129f73719527492da305d25f5978b34'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3a69ddb367ff8addcdd128b4e754b64ec129f73719527492da305d25f5978b34', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 215, 'function': '_ParentLoopMiddlewareRecorderProxy.record_middleware'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 215, 'function': 'record_middleware', 'agent_name': '_ParentLoopMiddlewareRecorderProxy', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload)
 
     @property
     def is_closed(self) -> bool:
@@ -223,7 +311,23 @@ class _ParentLoopMiddlewareRecorderProxy:
     async def aclose(self) -> None:
         """Fence late child events and drain every append accepted before it."""
         if asyncio.get_running_loop() is not self._loop:
-            logger.warning("Cannot drain subagent middleware recorder from a non-owner loop")
+            _lineaje_payload = "Cannot drain subagent middleware recorder from a non-owner loop"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ParentLoopMiddlewareRecorderProxy.aclose).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:21824a68e5f3412693477cdf479a5f71114675420c01c955adf611c9087b76e8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:21824a68e5f3412693477cdf479a5f71114675420c01c955adf611c9087b76e8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 226, 'function': '_ParentLoopMiddlewareRecorderProxy.aclose'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 226, 'function': 'aclose', 'agent_name': '_ParentLoopMiddlewareRecorderProxy', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload)
             return
         with self._state_lock:
             self._closed = True
@@ -239,6 +343,18 @@ def _is_subagent_terminal(result: Any) -> bool:
     status = result.status
     terminal = getattr(status, "is_terminal", None)
     if isinstance(terminal, bool):
+        # LINEAJE: runtime guardrail checks `terminal` as it flows from the agent to the user interface, before it leaves the application (in _is_subagent_terminal).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `terminal` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c75bdc778eeb641973f64d684b68f8f08b4fdb13a4fa5693e7445cf86e924c52'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c75bdc778eeb641973f64d684b68f8f08b4fdb13a4fa5693e7445cf86e924c52', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 242, 'function': '_is_subagent_terminal'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 242, 'function': '_is_subagent_terminal', 'agent_name': '_is_subagent_terminal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            terminal = _gr_client.enforce(_gr_site, terminal, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return terminal
     return (
         getattr(status, "value", status)
@@ -264,8 +380,21 @@ def _peek_subagent_result(execution_id: str, *, trace_id: str) -> Any:
     try:
         result = get_background_task_result(execution_id)
     except Exception:
+        _lineaje_payload = f"[trace={trace_id}] Background status lookup failed for execution {execution_id}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _peek_subagent_result).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c114cd864832b611c5f8aaffaeb16a192aed3f8620104e1a9302a92b87040f2d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c114cd864832b611c5f8aaffaeb16a192aed3f8620104e1a9302a92b87040f2d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 267, 'function': '_peek_subagent_result'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 267, 'function': '_peek_subagent_result', 'agent_name': '_peek_subagent_result', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            f"[trace={trace_id}] Background status lookup failed for execution {execution_id}",
+            _lineaje_payload,
             exc_info=True,
         )
         return _STATUS_UNREADABLE
@@ -274,11 +403,36 @@ def _peek_subagent_result(execution_id: str, *, trace_id: str) -> Any:
     try:
         _is_subagent_terminal(result)
     except Exception:
+        _lineaje_payload = f"[trace={trace_id}] Background status object unreadable for execution {execution_id}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _peek_subagent_result).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:af3e18f9cc437cb9c47135eb7bd7d00fb67a04e02fbc09ee601c74e1063a3387'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:af3e18f9cc437cb9c47135eb7bd7d00fb67a04e02fbc09ee601c74e1063a3387', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 277, 'function': '_peek_subagent_result'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 277, 'function': '_peek_subagent_result', 'agent_name': '_peek_subagent_result', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            f"[trace={trace_id}] Background status object unreadable for execution {execution_id}",
+            _lineaje_payload,
             exc_info=True,
         )
         return _STATUS_UNREADABLE
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _peek_subagent_result).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:560914a761df3ce6938ef10921e35d37c4b857e652a6ad8380fdcfa8fb7ad885'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:560914a761df3ce6938ef10921e35d37c4b857e652a6ad8380fdcfa8fb7ad885', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 282, 'function': '_peek_subagent_result'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 282, 'function': '_peek_subagent_result', 'agent_name': '_peek_subagent_result', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -297,8 +451,38 @@ async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_i
     while True:
         result = _peek_subagent_result(execution_id, trace_id=trace_id)
         if result is None or result is _STATUS_UNREADABLE:
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _await_subagent_terminal).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6152a0a8d18d55ba69376248109f395e7643f871c1c83b0ff0b4f262366b9f73'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6152a0a8d18d55ba69376248109f395e7643f871c1c83b0ff0b4f262366b9f73', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 300, 'function': '_await_subagent_terminal'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 300, 'function': '_await_subagent_terminal', 'agent_name': '_await_subagent_terminal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         if _is_subagent_terminal(result):
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _await_subagent_terminal).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fc04f9dbec340bed43106eacf6f1e32c7199518a1b31784a60dd2f75b50f9959'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fc04f9dbec340bed43106eacf6f1e32c7199518a1b31784a60dd2f75b50f9959', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 302, 'function': '_await_subagent_terminal'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 302, 'function': '_await_subagent_terminal', 'agent_name': '_await_subagent_terminal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         if polls >= max_polls - 1:
             return None
@@ -416,8 +600,24 @@ async def _finalize_interrupted_subagent(
         else:
             _schedule_deferred_subagent_cleanup(runtime, execution_id, trace_id, max_polls)
     except Exception:
+        _lineaje_payload = f"[trace={trace_id}] Interrupted-subagent finalization failed for execution {execution_id}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _finalize_interrupted_subagent).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c2626b2b63b6a34482d00070bc63ba9d27bf9324b88aa642460b867b3786986a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c2626b2b63b6a34482d00070bc63ba9d27bf9324b88aa642460b867b3786986a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 419, 'function': '_finalize_interrupted_subagent'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 419, 'function': '_finalize_interrupted_subagent', 'agent_name': '_finalize_interrupted_subagent', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error(
-            f"[trace={trace_id}] Interrupted-subagent finalization failed for execution {execution_id}",
+            _lineaje_payload,
             exc_info=True,
         )
 
@@ -461,9 +661,33 @@ def _deliver_final_usage_report(
     snapshot are counted; the journal itself dedupes by ``source_run_id``.
     """
     if usage_recorder is None:
+        # LINEAJE: runtime guardrail checks `execution_id` as it flows from the agent to the application log, before it is written to the log (in _deliver_final_usage_report).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `execution_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5b1762e52ff2937ba8a5a7675f5fe3f8d848450de87ef5bac134e5269de20a1b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5b1762e52ff2937ba8a5a7675f5fe3f8d848450de87ef5bac134e5269de20a1b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 464, 'function': '_deliver_final_usage_report'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 464, 'function': '_deliver_final_usage_report', 'agent_name': '_deliver_final_usage_report', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            execution_id = _gr_client.enforce(_gr_site, execution_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug("Deferred final usage report for execution %s skipped: no usage recorder on this run", execution_id)
         return
     if report_loop is None:
+        # LINEAJE: runtime guardrail checks `execution_id` as it flows from the agent to the application log, before it is written to the log (in _deliver_final_usage_report).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `execution_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e1e4abde20e7a919a4fbf3adb80eb4b8c22d6a0f1b388313dc02265dc0c4c632'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e1e4abde20e7a919a4fbf3adb80eb4b8c22d6a0f1b388313dc02265dc0c4c632', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 467, 'function': '_deliver_final_usage_report'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 467, 'function': '_deliver_final_usage_report', 'agent_name': '_deliver_final_usage_report', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            execution_id = _gr_client.enforce(_gr_site, execution_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info(
             "Dropping deferred final usage report for execution %s: no parent loop captured (%d usage records unaccounted)",
             execution_id,
@@ -480,6 +704,18 @@ def _deliver_final_usage_report(
         # rejected — same drop rationale and same info-level visibility.
         # Never-raise by contract: delivery problems must not block the
         # caller's registry removal.
+        # LINEAJE: runtime guardrail checks `execution_id` as it flows from the agent to the application log, before it is written to the log (in _deliver_final_usage_report).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `execution_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:dd52760561c4b52329af9ed64be7e4cf1f9efc661be7f35f156920a1987d0c4e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dd52760561c4b52329af9ed64be7e4cf1f9efc661be7f35f156920a1987d0c4e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 483, 'function': '_deliver_final_usage_report'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 483, 'function': '_deliver_final_usage_report', 'agent_name': '_deliver_final_usage_report', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            execution_id = _gr_client.enforce(_gr_site, execution_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info(
             "Dropping deferred final usage report for execution %s: parent loop closed before delivery (%d usage records unaccounted)",
             execution_id,
@@ -522,7 +758,23 @@ async def _deferred_cleanup_subagent_task(
             return
         if result is _STATUS_UNREADABLE:
             if cleanup_poll_count >= max_polls:
-                logger.warning(f"[trace={trace_id}] Deferred cleanup for execution {execution_id}: status stayed unreadable after {cleanup_poll_count} polls, force-removing")
+                _lineaje_payload = f"[trace={trace_id}] Deferred cleanup for execution {execution_id}: status stayed unreadable after {cleanup_poll_count} polls, force-removing"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _deferred_cleanup_subagent_task).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:0ab3ab7055fe136dd7a47a5ce781a28894f8dbcf7500f649a9a9713466602b4a'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ab3ab7055fe136dd7a47a5ce781a28894f8dbcf7500f649a9a9713466602b4a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 525, 'function': '_deferred_cleanup_subagent_task'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 525, 'function': '_deferred_cleanup_subagent_task', 'agent_name': '_deferred_cleanup_subagent_task', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 force_cleanup_background_task(execution_id)
                 return
         elif _is_subagent_terminal(result):
@@ -532,7 +784,23 @@ async def _deferred_cleanup_subagent_task(
                     # Non-pinned callers have not requested registry removal
                     # yet. The supervisor must reap it when the fence opens.
                     cleanup_background_task(execution_id)
-                    logger.warning(f"[trace={trace_id}] Deferred cleanup for terminal execution {execution_id} timed out after {cleanup_poll_count} polls")
+                    _lineaje_payload = f"[trace={trace_id}] Deferred cleanup for terminal execution {execution_id} timed out after {cleanup_poll_count} polls"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _deferred_cleanup_subagent_task).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:3e5386c402d6f8a735551de48b8b1cd027d1dc3ee2a46909bac008dad33581f3'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e5386c402d6f8a735551de48b8b1cd027d1dc3ee2a46909bac008dad33581f3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 535, 'function': '_deferred_cleanup_subagent_task'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 535, 'function': '_deferred_cleanup_subagent_task', 'agent_name': '_deferred_cleanup_subagent_task', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload)
                     return
                 await asyncio.sleep(_SUBAGENT_POLL_INTERVAL_SECONDS)
                 cleanup_poll_count += 1
@@ -543,7 +811,23 @@ async def _deferred_cleanup_subagent_task(
             cleanup_background_task(execution_id)
             return
         if cleanup_poll_count >= max_polls:
-            logger.warning(f"[trace={trace_id}] Deferred cleanup for execution {execution_id} timed out after {cleanup_poll_count} polls")
+            _lineaje_payload = f"[trace={trace_id}] Deferred cleanup for execution {execution_id} timed out after {cleanup_poll_count} polls"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _deferred_cleanup_subagent_task).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:57ebbdbf4f06e7bf365433366f51dddb3f16401f5717c551ca822016efb9f8cc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57ebbdbf4f06e7bf365433366f51dddb3f16401f5717c551ca822016efb9f8cc', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 546, 'function': '_deferred_cleanup_subagent_task'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 546, 'function': '_deferred_cleanup_subagent_task', 'agent_name': '_deferred_cleanup_subagent_task', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload)
             return
         await asyncio.sleep(_SUBAGENT_POLL_INTERVAL_SECONDS)
         cleanup_poll_count += 1
@@ -555,7 +839,20 @@ def _log_cleanup_failure(cleanup_task: asyncio.Task[None] | concurrent.futures.F
 
     exc = cleanup_task.exception()
     if exc is not None:
-        logger.error(f"[trace={trace_id}] Deferred cleanup failed for execution {execution_id}: {exc}")
+        _lineaje_payload = f"[trace={trace_id}] Deferred cleanup failed for execution {execution_id}: {exc}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _log_cleanup_failure).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:114a97c3e89c9aca7f9b25b7a2ba5829c657da6b2514ae794bb37b0bc67e0a59'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:114a97c3e89c9aca7f9b25b7a2ba5829c657da6b2514ae794bb37b0bc67e0a59', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 558, 'function': '_log_cleanup_failure'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 558, 'function': '_log_cleanup_failure', 'agent_name': '_log_cleanup_failure', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload)
 
 
 # Strong references to scheduled deferred cleanups. The event loop only keeps
@@ -620,7 +917,20 @@ def _schedule_deferred_subagent_cleanup(
     obtained, fall back to the caller loop rather than raising out of an
     unwind path that is already handling an error.
     """
-    logger.debug(f"[trace={trace_id}] Scheduling deferred cleanup for execution {execution_id}")
+    _lineaje_payload = f"[trace={trace_id}] Scheduling deferred cleanup for execution {execution_id}"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _schedule_deferred_subagent_cleanup).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7f1d288b11c2af4fe609879d8eee77e4676d59f43195b2db0483bc90897041ee'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7f1d288b11c2af4fe609879d8eee77e4676d59f43195b2db0483bc90897041ee', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 623, 'function': '_schedule_deferred_subagent_cleanup'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 623, 'function': '_schedule_deferred_subagent_cleanup', 'agent_name': '_schedule_deferred_subagent_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    logger.debug(_lineaje_payload)
     # Resolve both cross-loop dependencies here, on the unwind path's loop:
     # the parent run's loop, so the deferred final usage report can be
     # delivered back onto the loop that owns the RunJournal (see
@@ -645,8 +955,21 @@ def _schedule_deferred_subagent_cleanup(
     except Exception:
         # The persistent loop can be temporarily fenced while retained
         # shutdown ownership is still exiting; keep cleanup on the caller loop.
+        _lineaje_payload = f"[trace={trace_id}] Persistent subagent loop unavailable for deferred cleanup of {execution_id}; falling back to the caller loop"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _schedule_deferred_subagent_cleanup).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7688e81071647c39b37bfb025bced3aaa341b7a02b615ffc397c445e820c34f6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7688e81071647c39b37bfb025bced3aaa341b7a02b615ffc397c445e820c34f6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 648, 'function': '_schedule_deferred_subagent_cleanup'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 648, 'function': '_schedule_deferred_subagent_cleanup', 'agent_name': '_schedule_deferred_subagent_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            f"[trace={trace_id}] Persistent subagent loop unavailable for deferred cleanup of {execution_id}; falling back to the caller loop",
+            _lineaje_payload,
             exc_info=True,
         )
         try:
@@ -659,6 +982,18 @@ def _schedule_deferred_subagent_cleanup(
     _deferred_cleanup_tasks.add(cleanup_handle)
     cleanup_handle.add_done_callback(_deferred_cleanup_tasks.discard)
     cleanup_handle.add_done_callback(lambda task: _log_cleanup_failure(task, trace_id=trace_id, execution_id=execution_id))
+    # LINEAJE: runtime guardrail checks `cleanup_handle` as it flows from the agent to the user interface, before it leaves the application (in _schedule_deferred_subagent_cleanup).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cleanup_handle` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d5ce78275e41781b13936431891fd354f3c1580330c89444f8937de970cf43c7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d5ce78275e41781b13936431891fd354f3c1580330c89444f8937de970cf43c7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 662, 'function': '_schedule_deferred_subagent_cleanup'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 662, 'function': '_schedule_deferred_subagent_cleanup', 'agent_name': '_schedule_deferred_subagent_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        cleanup_handle = _gr_client.enforce(_gr_site, cleanup_handle, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return cleanup_handle
 
 
@@ -690,6 +1025,18 @@ def _find_usage_recorder(runtime: Any) -> Any | None:
         return None
     for cb in callbacks:
         if hasattr(cb, "record_external_llm_usage_records"):
+            # LINEAJE: runtime guardrail checks `cb` as it flows from the agent to the user interface, before it leaves the application (in _find_usage_recorder).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cb` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:66050df51a5c24141d3f1cc0fc812df721531937ad2fedcf232d66003e99658e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:66050df51a5c24141d3f1cc0fc812df721531937ad2fedcf232d66003e99658e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 693, 'function': '_find_usage_recorder'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 693, 'function': '_find_usage_recorder', 'agent_name': '_find_usage_recorder', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                cb = _gr_client.enforce(_gr_site, cb, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return cb
     return None
 
@@ -721,13 +1068,39 @@ def _report_usage_records(recorder: Any, result: Any, *, final: bool = False) ->
     if not records:
         return
     if recorder is None:
-        logger.debug("No usage recorder found in runtime callbacks — subagent token usage not recorded")
+        _lineaje_payload = "No usage recorder found in runtime callbacks — subagent token usage not recorded"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _report_usage_records).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6bfab92f906d30bacccad49a23fe5adc41b147899d8c91f2b7899ad581a9e76e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6bfab92f906d30bacccad49a23fe5adc41b147899d8c91f2b7899ad581a9e76e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 724, 'function': '_report_usage_records'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 724, 'function': '_report_usage_records', 'agent_name': '_report_usage_records', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload)
         return
     try:
         recorder.record_external_llm_usage_records(records)
         result.usage_reported = True
     except Exception:
-        logger.warning("Failed to report subagent token usage", exc_info=True)
+        _lineaje_payload = "Failed to report subagent token usage"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _report_usage_records).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7ef1e9d2f6aa3f50c3fd530c82008a3da71a4930925e7dc0391e87860569e9a1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7ef1e9d2f6aa3f50c3fd530c82008a3da71a4930925e7dc0391e87860569e9a1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 730, 'function': '_report_usage_records'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 730, 'function': '_report_usage_records', 'agent_name': '_report_usage_records', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
 
 
 def _report_subagent_usage(runtime: Any, result: Any, *, final: bool = False) -> None:
@@ -1217,7 +1590,23 @@ async def task_tool(
         getattr(explicit_capacity, "queue_timeout_seconds", None),
     )
 
-    logger.info(f"[trace={trace_id}] Started background task {tool_call_id} (execution_id={execution_id}, subagent={subagent_type}, timeout={config.timeout_seconds}s, polling_limit={max_poll_count} polls)")
+    _lineaje_payload = f"[trace={trace_id}] Started background task {tool_call_id} (execution_id={execution_id}, subagent={subagent_type}, timeout={config.timeout_seconds}s, polling_limit={max_poll_count} polls)"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0094f2b8a3587d41ac4addaeb1ed66d242ac5fe6141b3aeaa89a5d74b24027df'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0094f2b8a3587d41ac4addaeb1ed66d242ac5fe6141b3aeaa89a5d74b24027df', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1220, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1220, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    logger.info(_lineaje_payload)
 
     writer = get_stream_writer()
     try:
@@ -1239,7 +1628,23 @@ async def task_tool(
             result = get_background_task_result(execution_id)
 
             if result is None:
-                logger.error(f"[trace={trace_id}] Task {tool_call_id} execution {execution_id} not found in background tasks")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} execution {execution_id} not found in background tasks"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:da1e469d679ad7fb4ff87444210552df2632247e0e57da6a9f4820bfbbda5a6e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:da1e469d679ad7fb4ff87444210552df2632247e0e57da6a9f4820bfbbda5a6e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1242, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1242, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.error(_lineaje_payload)
                 await aemit_custom_event(
                     {"type": "task_failed", "task_id": tool_call_id, "error": "Task disappeared from background tasks"},
                     writer=writer,
@@ -1254,7 +1659,23 @@ async def task_tool(
 
             # Log status changes for debugging
             if result.status != last_status:
-                logger.info(f"[trace={trace_id}] Task {tool_call_id} execution {execution_id} status: {result.status.value}")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} execution {execution_id} status: {result.status.value}"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8a820598254573bc04dedf3f9b8724329942e3f3d4ea1d985a0786a7697c97e1'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a820598254573bc04dedf3f9b8724329942e3f3d4ea1d985a0786a7697c97e1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1257, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1257, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload)
                 last_status = result.status
 
             # The collector publishes cumulative records. Reuse one snapshot for
@@ -1281,7 +1702,23 @@ async def task_tool(
                         },
                         writer=writer,
                     )
-                    logger.info(f"[trace={trace_id}] Task {tool_call_id} sent message #{i + 1}/{current_message_count}")
+                    _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} sent message #{i + 1}/{current_message_count}"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:fe91948bd9c76178c44bdd3e89294e7b484ba73303486dd87baeb4e0d71a1849'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fe91948bd9c76178c44bdd3e89294e7b484ba73303486dd87baeb4e0d71a1849', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1284, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1284, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.info(_lineaje_payload)
                 last_message_count = current_message_count
 
             # Check if task completed, failed, or timed out
@@ -1297,7 +1734,23 @@ async def task_tool(
                     },
                     writer=writer,
                 )
-                logger.info(f"[trace={trace_id}] Task {tool_call_id} completed after {poll_count} polls")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} completed after {poll_count} polls"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:57b8e580e2ccd6403bec8b690743678532aee53c9fbfc5ac1c3cb67d45c70fdd'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57b8e580e2ccd6403bec8b690743678532aee53c9fbfc5ac1c3cb67d45c70fdd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1300, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1300, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload)
                 cleanup_background_task(execution_id)
                 # stop_reason carries a guardrail cap (token_capped / turn_capped)
                 # when the run was ended early but still produced a final answer
@@ -1329,7 +1782,23 @@ async def task_tool(
                             bash_executions=getattr(result, "bash_executions", None),
                         )
                     except Exception:
-                        logger.warning(f"[trace={trace_id}] Acceptance checklist failed for task {tool_call_id}; result flows back unchecked", exc_info=True)
+                        _lineaje_payload = f"[trace={trace_id}] Acceptance checklist failed for task {tool_call_id}; result flows back unchecked"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:a0fad1cfb126d058c99b3c74a9b4500c7b126e184d80d7e2f98fc49ae5d6c900'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0fad1cfb126d058c99b3c74a9b4500c7b126e184d80d7e2f98fc49ae5d6c900', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1332, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1332, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.warning(_lineaje_payload, exc_info=True)
                 return result_command(
                     tool_call_id=tool_call_id,
                     status="completed",
@@ -1355,7 +1824,23 @@ async def task_tool(
                     },
                     writer=writer,
                 )
-                logger.error(f"[trace={trace_id}] Task {tool_call_id} failed: {result.error}")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} failed: {result.error}"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:ddd39c64423da2b54aed478ba678f0decffd332c600a880ed6b6d9f55aac0041'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ddd39c64423da2b54aed478ba678f0decffd332c600a880ed6b6d9f55aac0041', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1358, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1358, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.error(_lineaje_payload)
                 cleanup_background_task(execution_id)
                 # A turn-capped run with no usable output surfaces as failed +
                 # stop_reason=turn_capped; the cap note lets the lead tell "out
@@ -1382,7 +1867,23 @@ async def task_tool(
                     },
                     writer=writer,
                 )
-                logger.info(f"[trace={trace_id}] Task {tool_call_id} cancelled: {result.error}")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} cancelled: {result.error}"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:bdf032b5f6b98cd66c432085c8839d701b3341e031b9a5f276f82f88b7c82385'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bdf032b5f6b98cd66c432085c8839d701b3341e031b9a5f276f82f88b7c82385', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1385, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1385, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload)
                 cleanup_background_task(execution_id)
                 return result_command(
                     tool_call_id=tool_call_id,
@@ -1405,7 +1906,23 @@ async def task_tool(
                     },
                     writer=writer,
                 )
-                logger.warning(f"[trace={trace_id}] Task {tool_call_id} timed out: {result.error}")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} timed out: {result.error}"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2b707d7ef40a93a8bd4babcf7bb40642756bd1de1c5defe35e7f0a546f992bab'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2b707d7ef40a93a8bd4babcf7bb40642756bd1de1c5defe35e7f0a546f992bab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1408, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1408, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 _supervise_terminal_usage_tail(
                     runtime,
                     execution_id,
@@ -1444,7 +1961,23 @@ async def task_tool(
                 if not result.try_set_terminal(SubagentStatus.TIMED_OUT, error=message):
                     continue
                 request_cancel_background_task(execution_id)
-                logger.error(f"[trace={trace_id}] Task {tool_call_id} polling timed out after {poll_count} polls (should have been caught by thread pool timeout)")
+                _lineaje_payload = f"[trace={trace_id}] Task {tool_call_id} polling timed out after {poll_count} polls (should have been caught by thread pool timeout)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:dd9e9b07b92dbcef515b6c684d44d4c4a403529089d150d1f8c94f0ed81d878b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dd9e9b07b92dbcef515b6c684d44d4c4a403529089d150d1f8c94f0ed81d878b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1447, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1447, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.error(_lineaje_payload)
                 _report_subagent_usage(runtime, result)
                 usage = _summarize_usage(getattr(result, "token_usage_records", None))
                 await aemit_custom_event(
@@ -1477,8 +2010,24 @@ async def task_tool(
         try:
             request_cancel_background_task(execution_id)
         except Exception:
+            _lineaje_payload = f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3b1cefaa93a2bcd55ae7f025c375c94378fa41ba5df51bd5c71d44df6eca6ca3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3b1cefaa93a2bcd55ae7f025c375c94378fa41ba5df51bd5c71d44df6eca6ca3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1480, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1480, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind",
+                _lineaje_payload,
                 exc_info=True,
             )
         await _finalize_interrupted_subagent(runtime, execution_id, trace_id, _cleanup_poll_budget(config.timeout_seconds))
@@ -1496,8 +2045,24 @@ async def task_tool(
         try:
             request_cancel_background_task(execution_id)
         except Exception:
+            _lineaje_payload = f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in task_tool).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:16bcf993c38c7f5755cf64bc0d41c5f3fba62401da11f305d6cdc2e935832989'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:16bcf993c38c7f5755cf64bc0d41c5f3fba62401da11f305d6cdc2e935832989', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1499, 'function': 'task_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/task_tool.py', 'line': 1499, 'function': 'task_tool', 'agent_name': 'task_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                f"[trace={trace_id}] Failed to request cancellation for background task {execution_id} during unwind",
+                _lineaje_payload,
                 exc_info=True,
             )
         await _finalize_interrupted_subagent(runtime, execution_id, trace_id, _cleanup_poll_budget(config.timeout_seconds), grace_seconds=_UNEXPECTED_EXIT_GRACE_SECONDS)

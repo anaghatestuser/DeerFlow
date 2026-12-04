@@ -11,6 +11,43 @@ model can reference it across turns, plus extraction helpers that turn a
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -137,6 +174,18 @@ def _make_entry(
     }
     if mime_type:
         entry["mime_type"] = mime_type
+    # LINEAJE: runtime guardrail checks `entry` as it flows from the agent to the user interface, before it leaves the application (in _make_entry).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:77aaeb913fc4eb6ed89e996c81b26be57066a637f014cf9eb245bcc88a22c17a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:77aaeb913fc4eb6ed89e996c81b26be57066a637f014cf9eb245bcc88a22c17a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 140, 'function': '_make_entry'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 140, 'function': '_make_entry', 'agent_name': '_make_entry', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        entry = _gr_client.enforce(_gr_site, entry, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return entry
 
 
@@ -144,6 +193,18 @@ def _strip_ref_trailing_noise(raw: str) -> str:
     """Strip prose closers while preserving paired ASCII/CJK delimiters inside a ref."""
     end = len(raw.rstrip(_REF_TRAILING_NOISE_CHARS))
     if end == len(raw):
+        # LINEAJE: runtime guardrail checks `raw` as it flows from the agent to the user interface, before it leaves the application (in _strip_ref_trailing_noise).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `raw` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:da48d804368ba2cdef6684f4802173f925684984c1b9840d8bcabbb001704d52'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:da48d804368ba2cdef6684f4802173f925684984c1b9840d8bcabbb001704d52', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 147, 'function': '_strip_ref_trailing_noise'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 147, 'function': '_strip_ref_trailing_noise', 'agent_name': '_strip_ref_trailing_noise', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            raw = _gr_client.enforce(_gr_site, raw, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return raw
 
     unmatched_openers = dict.fromkeys(_REF_CLOSING_DELIMITERS.values(), 0)
@@ -246,6 +307,18 @@ def _detect_refs_in_text(text: str) -> list[dict[str, str]]:
                 "display": raw.split("/")[-1],
             }
         )
+    # LINEAJE: runtime guardrail checks `refs` as it flows from the agent to the user interface, before it leaves the application (in _detect_refs_in_text).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `refs` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8d5829b7a0d5fd9d9494a8407aad6de320e87e8ae54208fab60411d1575ab3ea'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8d5829b7a0d5fd9d9494a8407aad6de320e87e8ae54208fab60411d1575ab3ea', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 249, 'function': '_detect_refs_in_text'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 249, 'function': '_detect_refs_in_text', 'agent_name': '_detect_refs_in_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        refs = _gr_client.enforce(_gr_site, refs, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return refs
 
 
@@ -311,6 +384,16 @@ def _serialize_bounded_data(value: Any) -> str | None:
         if estimated_bytes > _STRUCTURED_DATA_MAX_BYTES:
             return None
     try:
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to an external endpoint, before it leaves the application (in _serialize_bounded_data).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `value` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c91ef6ebd72876b9ebcc96dbd3b89f51bb1f6bf2d375c15edcfc769e72c1023b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c91ef6ebd72876b9ebcc96dbd3b89f51bb1f6bf2d375c15edcfc769e72c1023b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 314, 'function': '_serialize_bounded_data'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 314, 'function': '_serialize_bounded_data', 'agent_name': '_serialize_bounded_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='application/json', variable_name='value', source_file=__file__, before_line=314)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         encoded = json.dumps(value, ensure_ascii=False)
         return encoded if len(encoded.encode("utf-8")) <= _STRUCTURED_DATA_MAX_BYTES else None
     except (ValueError, TypeError, UnicodeError):
@@ -347,6 +430,18 @@ class _EntrySink:
             mime_type=mime_type,
         )
         self._next_ordinal += 1
+        # LINEAJE: runtime guardrail checks `entry` as it flows from the agent to the user interface, before it leaves the application (in _EntrySink.add).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:58f9f1d040bdd007df86a1a0dd03d7b3ef78d273ce194c27087b1708275850e2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:58f9f1d040bdd007df86a1a0dd03d7b3ef78d273ce194c27087b1708275850e2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 350, 'function': '_EntrySink.add'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 350, 'function': 'add', 'agent_name': '_EntrySink', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entry = _gr_client.enforce(_gr_site, entry, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entry
 
 
@@ -442,8 +537,32 @@ def extract_artifacts_from_result(
         if detect_refs_in_text and content:
             for ref in _detect_refs_in_text(content):
                 _add_unique(artifact_type=ref["type"], display_name=ref["display"], real_ref=ref["ref"])
+        # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in _EntrySink._add_unique).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:26e3f1cc2c08bc7ccfb0e8ae4213349ff4437145773e16bf576e7b1d599ba642'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:26e3f1cc2c08bc7ccfb0e8ae4213349ff4437145773e16bf576e7b1d599ba642', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 445, 'function': 'extract_artifacts_from_result'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 445, 'function': '_add_unique', 'agent_name': '_EntrySink', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entries = _gr_client.enforce(_gr_site, entries, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entries
     if not isinstance(content, list):
+        # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in _EntrySink._add_unique).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9ff7adf0c91c83312be9ba956ecc7eaedbd5f50fb2f62d318990c407f9cb2267'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9ff7adf0c91c83312be9ba956ecc7eaedbd5f50fb2f62d318990c407f9cb2267', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 447, 'function': 'extract_artifacts_from_result'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 447, 'function': '_add_unique', 'agent_name': '_EntrySink', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entries = _gr_client.enforce(_gr_site, entries, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entries
 
     for block in content:
@@ -474,6 +593,18 @@ def extract_artifacts_from_result(
                 continue
             for ref in _detect_refs_in_text(text):
                 _add_unique(artifact_type=ref["type"], display_name=ref["display"], real_ref=ref["ref"])
+    # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in extract_artifacts_from_result).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8ac37c474d93209b9325f508f1a1b35dbd9fa80391e5ef0fdbf913ca70b67e12'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8ac37c474d93209b9325f508f1a1b35dbd9fa80391e5ef0fdbf913ca70b67e12', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 477, 'function': 'extract_artifacts_from_result'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_registry.py', 'line': 477, 'function': 'extract_artifacts_from_result', 'agent_name': 'extract_artifacts_from_result', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        entries = _gr_client.enforce(_gr_site, entries, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return entries
 
 

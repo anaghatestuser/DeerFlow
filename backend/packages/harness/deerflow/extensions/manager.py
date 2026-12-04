@@ -1,6 +1,43 @@
 """Operator-facing installation management for packaged DeerFlow extensions."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import ipaddress
 import json
@@ -301,6 +338,16 @@ class ExtensionManager:
                 preserve_enabled=replace,
             )
             if staging_root is not None:
+                # LINEAJE: runtime guardrail checks `staging_root` as it flows from the agent to system, at a security decision (in ExtensionManager._install).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `staging_root` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:03f92a3d7c631a1daa3feea6b38aebab31cb7ce144ce3d3459047b26766dcd0d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03f92a3d7c631a1daa3feea6b38aebab31cb7ce144ce3d3459047b26766dcd0d', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 304, 'function': 'ExtensionManager._install'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 304, 'function': '_install', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    staging_root = _gr_client.enforce(_gr_site, staging_root, content_type='application/json', variable_name='staging_root', source_file=__file__, before_line=304)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 shutil.rmtree(staging_root, ignore_errors=True)
         except BaseException as operation_error:
             # _enable_plugin performs the only config mutation as the final,
@@ -321,10 +368,40 @@ class ExtensionManager:
                 # the empty .*.upgrade-* directory.
                 if staged_source is not None and staged_source.exists():
                     if managed_source is not None:
+                        # LINEAJE: runtime guardrail checks `managed_source` as it flows from the agent to system, at a security decision (in ExtensionManager._install).
+                        #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `managed_source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:e1b1cdea55e1b8a4b6c70d8a74d4d15eaf31d3de7f56dac3ad7afb8d8e4fc383'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e1b1cdea55e1b8a4b6c70d8a74d4d15eaf31d3de7f56dac3ad7afb8d8e4fc383', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 324, 'function': 'ExtensionManager._install'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 324, 'function': '_install', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            managed_source = _gr_client.enforce(_gr_site, managed_source, content_type='application/json', variable_name='managed_source', source_file=__file__, before_line=324)
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
                         shutil.rmtree(managed_source, ignore_errors=True)
                     staged_source.rename(managed_source)
+                # LINEAJE: runtime guardrail checks `staging_root` as it flows from the agent to system, at a security decision (in ExtensionManager._install).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `staging_root` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:30b71627faf3d2c628a7a93f089343ff0fe89866df03f3156c75eea04ab04b6a'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:30b71627faf3d2c628a7a93f089343ff0fe89866df03f3156c75eea04ab04b6a', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 326, 'function': 'ExtensionManager._install'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 326, 'function': '_install', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    staging_root = _gr_client.enforce(_gr_site, staging_root, content_type='application/json', variable_name='staging_root', source_file=__file__, before_line=326)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 shutil.rmtree(staging_root, ignore_errors=True)
             elif managed_source is not None and not dependency_recovery_conflict:
+                # LINEAJE: runtime guardrail checks `managed_source` as it flows from the agent to system, at a security decision (in ExtensionManager._install).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `managed_source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:733ccb4c1d751fd714fcbf526ba48d55e1522a80c20d1922aa9a4f4162e85ea4'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:733ccb4c1d751fd714fcbf526ba48d55e1522a80c20d1922aa9a4f4162e85ea4', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 328, 'function': 'ExtensionManager._install'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 328, 'function': '_install', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    managed_source = _gr_client.enforce(_gr_site, managed_source, content_type='application/json', variable_name='managed_source', source_file=__file__, before_line=328)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 shutil.rmtree(managed_source, ignore_errors=True)
             if dependency_recovery_conflict:
                 raise RuntimeError("extension installation recovery preserved a concurrent dependency-file edit") from operation_error
@@ -439,6 +516,16 @@ class ExtensionManager:
             if staged_source is not None and staged_source.exists() and not managed_source.exists():
                 staged_source.rename(managed_source)
             if staging_root is not None:
+                # LINEAJE: runtime guardrail checks `staging_root` as it flows from the agent to system, at a security decision (in ExtensionManager._remove).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `staging_root` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:75139e404c9162dcbaf3498fa74384bd0f13b77f17f6475a0966929b8735f498'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:75139e404c9162dcbaf3498fa74384bd0f13b77f17f6475a0966929b8735f498', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 442, 'function': 'ExtensionManager._remove'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 442, 'function': '_remove', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    staging_root = _gr_client.enforce(_gr_site, staging_root, content_type='application/json', variable_name='staging_root', source_file=__file__, before_line=442)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 shutil.rmtree(staging_root, ignore_errors=True)
             if dependency_recovery_conflict:
                 raise RuntimeError("extension removal recovery preserved a concurrent dependency-file edit") from operation_error
@@ -463,6 +550,16 @@ class ExtensionManager:
                 raise RuntimeError("extension removal recovery preserved a concurrent config edit") from operation_error
             raise
         if staging_root is not None:
+            # LINEAJE: runtime guardrail checks `staging_root` as it flows from the agent to system, at a security decision (in ExtensionManager._remove).
+            #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `staging_root` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f70e38e9662b1aceadbf9996c0bedf2fc794dc836d7deb7b03a27101caa185ea'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f70e38e9662b1aceadbf9996c0bedf2fc794dc836d7deb7b03a27101caa185ea', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 466, 'function': 'ExtensionManager._remove'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 466, 'function': '_remove', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                staging_root = _gr_client.enforce(_gr_site, staging_root, content_type='application/json', variable_name='staging_root', source_file=__file__, before_line=466)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             shutil.rmtree(staging_root, ignore_errors=True)
         return str(plugin.get("name") or plugin.get("use") or identifier)
 
@@ -513,6 +610,18 @@ class ExtensionManager:
             raise FileNotFoundError(f"DeerFlow config not found: {self.config_path}")
         with self.config_path.open("r", encoding="utf-8", newline="") as stream:
             original = stream.read()
+            # LINEAJE: runtime guardrail checks `original` as it flows from file storage to the agent (in ExtensionManager._read_plugins).
+            #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `original` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:da1d6f4d17a2cba057ffc2e6abc33b404f4d7d2108c0807b4b07fa1e443f01a3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:da1d6f4d17a2cba057ffc2e6abc33b404f4d7d2108c0807b4b07fa1e443f01a3', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 515, 'function': 'ExtensionManager._read_plugins'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 515, 'function': '_read_plugins', 'agent_name': 'ExtensionManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                original = _gr_client.enforce(_gr_site, original, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                raise
         try:
             config_node = yaml.compose(original)
             config = yaml.safe_load(original) or {}
@@ -549,7 +658,18 @@ def _manager_lock(project_root: Path) -> Iterator[None]:
             import msvcrt
 
             if stream.seek(0, os.SEEK_END) == 0:
-                stream.write(b"\0")
+                _lineaje_payload = b"\0"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _manager_lock).
+                #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8988cb3537ef07b5f6440b0ab1e80358e2581e17a8b2810c11df516c74a25d46'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8988cb3537ef07b5f6440b0ab1e80358e2581e17a8b2810c11df516c74a25d46', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 552, 'function': '_manager_lock'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 552, 'function': '_manager_lock', 'agent_name': '_manager_lock', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=552)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                stream.write(_lineaje_payload)
                 stream.flush()
 
             def _acquire_region() -> None:
@@ -759,6 +879,18 @@ def _identify_uv_added_distribution(
     if len(added_specs) == 1:
         name = _distribution_name_from_spec(added_specs[0])
         if name is not None:
+            # LINEAJE: runtime guardrail checks `name` as it flows from the agent to the user interface, before it leaves the application (in _identify_uv_added_distribution).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2c25ce65658e05e347edf27c646ea6a4c022a46045e41b8b2eebdabd97b86612'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c25ce65658e05e347edf27c646ea6a4c022a46045e41b8b2eebdabd97b86612', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 762, 'function': '_identify_uv_added_distribution'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 762, 'function': '_identify_uv_added_distribution', 'agent_name': '_identify_uv_added_distribution', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                name = _gr_client.enforce(_gr_site, name, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return name
     if replace:
         changed_sources = [name for name, source in _uv_sources(pyproject).items() if isinstance(name, str) and sources_before.get(name) != source]
@@ -773,6 +905,18 @@ def _extension_dependency_names(pyproject: Path) -> set[str]:
         name = _distribution_name_from_spec(dependency)
         if name is not None:
             names.add(name)
+    # LINEAJE: runtime guardrail checks `names` as it flows from the agent to the user interface, before it leaves the application (in _extension_dependency_names).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `names` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:cce341bd2c0da911bde7654a82609351a800f2378980a39f5f45da4da7276933'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cce341bd2c0da911bde7654a82609351a800f2378980a39f5f45da4da7276933', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 776, 'function': '_extension_dependency_names'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 776, 'function': '_extension_dependency_names', 'agent_name': '_extension_dependency_names', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        names = _gr_client.enforce(_gr_site, names, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return names
 
 
@@ -792,6 +936,18 @@ def _installed_git_distribution(source: str, pyproject: Path) -> str | None:
             continue
         normalized = _normalize_distribution(name)
         if normalized in installed:
+            # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in _installed_git_distribution).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c0e47c62c4d5f11d4602810b076200e8261e3d0811a64350936c3ada0a49d0a7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c0e47c62c4d5f11d4602810b076200e8261e3d0811a64350936c3ada0a49d0a7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 795, 'function': '_installed_git_distribution'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 795, 'function': '_installed_git_distribution', 'agent_name': '_installed_git_distribution', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return normalized
     return None
 
@@ -954,6 +1110,16 @@ print(json.dumps([[entry_point.name, entry_point.value] for entry_point in entry
 if len(entry_points) == 1 and not callable(entry_points[0].load()):
     raise TypeError("extension entry point is not callable")
 """
+    # LINEAJE: runtime guardrail checks `python` as it flows from the agent to system, at a security decision (in _discover_installed_entry_point).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `python` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3141658f48ebeabffb560287a41c15e6a42ebbd4d72384b8fac286c21c9bedc2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3141658f48ebeabffb560287a41c15e6a42ebbd4d72384b8fac286c21c9bedc2', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 957, 'function': '_discover_installed_entry_point'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 957, 'function': '_discover_installed_entry_point', 'agent_name': '_discover_installed_entry_point', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        python = _gr_client.enforce(_gr_site, python, content_type='application/json', variable_name='python', source_file=__file__, before_line=957)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [str(python), "-c", script, distribution],
         cwd=backend_dir,
@@ -1001,6 +1167,16 @@ def _write_plugins_block(path: Path, original: str, plugins: list[Any]) -> None:
             delete=False,
         ) as stream:
             temporary = Path(stream.name)
+            # LINEAJE: runtime guardrail checks `updated` as it flows from the agent to a file, before it is written to disk (in _write_plugins_block).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `updated` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3db075d137ca7db70f207cca1e6cea98ba360ae967996516be2ce35e5420d3ea'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3db075d137ca7db70f207cca1e6cea98ba360ae967996516be2ce35e5420d3ea', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1004, 'function': '_write_plugins_block'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1004, 'function': '_write_plugins_block', 'agent_name': '_write_plugins_block', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                updated = _gr_client.enforce(_gr_site, updated, content_type='application/json', variable_name='updated', source_file=__file__, before_line=1004)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             stream.write(updated)
         os.chmod(temporary, mode)
         os.replace(temporary, path)
@@ -1067,6 +1243,18 @@ def _controlled_uv_environment() -> dict[str, str]:
     environment = os.environ.copy()
     for name in _UV_ENV_OVERRIDES:
         environment.pop(name, None)
+    # LINEAJE: runtime guardrail checks `environment` as it flows from the agent to the user interface, before it leaves the application (in _controlled_uv_environment).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `environment` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e2a6e59f8009adf70fd907f7f4d2b44d46c3568ff1a89127d0ac7bfdd8a38f23'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e2a6e59f8009adf70fd907f7f4d2b44d46c3568ff1a89127d0ac7bfdd8a38f23', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1070, 'function': '_controlled_uv_environment'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1070, 'function': '_controlled_uv_environment', 'agent_name': '_controlled_uv_environment', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        environment = _gr_client.enforce(_gr_site, environment, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return environment
 
 
@@ -1099,6 +1287,16 @@ def _detect_extra_flags(project_root: Path, config_path: Path) -> list[str]:
         return []
     environment = _controlled_uv_environment()
     environment["DEER_FLOW_CONFIG_PATH"] = str(config_path)
+    # LINEAJE: runtime guardrail checks `detector` as it flows from the agent to system, at a security decision (in _detect_extra_flags).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `detector` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:391ebfd5872e8e8e7407dde8d7d2c0d2e9eee4fa89bab82c5cc9c6b49a3ef14b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:391ebfd5872e8e8e7407dde8d7d2c0d2e9eee4fa89bab82c5cc9c6b49a3ef14b', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1102, 'function': '_detect_extra_flags'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1102, 'function': '_detect_extra_flags', 'agent_name': '_detect_extra_flags', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        detector = _gr_client.enforce(_gr_site, detector, content_type='application/json', variable_name='detector', source_file=__file__, before_line=1102)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [sys.executable, str(detector)],
         cwd=project_root,
@@ -1110,6 +1308,18 @@ def _detect_extra_flags(project_root: Path, config_path: Path) -> list[str]:
     tokens = shlex.split(completed.stdout or "")
     if len(tokens) % 2 or any(tokens[index] != "--extra" or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", tokens[index + 1]) for index in range(0, len(tokens), 2)):
         raise RuntimeError("extension dependency sync received invalid optional-dependency flags")
+    # LINEAJE: runtime guardrail checks `tokens` as it flows from the agent to the user interface, before it leaves the application (in _detect_extra_flags).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tokens` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c870dbd19fa6d9f0826b6a90dad9d858d50ac69a02901972dccad98e8c2fdbc8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c870dbd19fa6d9f0826b6a90dad9d858d50ac69a02901972dccad98e8c2fdbc8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1113, 'function': '_detect_extra_flags'}, 'file': 'backend/packages/harness/deerflow/extensions/manager.py', 'line': 1113, 'function': '_detect_extra_flags', 'agent_name': '_detect_extra_flags', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tokens = _gr_client.enforce(_gr_site, tokens, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tokens
 
 

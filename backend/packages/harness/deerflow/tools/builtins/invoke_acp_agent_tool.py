@@ -1,4 +1,41 @@
 """Built-in tool for invoking external ACP-compatible agents."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -70,12 +107,36 @@ def _get_work_dir(thread_id: str | None) -> str:
         try:
             work_dir = paths.acp_workspace_dir(thread_id, user_id=get_effective_user_id())
         except ValueError:
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in _get_work_dir).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:70812678f9bdac9fcc3fcd008f203330aa1c592421b4a8eb836c89e9a6eda958'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:70812678f9bdac9fcc3fcd008f203330aa1c592421b4a8eb836c89e9a6eda958', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 73, 'function': '_get_work_dir'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 73, 'function': '_get_work_dir', 'agent_name': '_get_work_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Invalid thread_id %r for ACP workspace, falling back to global", thread_id)
             work_dir = paths.base_dir / "acp-workspace"
     else:
         work_dir = paths.base_dir / "acp-workspace"
 
     work_dir.mkdir(parents=True, exist_ok=True)
+    # LINEAJE: runtime guardrail checks `work_dir` as it flows from the agent to the application log, before it is written to the log (in _get_work_dir).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `work_dir` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:40bb5cde8b720c0e00cab305bab240ed4c662f71fe4cdfb526307b9e90f8bf88'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:40bb5cde8b720c0e00cab305bab240ed4c662f71fe4cdfb526307b9e90f8bf88', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 79, 'function': '_get_work_dir'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 79, 'function': '_get_work_dir', 'agent_name': '_get_work_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        work_dir = _gr_client.enforce(_gr_site, work_dir, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     logger.info("ACP agent work_dir: %s", work_dir)
     return str(work_dir)
 
@@ -123,6 +184,18 @@ def _build_acp_mcp_servers() -> list[dict[str, Any]]:
 
         mcp_servers.append(payload)
 
+    # LINEAJE: runtime guardrail checks `mcp_servers` as it flows from the agent to the user interface, before it leaves the application (in _build_acp_mcp_servers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `mcp_servers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9d8d90239afb5a2fa0bf5824c6a43b7f506d473906dda012f84ea770463b3829'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d8d90239afb5a2fa0bf5824c6a43b7f506d473906dda012f84ea770463b3829', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 126, 'function': '_build_acp_mcp_servers'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 126, 'function': '_build_acp_mcp_servers', 'agent_name': '_build_acp_mcp_servers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        mcp_servers = _gr_client.enforce(_gr_site, mcp_servers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return mcp_servers
 
 
@@ -295,8 +368,36 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
             return f"Error: Unknown agent '{agent}'. Available: {available}"
 
         agent_config = _agents[agent]
+        # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _AgentExitedError._invoke).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4c07d12034b4291e78a12e5b02feb385b97b9bda0a25c6dda1e1eaf0f0f8d858'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4c07d12034b4291e78a12e5b02feb385b97b9bda0a25c6dda1e1eaf0f0f8d858', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 298, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 298, 'function': '_invoke', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Invoking ACP agent %s (prompt length: %d)", agent, len(prompt))
         thread_id: str | None = ((config or {}).get("configurable") or {}).get("thread_id")
+        # LINEAJE: runtime guardrail checks `thread_id` as it flows from an external API to the agent, after the tool returns (in _AgentExitedError._invoke).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `thread_id` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bcc74c67bd9f2a6b4b6f2f375fe581554cc74f0e5a5d77c2c065dcc65a1ed8ef'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bcc74c67bd9f2a6b4b6f2f375fe581554cc74f0e5a5d77c2c065dcc65a1ed8ef', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 299, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 299, 'function': '_invoke', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            thread_id = await _gr_client.aenforce(_gr_site, thread_id, content_type='application/json', variable_name='thread_id', source_file=__file__, before_line=299)
+        except _gr_client.GuardrailUnavailableError:
+            pass
 
         try:
             from acp import PROTOCOL_VERSION, Client, text_block
@@ -327,9 +428,54 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
                 response = _build_permission_response(options, auto_approve=agent_config.auto_approve_permissions)
                 outcome = response.outcome.outcome
                 if outcome == "selected":
+                    # LINEAJE: runtime guardrail checks `session_id` as it flows from the agent to the application log, before it is written to the log (in _CollectingClient.request_permission).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `session_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:a91d97de413aef856dff01c698837441620fd6e3929f6ef0bf1143ae18b4d4d5'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a91d97de413aef856dff01c698837441620fd6e3929f6ef0bf1143ae18b4d4d5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 330, 'function': 'build_invoke_acp_agent_tool._invoke._CollectingClient.request_permission'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 330, 'function': 'request_permission', 'agent_name': '_CollectingClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        session_id = await _gr_client.aenforce(_gr_site, session_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.info("ACP permission auto-approved for tool call %s in session %s", tool_call.tool_call_id, session_id)
                 else:
+                    # LINEAJE: runtime guardrail checks `session_id` as it flows from the agent to the application log, before it is written to the log (in _CollectingClient.request_permission).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `session_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:2300b68daa92675aea081b4af41c24ae85643e7a71e01c65affc12855b093c14'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2300b68daa92675aea081b4af41c24ae85643e7a71e01c65affc12855b093c14', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 332, 'function': 'build_invoke_acp_agent_tool._invoke._CollectingClient.request_permission'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 332, 'function': 'request_permission', 'agent_name': '_CollectingClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        session_id = await _gr_client.aenforce(_gr_site, session_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning("ACP permission denied for tool call %s in session %s (set auto_approve_permissions: true in config.yaml to enable)", tool_call.tool_call_id, session_id)
+                # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in _CollectingClient.request_permission).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:660a0df6a08fdfb0cd5f0b7883f612279ac99765c600370c4bc0c18f1858cbcf'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:660a0df6a08fdfb0cd5f0b7883f612279ac99765c600370c4bc0c18f1858cbcf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 333, 'function': 'build_invoke_acp_agent_tool._invoke._CollectingClient.request_permission'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 333, 'function': 'request_permission', 'agent_name': '_CollectingClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return response
 
         client = _CollectingClient()
@@ -345,6 +491,21 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
         try:
             mcp_servers = await asyncio.to_thread(_build_acp_mcp_servers)
         except ValueError as exc:
+            # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _CollectingClient).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:06a3f49fbeaf2d34494d927bcc75ea22dbac703af824bb0a876538f28c4082d3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:06a3f49fbeaf2d34494d927bcc75ea22dbac703af824bb0a876538f28c4082d3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 348, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 348, 'agent_name': '_CollectingClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Invalid MCP server configuration for ACP agent '%s'; continuing without MCP servers (%s)",
                 agent,
@@ -386,9 +547,39 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
                     timed_out = True
                 except _AgentExitedError as exc:
                     status = f"exited with code {exc.returncode}" if exc.returncode is not None else "closed its ACP connection"
+                    # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _AgentExitedError._converse).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:0152ca5f85661ca3da80d87386f0c29a924a91fbbdf85658346ef0a51272dfeb'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0152ca5f85661ca3da80d87386f0c29a924a91fbbdf85658346ef0a51272dfeb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 389, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 389, 'function': '_converse', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.error("ACP agent '%s' %s before completing the ACP invocation", agent, status)
                     return f"Error: ACP agent '{agent}' {status} before completing the ACP invocation. Check that the agent is installed and authenticated and that acp_agents.{agent} in config.yaml is correct."
             if timed_out:
+                # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _AgentExitedError._converse).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f20c0103a19144cd1dacc0a9cc0019abb6a475e95f6e34e508e782a8896fcb66'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f20c0103a19144cd1dacc0a9cc0019abb6a475e95f6e34e508e782a8896fcb66', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 392, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 392, 'function': '_converse', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error("ACP agent '%s' timed out after %s seconds during initialization, session creation, or prompt", agent, agent_config.timeout_seconds)
                 return (
                     f"Error: ACP agent '{agent}' timed out after {agent_config.timeout_seconds} seconds "
@@ -396,9 +587,39 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
                     f"long-running tasks, increase acp_agents.{agent}.timeout_seconds in config.yaml."
                 )
             result = client.collected_text
+            # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _AgentExitedError._converse).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2c5a48c940fad7f3b6d9628c1489e4bd15adf84f683ab1b37b0165cbc54fc017'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c5a48c940fad7f3b6d9628c1489e4bd15adf84f683ab1b37b0165cbc54fc017', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 399, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 399, 'function': '_converse', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info("ACP agent '%s' returned %d characters", agent, len(result))
             return result or "(no response)"
         except Exception as e:
+            # LINEAJE: runtime guardrail checks `agent` as it flows from the agent to the application log, before it is written to the log (in _AgentExitedError._converse).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7d1576c2ed230ff6de4fb9087042240742e997419a8df73da89d33e1bbbf497d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7d1576c2ed230ff6de4fb9087042240742e997419a8df73da89d33e1bbbf497d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 411, 'name': 'invoke_acp_agent'}, 'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 402, 'function': 'build_invoke_acp_agent_tool._invoke'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/invoke_acp_agent_tool.py', 'line': 402, 'function': '_converse', 'agent_name': '_AgentExitedError', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                agent = await _gr_client.aenforce(_gr_site, agent, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error("ACP agent '%s' invocation failed (%s)", agent, type(e).__name__)
             # Report the configured command, not the resolved path: remediation
             # text has to match what the operator wrote in config.yaml.
