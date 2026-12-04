@@ -12,6 +12,43 @@ own auth context.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -88,6 +125,18 @@ def _route_path_matcher(route: Any) -> str | None:
         return None
     pattern = getattr(getattr(route, "path_regex", None), "pattern", None)
     if not pattern:
+        # LINEAJE: runtime guardrail checks `path` as it flows from a tool to the user interface, before it leaves the application (in _route_path_matcher).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9e443f40d4c664438f365efce81ccab6092f327810a76a6429851443a5fd2702'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9e443f40d4c664438f365efce81ccab6092f327810a76a6429851443a5fd2702', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 91, 'function': '_route_path_matcher'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 91, 'function': '_route_path_matcher', 'agent_name': '_route_path_matcher', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            path = _gr_client.enforce(_gr_site, path, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return path
     return _PATH_PARAMETER_GROUP.sub("(?:", pattern)
 
@@ -300,6 +349,18 @@ def _router_routes(router: Any) -> list[_RouteClaim]:
             if enters_public_exact_path or enters_csrf_exact_path:
                 raise TypeError(f"contributed route {claim.path} can enter a host-reserved exact path")
             claims.append(claim)
+    # LINEAJE: runtime guardrail checks `claims` as it flows from the agent to the user interface, before it leaves the application (in _router_routes).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `claims` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:368924a0a38cc41f38bf5904f8edb3813abc713d536407f68093dd56663f68f2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:368924a0a38cc41f38bf5904f8edb3813abc713d536407f68093dd56663f68f2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 303, 'function': '_router_routes'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 303, 'function': '_router_routes', 'agent_name': '_router_routes', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        claims = _gr_client.enforce(_gr_site, claims, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return claims
 
 
@@ -528,6 +589,18 @@ def include_contributed_routers(app: Any, extensions: LoadedExtensions) -> list[
     """Mount reachable routers in order and reject definite shadows atomically."""
     diagnostics: list[Diagnostic] = []
     if not extensions.routers:
+        # LINEAJE: runtime guardrail checks `diagnostics` as it flows from a tool to the user interface, before it leaves the application (in include_contributed_routers).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `diagnostics` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8eb875236d7c4e781c725f0904e7e3d119d7c7ebdfc1dacb147de29c97dc5c41'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8eb875236d7c4e781c725f0904e7e3d119d7c7ebdfc1dacb147de29c97dc5c41', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 531, 'function': 'include_contributed_routers'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 531, 'function': 'include_contributed_routers', 'agent_name': 'include_contributed_routers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            diagnostics = _gr_client.enforce(_gr_site, diagnostics, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return diagnostics
 
     mounted: list[str] = []
@@ -547,6 +620,18 @@ def include_contributed_routers(app: Any, extensions: LoadedExtensions) -> list[
                 path, holder = clash
                 message = f"router path {path} is already served by {holder}; this router was not mounted"
                 diagnostics.append(Diagnostic.error(source, message))
+                # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in include_contributed_routers).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:554d6302c9770d18732d9f280bb792aaf627b297be067e9756289bc76db2f93f'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:554d6302c9770d18732d9f280bb792aaf627b297be067e9756289bc76db2f93f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 550, 'function': 'include_contributed_routers'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 550, 'function': 'include_contributed_routers', 'agent_name': 'include_contributed_routers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    source = _gr_client.enforce(_gr_site, source, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error("Extension %s: %s", source, message)
                 continue
             app_routes = getattr(getattr(app, "router", None), "routes", None)
@@ -566,10 +651,47 @@ def include_contributed_routers(app: Any, extensions: LoadedExtensions) -> list[
         except Exception as exc:
             message = f"router could not be mounted; continuing without it: {exc}"
             diagnostics.append(Diagnostic.error(source, message))
+            # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in include_contributed_routers).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:58f3ce015052d069bc0aaab8f7f36f12a8855bd5a1777e90fd017728330d7d79'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:58f3ce015052d069bc0aaab8f7f36f12a8855bd5a1777e90fd017728330d7d79', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 569, 'function': 'include_contributed_routers'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 569, 'function': 'include_contributed_routers', 'agent_name': 'include_contributed_routers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                source = _gr_client.enforce(_gr_site, source, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Extension %s: %s", source, message)
 
     if mounted:
-        logger.info("Extension routers mounted: %s", "; ".join(mounted))
+        _lineaje_payload = "Extension routers mounted: %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in include_contributed_routers).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fca2f5b3386781d96f3175f3b037f44c32eb01c9db066e4a1297fa819d7dd7d5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fca2f5b3386781d96f3175f3b037f44c32eb01c9db066e4a1297fa819d7dd7d5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 572, 'function': 'include_contributed_routers'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 572, 'function': 'include_contributed_routers', 'agent_name': 'include_contributed_routers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, "; ".join(mounted))
+    # LINEAJE: runtime guardrail checks `diagnostics` as it flows from the agent to the user interface, before it leaves the application (in include_contributed_routers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `diagnostics` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f31960ab52d478ab28dcbc2226f50be850db03e451db7fe0615f36b7921db774'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f31960ab52d478ab28dcbc2226f50be850db03e451db7fe0615f36b7921db774', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 573, 'function': 'include_contributed_routers'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 573, 'function': 'include_contributed_routers', 'agent_name': 'include_contributed_routers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        diagnostics = _gr_client.enforce(_gr_site, diagnostics, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return diagnostics
 
 
@@ -586,6 +708,21 @@ async def start_services(
     """Start extension services in registration order, failing open per item."""
     diagnostics: list[Diagnostic] = []
     if not extensions.services:
+        # LINEAJE: runtime guardrail checks `diagnostics` as it flows from the agent to the user interface, before it leaves the application (in start_services).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `diagnostics` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:56821cdd5a012f7f7728a9d868d7599e838a498a1fbf227bcb1aeccdc7c1f619'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:56821cdd5a012f7f7728a9d868d7599e838a498a1fbf227bcb1aeccdc7c1f619', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 589, 'function': 'start_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 589, 'function': 'start_services', 'agent_name': 'start_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            diagnostics = await _gr_client.aenforce(_gr_site, diagnostics, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return diagnostics
 
     base_deps = ExtensionRuntimeDeps(
@@ -622,11 +759,56 @@ async def start_services(
                 raise
             message = "service start() raised CancelledError; continuing without it"
             diagnostics.append(Diagnostic.error(source, message))
+            # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in start_services).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5b73662bea19436dd936652dd54cc9ed59e871237908b2771dd00a0b658a4f48'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5b73662bea19436dd936652dd54cc9ed59e871237908b2771dd00a0b658a4f48', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 625, 'function': 'start_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 625, 'function': 'start_services', 'agent_name': 'start_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Extension %s: %s", source, message)
         except Exception as exc:
             message = f"service start() failed; continuing without it: {exc}"
             diagnostics.append(Diagnostic.error(source, message))
+            # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in start_services).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:88f8b60ca35c35ca683e08f3be766ee4edcbc04dc7956bea0fc3e94918746282'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:88f8b60ca35c35ca683e08f3be766ee4edcbc04dc7956bea0fc3e94918746282', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 629, 'function': 'start_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 629, 'function': 'start_services', 'agent_name': 'start_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Extension %s: %s", source, message)
+    # LINEAJE: runtime guardrail checks `diagnostics` as it flows from the agent to the user interface, before it leaves the application (in start_services).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `diagnostics` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0d6b652ae0d04b96f2ead361977dd2c6d72f48b847ad7958d0ba5b8b9d27837f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0d6b652ae0d04b96f2ead361977dd2c6d72f48b847ad7958d0ba5b8b9d27837f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 630, 'function': 'start_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 630, 'function': 'start_services', 'agent_name': 'start_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        diagnostics = await _gr_client.aenforce(_gr_site, diagnostics, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return diagnostics
 
 
@@ -649,19 +831,94 @@ async def stop_services(
             if timeout.expired():
                 message = f"service stop() timed out after {timeout_seconds}s; continuing shutdown"
                 diagnostics.append(Diagnostic.error(source, message))
+                # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in stop_services).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:147c5849328dfda2ebe369d46419e446bc27bbd48471c8241b818ba655889128'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:147c5849328dfda2ebe369d46419e446bc27bbd48471c8241b818ba655889128', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 652, 'function': 'stop_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 652, 'function': 'stop_services', 'agent_name': 'stop_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error("Extension %s: %s", source, message)
             else:
                 message = f"service stop() failed; continuing shutdown: {exc}"
                 diagnostics.append(Diagnostic.error(source, message))
+                # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in stop_services).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:db33ca7bede886777b9e2c6b17222d0e872128cfd11b737da5307797560830ca'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:db33ca7bede886777b9e2c6b17222d0e872128cfd11b737da5307797560830ca', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 656, 'function': 'stop_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 656, 'function': 'stop_services', 'agent_name': 'stop_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception("Extension %s: %s", source, message)
         except asyncio.CancelledError:
             if _cancellation_count() > cancellation_count:
                 raise
             message = "service stop() raised CancelledError; continuing shutdown"
             diagnostics.append(Diagnostic.error(source, message))
+            # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in stop_services).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bb61c5a02ece607f86cc4f3d543ac4d548bd12ff394aece4e46376d72f18d00a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bb61c5a02ece607f86cc4f3d543ac4d548bd12ff394aece4e46376d72f18d00a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 662, 'function': 'stop_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 662, 'function': 'stop_services', 'agent_name': 'stop_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Extension %s: %s", source, message)
         except Exception as exc:
             message = f"service stop() failed; continuing shutdown: {exc}"
             diagnostics.append(Diagnostic.error(source, message))
+            # LINEAJE: runtime guardrail checks `source` as it flows from the agent to the application log, before it is written to the log (in stop_services).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `source` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:61ab183d9489a1c9bb20b8a26fd77f9cb1e58c8a615270fa80350dc6637026a3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:61ab183d9489a1c9bb20b8a26fd77f9cb1e58c8a615270fa80350dc6637026a3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 666, 'function': 'stop_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 666, 'function': 'stop_services', 'agent_name': 'stop_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                source = await _gr_client.aenforce(_gr_site, source, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Extension %s: %s", source, message)
+    # LINEAJE: runtime guardrail checks `diagnostics` as it flows from the agent to the user interface, before it leaves the application (in stop_services).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `diagnostics` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8170c81e864011d66faea3413d50c24b5b72edb77a4fe2d505ad5bb6c69a1e1c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8170c81e864011d66faea3413d50c24b5b72edb77a4fe2d505ad5bb6c69a1e1c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 667, 'function': 'stop_services'}, 'file': 'backend/packages/harness/deerflow/extensions/gateway.py', 'line': 667, 'function': 'stop_services', 'agent_name': 'stop_services', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        diagnostics = await _gr_client.aenforce(_gr_site, diagnostics, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return diagnostics

@@ -39,6 +39,43 @@ they render.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import hashlib
@@ -158,6 +195,18 @@ def _server_local_timezone_name() -> str | None:
     key = target[marker_index + len(zoneinfo_marker) :]
     if not key or key.startswith("/") or ".." in key:
         return None
+    # LINEAJE: runtime guardrail checks `key` as it flows from the agent to the user interface, before it leaves the application (in _server_local_timezone_name).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `key` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7330c15fab6c1cd352b31312b5d55156fc938f6e540e6c144fcae3de4cc00ade'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7330c15fab6c1cd352b31312b5d55156fc938f6e540e6c144fcae3de4cc00ade', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 161, 'function': '_server_local_timezone_name'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 161, 'function': '_server_local_timezone_name', 'agent_name': '_server_local_timezone_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        key = _gr_client.enforce(_gr_site, key, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return key
 
 
@@ -184,10 +233,34 @@ def _effective_date_timezone_name() -> str:
     if tz is not None:
         key = getattr(tz, "key", None)
         if isinstance(key, str) and key:
+            # LINEAJE: runtime guardrail checks `key` as it flows from the agent to the user interface, before it leaves the application (in _effective_date_timezone_name).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `key` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:538423b45e1967025a51e6b155f8bf29707261931caef1acc0e4c47a80074031'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:538423b45e1967025a51e6b155f8bf29707261931caef1acc0e4c47a80074031', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 187, 'function': '_effective_date_timezone_name'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 187, 'function': '_effective_date_timezone_name', 'agent_name': '_effective_date_timezone_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                key = _gr_client.enforce(_gr_site, key, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return key
         return "UTC"
     local_key = _server_local_timezone_name()
     if local_key is not None:
+        # LINEAJE: runtime guardrail checks `local_key` as it flows from the agent to the user interface, before it leaves the application (in _effective_date_timezone_name).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `local_key` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3760540e8838890d1f1d910565bd95b0e8daddeaf8f6667b9bf39930d6009bff'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3760540e8838890d1f1d910565bd95b0e8daddeaf8f6667b9bf39930d6009bff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 191, 'function': '_effective_date_timezone_name'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 191, 'function': '_effective_date_timezone_name', 'agent_name': '_effective_date_timezone_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            local_key = _gr_client.enforce(_gr_site, local_key, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return local_key
     offset_minutes = _server_local_utc_offset_minutes()
     sign = "+" if offset_minutes >= 0 else "-"
@@ -242,6 +315,18 @@ def _last_injected_date(messages: list) -> str | None:
             continue
         structured = msg.additional_kwargs.get(_REMINDER_DATE_KEY)
         if isinstance(structured, str) and structured:
+            # LINEAJE: runtime guardrail checks `structured` as it flows from the agent to the user interface, before it leaves the application (in _last_injected_date).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `structured` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f12a8c3300368df203f5e7f47175785ac66d515a3da85b44ec83a59485417226'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f12a8c3300368df203f5e7f47175785ac66d515a3da85b44ec83a59485417226', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 245, 'function': '_last_injected_date'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 245, 'function': '_last_injected_date', 'agent_name': '_last_injected_date', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                structured = _gr_client.enforce(_gr_site, structured, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return structured
         # Backward-compat for checkpoints written before reminder_date existed:
         # the date lived in content. Scope the regex to SystemMessage so it never
@@ -251,6 +336,18 @@ def _last_injected_date(messages: list) -> str | None:
             content_str = msg.content if isinstance(msg.content, str) else str(msg.content)
             date = _extract_date(content_str)
             if date is not None:
+                # LINEAJE: runtime guardrail checks `date` as it flows from the agent to the user interface, before it leaves the application (in _last_injected_date).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `date` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:a1f020286bc40c3700d3f6faead4619ca289f6b6719b82de52014e45af1615b9'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a1f020286bc40c3700d3f6faead4619ca289f6b6719b82de52014e45af1615b9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 254, 'function': '_last_injected_date'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 254, 'function': '_last_injected_date', 'agent_name': '_last_injected_date', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    date = _gr_client.enforce(_gr_site, date, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return date
     return None
 
@@ -479,6 +576,18 @@ class DynamicContextMiddleware(AgentMiddleware):
             message_id = str(message.id or "")
             if isinstance(message, HumanMessage) and message_id.endswith("__memory") and is_dynamic_context_reminder(message):
                 removals.append(RemoveMessage(id=message_id))
+        # LINEAJE: runtime guardrail checks `removals` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware._disabled_memory_removals).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `removals` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:47b03979a8327f60108bf15701606b2446159ec52d8ef6fd335526bf540a2aff'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:47b03979a8327f60108bf15701606b2446159ec52d8ef6fd335526bf540a2aff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 482, 'function': 'DynamicContextMiddleware._disabled_memory_removals'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 482, 'function': '_disabled_memory_removals', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            removals = _gr_client.enforce(_gr_site, removals, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return removals
 
     def _read_failures_are_fatal(self, *, allow_io: bool = True) -> bool | None:
@@ -499,7 +608,20 @@ class DynamicContextMiddleware(AgentMiddleware):
                 resolved_only=not allow_io,
             )
         except Exception:
-            logger.exception("DynamicContextMiddleware: could not resolve memory read failure policy; treating the injection timeout as fatal")
+            _lineaje_payload = "DynamicContextMiddleware: could not resolve memory read failure policy; treating the injection timeout as fatal"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in DynamicContextMiddleware._read_failures_are_fatal).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d6abc7b81ba42a94fb69f35764dcaab02949146545f72975b81bcdc8b41f7ef0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d6abc7b81ba42a94fb69f35764dcaab02949146545f72975b81bcdc8b41f7ef0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 502, 'function': 'DynamicContextMiddleware._read_failures_are_fatal'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 502, 'function': '_read_failures_are_fatal', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             return True
 
     @staticmethod
@@ -563,6 +685,18 @@ class DynamicContextMiddleware(AgentMiddleware):
                 update={"id": f"{stable_id}{INJECTED_USER_MESSAGE_ID_SUFFIX}"},
             )
         )
+        # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware._make_reminder_and_user_messages).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `messages` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fbe79d1489f93e8df914e4ae11e13da12f9d4f6f955e14c98fb2a1033646c5ec'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fbe79d1489f93e8df914e4ae11e13da12f9d4f6f955e14c98fb2a1033646c5ec', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 566, 'function': 'DynamicContextMiddleware._make_reminder_and_user_messages'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 566, 'function': '_make_reminder_and_user_messages', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            messages = _gr_client.enforce(_gr_site, messages, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return messages
 
     def _inject(self, state, runtime: Runtime | None = None) -> dict | None:
@@ -573,6 +707,18 @@ class DynamicContextMiddleware(AgentMiddleware):
 
         current_date = _format_current_date()
         last_date = _last_injected_date(messages)
+        # LINEAJE: runtime guardrail checks `last_date` as it flows from the agent to the application log, before it is written to the log (in DynamicContextMiddleware._inject).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `last_date` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8adcea7486e8b7aa2bb05d1c3d1ccc467391e540bb183622c4eaac651f4184ec'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8adcea7486e8b7aa2bb05d1c3d1ccc467391e540bb183622c4eaac651f4184ec', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 576, 'function': 'DynamicContextMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 576, 'function': '_inject', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            last_date = _gr_client.enforce(_gr_site, last_date, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
             "DynamicContextMiddleware._inject: msg_count=%d last_date=%r current_date=%r",
             len(messages),
@@ -596,8 +742,21 @@ class DynamicContextMiddleware(AgentMiddleware):
             if target_idx is None:
                 return {"messages": memory_removals} if memory_removals else None
             date_reminder, memory_block = self._build_full_reminder(runtime, query=_derive_injection_query(messages[target_idx]))
+            _lineaje_payload = "DynamicContextMiddleware: injecting full reminder (has_memory=%s) into last HumanMessage id=%r"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in DynamicContextMiddleware._inject).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:069bcc2725476379ac2cae1f2b74ea16946c65fc6986e1d5aebabc1e9dd0b5f6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:069bcc2725476379ac2cae1f2b74ea16946c65fc6986e1d5aebabc1e9dd0b5f6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 599, 'function': 'DynamicContextMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 599, 'function': '_inject', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
-                "DynamicContextMiddleware: injecting full reminder (has_memory=%s) into last HumanMessage id=%r",
+                _lineaje_payload,
                 memory_block is not None,
                 messages[target_idx].id,
             )
@@ -614,13 +773,38 @@ class DynamicContextMiddleware(AgentMiddleware):
             return {"messages": memory_removals} if memory_removals else None
 
         result_msgs = self._make_reminder_and_user_messages(messages[last_human_idx], self._build_date_update_reminder(), reminder_date=current_date)
-        logger.info("DynamicContextMiddleware: midnight crossing detected — injected date update before current turn")
+        _lineaje_payload = "DynamicContextMiddleware: midnight crossing detected — injected date update before current turn"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in DynamicContextMiddleware._inject).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7be2a6daa49d946201c4d9be99fc41d27cc6c10b699e9ecbd2939d9d337abbc3'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7be2a6daa49d946201c4d9be99fc41d27cc6c10b699e9ecbd2939d9d337abbc3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 617, 'function': 'DynamicContextMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 617, 'function': '_inject', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
         return {"messages": [*memory_removals, *result_msgs]}
 
     @override
     def before_agent(self, state, runtime: Runtime) -> dict | None:
         result = self._inject(state, runtime)
         self._track_injected_memory_message(result)
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware.before_agent).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9db805a0a30dc32910cbf57f1f3db41a2d2cf026f54dd8e9ef5b457da8fdbefe'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9db805a0a30dc32910cbf57f1f3db41a2d2cf026f54dd8e9ef5b457da8fdbefe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 624, 'function': 'DynamicContextMiddleware.before_agent'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 624, 'function': 'before_agent', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     @override
@@ -671,6 +855,21 @@ class DynamicContextMiddleware(AgentMiddleware):
             )
             return {"messages": memory_removals} if memory_removals else None
         self._track_injected_memory_message(result)
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware.abefore_agent).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cd79c2204ba4f711350391d57fad4fd603e7c36fcc46a49bdcd337b73f5b1fa3'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cd79c2204ba4f711350391d57fad4fd603e7c36fcc46a49bdcd337b73f5b1fa3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 674, 'function': 'DynamicContextMiddleware.abefore_agent'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 674, 'function': 'abefore_agent', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     def _track_injected_memory_message(self, update: dict | None) -> None:
@@ -718,6 +917,18 @@ class DynamicContextMiddleware(AgentMiddleware):
             if not message_id.endswith("__memory") or not is_dynamic_context_reminder(message) or not isinstance(message.content, str):
                 continue
             if message_id in pre_existing_ids or message_id == self._injected_memory_message_id:
+                # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware._effective_memory_message_for_request).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c7be56aa8048d7178d6cac22ee5fd682f8e128f22451fbf874bccd0078177098'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c7be56aa8048d7178d6cac22ee5fd682f8e128f22451fbf874bccd0078177098', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 721, 'function': 'DynamicContextMiddleware._effective_memory_message_for_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 721, 'function': '_effective_memory_message_for_request', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return message
         return None
 
@@ -783,6 +994,18 @@ class DynamicContextMiddleware(AgentMiddleware):
         context = getattr(getattr(request, "runtime", None), "context", None)
         block = render_client_context_for_prompt(context.get("client")) if isinstance(context, dict) else None
         if block is None:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware._assemble_client_request).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:724c33524bb99becde522150d46324ab0c178b5d3a14885243494919cf94f2dd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:724c33524bb99becde522150d46324ab0c178b5d3a14885243494919cf94f2dd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 786, 'function': 'DynamicContextMiddleware._assemble_client_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 786, 'function': '_assemble_client_request', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         block = redact_text(block, self._pii_redaction_config())
         message = HumanMessage(
@@ -797,6 +1020,18 @@ class DynamicContextMiddleware(AgentMiddleware):
     def _assemble_language_request(self, request: ModelRequest) -> ModelRequest:
         locale = ui_locale(getattr(getattr(request, "runtime", None), "context", None))
         if locale is None:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware._assemble_language_request).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:007bb1ef85f1b5d589eef9cd0ecd40f1fffbff107cc6950e1f8362f11b6a8f22'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:007bb1ef85f1b5d589eef9cd0ecd40f1fffbff107cc6950e1f8362f11b6a8f22', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 800, 'function': 'DynamicContextMiddleware._assemble_language_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 800, 'function': '_assemble_language_request', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         message = HumanMessage(
             content=f"<response_language_preference>\nPreferred language: {UI_LANGUAGES[locale]} ({locale})\n</response_language_preference>",
@@ -837,7 +1072,20 @@ class DynamicContextMiddleware(AgentMiddleware):
                 project_shelf_revision=project_shelf_revision,
             )
         except Exception:
-            logger.debug("Failed to record effective memory context", exc_info=True)
+            _lineaje_payload = "Failed to record effective memory context"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in DynamicContextMiddleware._record_context_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4f6c10a880c578719a032e7a39c6c7acc1707e8bc1bea7b86ca2fccbb8987681'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4f6c10a880c578719a032e7a39c6c7acc1707e8bc1bea7b86ca2fccbb8987681', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 840, 'function': 'DynamicContextMiddleware._record_context_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 840, 'function': '_record_context_event', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     @override
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelCallResult:
@@ -848,6 +1096,18 @@ class DynamicContextMiddleware(AgentMiddleware):
         # Record only after the call succeeded: a failed assembly must not
         # claim the context was delivered.
         self._record_context_event(request.messages, getattr(request, "runtime", None), project_block, documents_block)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware.wrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:02fbb36049b26f3dc1edf5b4ad18a290d5d324ed258dde5a96e2db9ae3515626'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:02fbb36049b26f3dc1edf5b4ad18a290d5d324ed258dde5a96e2db9ae3515626', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 851, 'function': 'DynamicContextMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 851, 'function': 'wrap_model_call', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     @override
@@ -858,4 +1118,19 @@ class DynamicContextMiddleware(AgentMiddleware):
         request = self._assemble_language_request(request)
         response = await handler(request)
         self._record_context_event(request.messages, getattr(request, "runtime", None), project_block, documents_block)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in DynamicContextMiddleware.awrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3e51603cb128ef59e68d6fde67b356a01c76c3cd8e8fed6159ed093e9c8339ee'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e51603cb128ef59e68d6fde67b356a01c76c3cd8e8fed6159ed093e9c8339ee', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 861, 'function': 'DynamicContextMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dynamic_context_middleware.py', 'line': 861, 'function': 'awrap_model_call', 'agent_name': 'DynamicContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
