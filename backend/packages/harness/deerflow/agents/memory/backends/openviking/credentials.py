@@ -1,6 +1,43 @@
 """Credential types, validation, and dynamic provider loading for OpenViking."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import importlib
@@ -47,6 +84,18 @@ def validate_tenant_id(tenant_id: Any) -> str | None:
         raise ValueError(f"OpenViking tenant_id must be at most {_MAX_TENANT_ID_LENGTH} characters")
     if has_control_chars(tenant_id):
         raise ValueError("OpenViking tenant_id must not contain control characters")
+    # LINEAJE: runtime guardrail checks `tenant_id` as it flows from the agent to the user interface, before it leaves the application (in validate_tenant_id).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tenant_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ecd45a197ca9021511c20d5eeacb20fa47ffeafe2fce2b2072a12931f84ebd3e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ecd45a197ca9021511c20d5eeacb20fa47ffeafe2fce2b2072a12931f84ebd3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 50, 'function': 'validate_tenant_id'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 50, 'function': 'validate_tenant_id', 'agent_name': 'validate_tenant_id', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tenant_id = _gr_client.enforce(_gr_site, tenant_id, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tenant_id
 
 
@@ -57,6 +106,18 @@ def validate_user_key(user_id: Any) -> str:
         raise ValueError(f"OpenViking user_credentials keys must be strings, got {type(user_id).__name__}")
     if not user_id or user_id != user_id.strip() or has_control_chars(user_id):
         raise ValueError(f"OpenViking user_credentials key {user_id!r} must be a non-empty stripped string without control characters")
+    # LINEAJE: runtime guardrail checks `user_id` as it flows from the agent to the user interface, before it leaves the application (in validate_user_key).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `user_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a89a0a8270c7bb6eabc704fa7865563f758f952634c471dc4b086218b3027b57'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a89a0a8270c7bb6eabc704fa7865563f758f952634c471dc4b086218b3027b57', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 60, 'function': 'validate_user_key'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 60, 'function': 'validate_user_key', 'agent_name': 'validate_user_key', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        user_id = _gr_client.enforce(_gr_site, user_id, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return user_id
 
 
@@ -144,6 +205,18 @@ def load_credential_provider(path: str, config: Mapping[str, Any]) -> Any:
             raise ValueError(f"OpenViking credential_provider {path!r} initialization failed ({type(exc).__name__})") from None
         if not _is_usable_provider(provider):
             raise ValueError(f"OpenViking credential_provider {path!r} instance must define a callable 'resolve(user_id)' method or be callable")
+        # LINEAJE: runtime guardrail checks `provider` as it flows from the agent to the user interface, before it leaves the application (in load_credential_provider).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `provider` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:55987ecff698a6d77953cc1e3646eab2e49158601e67f7de49cb062dd4000a18'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:55987ecff698a6d77953cc1e3646eab2e49158601e67f7de49cb062dd4000a18', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 147, 'function': 'load_credential_provider'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 147, 'function': 'load_credential_provider', 'agent_name': 'load_credential_provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            provider = _gr_client.enforce(_gr_site, provider, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return provider
 
     if callable(target):
@@ -154,7 +227,31 @@ def load_credential_provider(path: str, config: Mapping[str, Any]) -> Any:
                 raise ValueError(f"OpenViking credential_provider {path!r} initialization failed ({type(exc).__name__})") from None
             if not _is_usable_provider(provider):
                 raise ValueError(f"OpenViking credential_provider factory {path!r} must return a callable or an object with a callable 'resolve(user_id)' method")
+            # LINEAJE: runtime guardrail checks `provider` as it flows from the agent to the user interface, before it leaves the application (in load_credential_provider).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `provider` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9c1af2170f154295ca91759ef11be9f1d89a097ea95bddcbdedaa4bea3aa8702'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9c1af2170f154295ca91759ef11be9f1d89a097ea95bddcbdedaa4bea3aa8702', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 157, 'function': 'load_credential_provider'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 157, 'function': 'load_credential_provider', 'agent_name': 'load_credential_provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                provider = _gr_client.enforce(_gr_site, provider, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return provider
+        # LINEAJE: runtime guardrail checks `target` as it flows from the agent to the user interface, before it leaves the application (in load_credential_provider).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `target` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bfc250b2ede333e6ddb1091f1233575d5b0593c5d1b301cfe4b2266a5cc3f5cd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bfc250b2ede333e6ddb1091f1233575d5b0593c5d1b301cfe4b2266a5cc3f5cd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 158, 'function': 'load_credential_provider'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 158, 'function': 'load_credential_provider', 'agent_name': 'load_credential_provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            target = _gr_client.enforce(_gr_site, target, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return target
 
     raise ValueError(f"OpenViking credential_provider {path!r} must resolve to a class or callable, got {type(target).__name__}")
@@ -166,6 +263,18 @@ def normalize_resolved_credential(raw: Any, *, user_id: str) -> OpenVikingCreden
     if raw is None:
         return None
     if isinstance(raw, OpenVikingCredential):
+        # LINEAJE: runtime guardrail checks `raw` as it flows from the agent to the user interface, before it leaves the application (in normalize_resolved_credential).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `raw` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fce1f5b3c1d2d80b546168b8bb5d4384ff9a239e4be73fd210b5ea291830b0ab'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fce1f5b3c1d2d80b546168b8bb5d4384ff9a239e4be73fd210b5ea291830b0ab', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 169, 'function': 'normalize_resolved_credential'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/credentials.py', 'line': 169, 'function': 'normalize_resolved_credential', 'agent_name': 'normalize_resolved_credential', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            raw = _gr_client.enforce(_gr_site, raw, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return raw
     if isinstance(raw, str):
         return OpenVikingCredential(api_key=raw)

@@ -7,6 +7,43 @@ signature the GitHub registry keys its cache off.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from datetime import datetime
 from unittest import mock
@@ -259,7 +296,18 @@ def test_delete_preserves_memory_only_dir_when_no_row(store, tmp_path, monkeypat
     facts_dir = get_paths().user_agent_dir("u1", "ghost") / "facts"
     facts_dir.mkdir(parents=True)
     fact = facts_dir / "fact_keep.md"
-    fact.write_text("memory data", encoding="utf-8")
+    _lineaje_payload = "memory data"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_delete_preserves_memory_only_dir_when_no_row).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fd044bd1b3d4d1ad4fa874681380a37197d7aee5ec84b10f3c874e6934db538d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd044bd1b3d4d1ad4fa874681380a37197d7aee5ec84b10f3c874e6934db538d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_agent_store_sql.py', 'line': 262, 'function': 'test_delete_preserves_memory_only_dir_when_no_row'}, 'file': 'backend/tests/test_agent_store_sql.py', 'line': 262, 'function': 'test_delete_preserves_memory_only_dir_when_no_row', 'agent_name': 'test_delete_preserves_memory_only_dir_when_no_row', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=262)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    fact.write_text(_lineaje_payload, encoding="utf-8")
 
     assert store.delete("ghost", user_id="u1") == "not-custom-agent"
     assert fact.read_text(encoding="utf-8") == "memory data"
@@ -278,7 +326,18 @@ def test_delete_removes_memory_dir_when_row_exists(store, tmp_path, monkeypatch)
     store.create("real", {"name": "real"}, "s", user_id="u1")
     mem_dir = get_paths().user_agent_dir("u1", "real")
     mem_dir.mkdir(parents=True, exist_ok=True)
-    (mem_dir / "memory.json").write_text("{}", encoding="utf-8")
+    _lineaje_payload = "{}"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_delete_removes_memory_dir_when_row_exists).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9d94cc7482cc5bbb3095cd221a5c1058ab37d1e2f592efdcffdf88bdeac93625'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d94cc7482cc5bbb3095cd221a5c1058ab37d1e2f592efdcffdf88bdeac93625', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_agent_store_sql.py', 'line': 281, 'function': 'test_delete_removes_memory_dir_when_row_exists'}, 'file': 'backend/tests/test_agent_store_sql.py', 'line': 281, 'function': 'test_delete_removes_memory_dir_when_row_exists', 'agent_name': 'test_delete_removes_memory_dir_when_row_exists', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=281)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (mem_dir / "memory.json").write_text(_lineaje_payload, encoding="utf-8")
 
     assert store.delete("real", user_id="u1") == "deleted"
     assert not mem_dir.exists()
