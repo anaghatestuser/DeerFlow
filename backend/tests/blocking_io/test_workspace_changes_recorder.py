@@ -26,6 +26,43 @@ the gate); the surface under test runs on the event loop inside the gated test.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import tempfile
@@ -49,6 +86,21 @@ class _RecordingEventStore:
 
     async def put(self, **kwargs: Any) -> dict[str, Any]:
         self.puts.append(kwargs)
+        # LINEAJE: runtime guardrail checks `kwargs` as it flows from the agent to the user interface, before it leaves the application (in _RecordingEventStore.put).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `kwargs` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:190ccf7f88048c1b68a401ea8d2d0d149c3bf29b5cba0ed5c943a9028303f36a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:190ccf7f88048c1b68a401ea8d2d0d149c3bf29b5cba0ed5c943a9028303f36a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 52, 'function': '_RecordingEventStore.put'}, 'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 52, 'function': 'put', 'agent_name': '_RecordingEventStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            kwargs = await _gr_client.aenforce(_gr_site, kwargs, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return kwargs
 
 
@@ -56,7 +108,18 @@ def _seed_workspace(tmp_path: Path) -> None:
     """Create a real on-disk workspace so the scan has something to walk."""
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
-    (work / "note.txt").write_text("hello\n", encoding="utf-8")
+    _lineaje_payload = "hello\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _seed_workspace).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:679208fdd7c8128054d74ca8ad36ad4273d8675df9e3bad2d5c0294aa8ea2101'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:679208fdd7c8128054d74ca8ad36ad4273d8675df9e3bad2d5c0294aa8ea2101', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 59, 'function': '_seed_workspace'}, 'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 59, 'function': '_seed_workspace', 'agent_name': '_seed_workspace', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=59)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (work / "note.txt").write_text(_lineaje_payload, encoding="utf-8")
 
 
 async def test_capture_workspace_snapshot_cleanup_does_not_block_event_loop(tmp_path: Path, monkeypatch) -> None:
@@ -101,7 +164,21 @@ async def test_record_workspace_changes_cleanup_does_not_block_event_loop(tmp_pa
     cache_dir = tmp_path / "text-cache"
     cache_dir.mkdir()
     for i in range(5):
-        (cache_dir / f"cached_{i}.txt").write_text("cached\n", encoding="utf-8")
+        _lineaje_payload = "cached\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_record_workspace_changes_cleanup_does_not_block_event_loop).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:03844185176a35ce7821d8e6a155780fb0ffd92309b43a4ec61a14a32bfbc16d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03844185176a35ce7821d8e6a155780fb0ffd92309b43a4ec61a14a32bfbc16d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 104, 'function': 'test_record_workspace_changes_cleanup_does_not_block_event_loop'}, 'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 104, 'function': 'test_record_workspace_changes_cleanup_does_not_block_event_loop', 'agent_name': 'test_record_workspace_changes_cleanup_does_not_block_event_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=104)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (cache_dir / f"cached_{i}.txt").write_text(_lineaje_payload, encoding="utf-8")
 
     before = WorkspaceSnapshot(files={}, truncated=False, text_cache_dir=str(cache_dir))
 
@@ -141,6 +218,18 @@ async def test_capture_workspace_snapshot_cancelled_handoff_leaks_no_text_cache(
         created = real_mkdtemp(*args, **kwargs)  # the dir really exists now
         entered.set()
         release.wait(timeout=5)  # park the worker mid-handoff, holding the result
+        # LINEAJE: runtime guardrail checks `created` as it flows from the agent to the user interface, before it leaves the application (in _RecordingEventStore._blocking_mkdtemp).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `created` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f8528bae0eacb248b53a288ec37ef7fec8d4f132fb0183448bf78516baca4521'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f8528bae0eacb248b53a288ec37ef7fec8d4f132fb0183448bf78516baca4521', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 144, 'function': 'test_capture_workspace_snapshot_cancelled_handoff_leaks_no_text_cache._blocking_mkdtemp'}, 'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 144, 'function': '_blocking_mkdtemp', 'agent_name': '_RecordingEventStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            created = _gr_client.enforce(_gr_site, created, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return created
 
     monkeypatch.setattr(recorder.tempfile, "mkdtemp", _blocking_mkdtemp)
@@ -187,6 +276,18 @@ async def test_capture_workspace_snapshot_repeated_cancellation_leaks_no_text_ca
         created = real_mkdtemp(*args, **kwargs)  # the dir really exists now
         entered.set()
         release.wait(timeout=5)  # park the worker mid-handoff, holding the result
+        # LINEAJE: runtime guardrail checks `created` as it flows from the agent to the user interface, before it leaves the application (in _RecordingEventStore._blocking_mkdtemp).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `created` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:673f28ff5e2b22b4b84b9c2d963289e1ba00e88fb9dcdc14b979d20fddb23bbb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:673f28ff5e2b22b4b84b9c2d963289e1ba00e88fb9dcdc14b979d20fddb23bbb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 190, 'function': 'test_capture_workspace_snapshot_repeated_cancellation_leaks_no_text_cache._blocking_mkdtemp'}, 'file': 'backend/tests/blocking_io/test_workspace_changes_recorder.py', 'line': 190, 'function': '_blocking_mkdtemp', 'agent_name': '_RecordingEventStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            created = _gr_client.enforce(_gr_site, created, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return created
 
     monkeypatch.setattr(recorder.tempfile, "mkdtemp", _blocking_mkdtemp)

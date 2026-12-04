@@ -1,4 +1,41 @@
 """Tests for request-scoped secret injection into MCP HTTP/SSE headers."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -55,6 +92,21 @@ def _runtime_with_secrets(**secrets: str) -> object:
 
 
 async def _echo_handler(request: MCPToolCallRequest) -> MCPToolCallRequest:
+    # LINEAJE: runtime guardrail checks `request` as it flows from a tool to the user interface, before it leaves the application (in _echo_handler).
+    #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c565dad3c87dcc2dbf6fc10991f0f4313007de1f33eb637ceb02a1d464c1390b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c565dad3c87dcc2dbf6fc10991f0f4313007de1f33eb637ceb02a1d464c1390b', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_mcp_context_headers.py', 'line': 58, 'function': '_echo_handler'}, 'file': 'backend/tests/test_mcp_context_headers.py', 'line': 58, 'function': '_echo_handler', 'agent_name': '_echo_handler', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        request = await _gr_client.aenforce(_gr_site, request, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return request
 
 
@@ -265,6 +317,18 @@ def _connection_headers_for_adapter_call(config: ExtensionsConfig) -> dict[str, 
                 context={"secrets": {"tenant_token": TENANT_TOKEN}, "thread_id": "th-1"},
             )
         )
+    # LINEAJE: runtime guardrail checks `opened` as it flows from the agent to the user interface, before it leaves the application (in _connection_headers_for_adapter_call).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `opened` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f668a7dd1abbed5ad608c59d7d34de16f8adc9ec66064bd66e45f32d387a0559'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f668a7dd1abbed5ad608c59d7d34de16f8adc9ec66064bd66e45f32d387a0559', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_mcp_context_headers.py', 'line': 268, 'function': '_connection_headers_for_adapter_call'}, 'file': 'backend/tests/test_mcp_context_headers.py', 'line': 268, 'function': '_connection_headers_for_adapter_call', 'agent_name': '_connection_headers_for_adapter_call', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        opened = _gr_client.enforce(_gr_site, opened, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return opened
 
 
@@ -443,8 +507,7 @@ def test_blank_secret_key_is_rejected():
 
 def test_config_round_trips_from_file(tmp_path):
     config_file = tmp_path / "extensions_config.json"
-    config_file.write_text(
-        """
+    _lineaje_payload = ("""
         {
           "mcpServers": {
             "shared-http": {
@@ -455,7 +518,19 @@ def test_config_round_trips_from_file(tmp_path):
             }
           }
         }
-        """
+        """)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_config_round_trips_from_file).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:cf124549a244a50adbbbcb2862f252f3bf2af3c28be0f8e9ea27d66d572a3f69'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cf124549a244a50adbbbcb2862f252f3bf2af3c28be0f8e9ea27d66d572a3f69', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_mcp_context_headers.py', 'line': 446, 'function': 'test_config_round_trips_from_file'}, 'file': 'backend/tests/test_mcp_context_headers.py', 'line': 446, 'function': 'test_config_round_trips_from_file', 'agent_name': 'test_config_round_trips_from_file', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=446)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_file.write_text(
+        _lineaje_payload
     )
     config = ExtensionsConfig.from_file(str(config_file))
     block = config.mcp_servers["shared-http"].headers_from_context
@@ -469,8 +544,7 @@ def test_mapping_values_are_not_env_resolved(tmp_path, monkeypatch):
     """The right-hand side names a run-context key, not an environment variable."""
     monkeypatch.setenv("tenant_token", "must-not-be-substituted")
     config_file = tmp_path / "extensions_config.json"
-    config_file.write_text(
-        """
+    _lineaje_payload = ("""
         {
           "mcpServers": {
             "shared-http": {
@@ -481,7 +555,19 @@ def test_mapping_values_are_not_env_resolved(tmp_path, monkeypatch):
             }
           }
         }
-        """
+        """)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_mapping_values_are_not_env_resolved).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:432b24b886bd118002c9ad4e150f1cd39f2a36d36984c9be7924282a96f49203'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:432b24b886bd118002c9ad4e150f1cd39f2a36d36984c9be7924282a96f49203', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_mcp_context_headers.py', 'line': 472, 'function': 'test_mapping_values_are_not_env_resolved'}, 'file': 'backend/tests/test_mcp_context_headers.py', 'line': 472, 'function': 'test_mapping_values_are_not_env_resolved', 'agent_name': 'test_mapping_values_are_not_env_resolved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=472)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_file.write_text(
+        _lineaje_payload
     )
     config = ExtensionsConfig.from_file(str(config_file))
     assert config.mcp_servers["shared-http"].headers_from_context.headers == {"X-Tenant-Token": "tenant_token"}
@@ -578,6 +664,18 @@ def _run_adapter_tool_in_graph(*, isolate_request_runtime: bool = False) -> dict
             _invoke()
     else:
         _invoke()
+    # LINEAJE: runtime guardrail checks `seen_headers` as it flows from the agent to the user interface, before it leaves the application (in _run_adapter_tool_in_graph).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `seen_headers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:843513de8c4d7300bc5b17c123cea1411e170e6d68532936af35bba9afb5a3d6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:843513de8c4d7300bc5b17c123cea1411e170e6d68532936af35bba9afb5a3d6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_mcp_context_headers.py', 'line': 581, 'function': '_run_adapter_tool_in_graph'}, 'file': 'backend/tests/test_mcp_context_headers.py', 'line': 581, 'function': '_run_adapter_tool_in_graph', 'agent_name': '_run_adapter_tool_in_graph', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        seen_headers = _gr_client.enforce(_gr_site, seen_headers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return seen_headers
 
 

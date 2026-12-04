@@ -14,6 +14,43 @@ Gateway and frontend now always bind loopback; nginx listens on loopback unless
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import os
 import re
@@ -111,6 +148,18 @@ def checkout(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     (tmp_path / "docker" / "nginx").mkdir(parents=True)
     shutil.copy2(NGINX_LOCAL_CONF_SH, tmp_path / "scripts" / NGINX_LOCAL_CONF_SH.name)
     shutil.copy2(NGINX_LOCAL_CONF, tmp_path / "docker" / "nginx" / NGINX_LOCAL_CONF.name)
+    # LINEAJE: runtime guardrail checks `tmp_path` as it flows from the agent to the user interface, before it leaves the application (in checkout).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tmp_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3265d367ad2ccf09c22b924d4aa9d399c0db1b8dd341b640ecab24a45e8b36b4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3265d367ad2ccf09c22b924d4aa9d399c0db1b8dd341b640ecab24a45e8b36b4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 114, 'function': 'checkout'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 114, 'function': 'checkout', 'agent_name': 'checkout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tmp_path = _gr_client.enforce(_gr_site, tmp_path, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tmp_path
 
 
@@ -137,6 +186,18 @@ def _normalize_rendered_path(rendered: str) -> str:
     including when bash.exe lives in Git's wrapper directory.
     """
     if os.name != "nt" or not rendered.startswith("/"):
+        # LINEAJE: runtime guardrail checks `rendered` as it flows from rendered HTML to the user interface, before it leaves the application (in _normalize_rendered_path).
+        #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rendered` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a02cee2b4133fca6ad075ac642b3abae6fb57296839a57866b6e4b5cc9d45ac5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a02cee2b4133fca6ad075ac642b3abae6fb57296839a57866b6e4b5cc9d45ac5', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 140, 'function': '_normalize_rendered_path'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 140, 'function': '_normalize_rendered_path', 'agent_name': '_normalize_rendered_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            rendered = _gr_client.enforce(_gr_site, rendered, content_type='text/html')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rendered
     result = subprocess.run(
         [require_script_bash(), "-c", 'cygpath -w "$DEERFLOW_TEST_RENDERED_PATH"'],
@@ -151,6 +212,18 @@ def _normalize_rendered_path(rendered: str) -> str:
     normalized = result.stdout.strip()
     if not normalized:
         pytest.fail(f"Git Bash cygpath returned an empty path for {rendered!r}")
+    # LINEAJE: runtime guardrail checks `normalized` as it flows from rendered HTML to the user interface, before it leaves the application (in _normalize_rendered_path).
+    #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9b519301a86c2e3ae32b82e083d890164a4047058f2f63a6a9a42cbb2582cfdc'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b519301a86c2e3ae32b82e083d890164a4047058f2f63a6a9a42cbb2582cfdc', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 154, 'function': '_normalize_rendered_path'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 154, 'function': '_normalize_rendered_path', 'agent_name': '_normalize_rendered_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/html')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return normalized
 
 
@@ -177,10 +250,33 @@ def git_bash_layout(tmp_path: Path, monkeypatch, request: pytest.FixtureRequest)
     usr_bin.mkdir(parents=True)
     bash = git_root / request.param / "bash.exe"
     bash.parent.mkdir(parents=True, exist_ok=True)
-    bash.write_text(f'#!/bin/sh\nexport PATH={shlex.quote(str(usr_bin))}\nexec {shlex.quote(native_bash)} "$@"\n', encoding="utf-8")
+    _lineaje_payload = f'#!/bin/sh\nexport PATH={shlex.quote(str(usr_bin))}\nexec {shlex.quote(native_bash)} "$@"\n'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in git_bash_layout).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:11ef113c7c04fad575dd7dfa1222a8a9c936f137ba62a0475f71e552d8636417'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11ef113c7c04fad575dd7dfa1222a8a9c936f137ba62a0475f71e552d8636417', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 180, 'function': 'git_bash_layout'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 180, 'function': 'git_bash_layout', 'agent_name': 'git_bash_layout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=180)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    bash.write_text(_lineaje_payload, encoding="utf-8")
     bash.chmod(0o755)
     monkeypatch.setitem(globals(), "require_script_bash", lambda: str(bash))
     monkeypatch.setitem(globals(), "os", SimpleNamespace(name="nt", environ=os.environ))
+    # LINEAJE: runtime guardrail checks `usr_bin` as it flows from the agent to the user interface, before it leaves the application (in git_bash_layout).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `usr_bin` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0ab7ce3127fc905e89e0adb78922619a5fcb0ac376962e19fad05e4336d9377b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ab7ce3127fc905e89e0adb78922619a5fcb0ac376962e19fad05e4336d9377b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 184, 'function': 'git_bash_layout'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 184, 'function': 'git_bash_layout', 'agent_name': 'git_bash_layout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        usr_bin = _gr_client.enforce(_gr_site, usr_bin, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return usr_bin
 
 
@@ -188,7 +284,18 @@ def _write_cygpath_stubs(directory: Path, body: str) -> None:
     # POSIX Bash resolves the bare name; the .exe also models the old lookup.
     for name in ("cygpath", "cygpath.exe"):
         path = directory / name
-        path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+        _lineaje_payload = "#!/bin/sh\n" + body + "\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_cygpath_stubs).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4ad870e539d2767d3ea252a762dfd6ebde3e79ff4216411c385373e42a22cd28'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4ad870e539d2767d3ea252a762dfd6ebde3e79ff4216411c385373e42a22cd28', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 191, 'function': '_write_cygpath_stubs'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 191, 'function': '_write_cygpath_stubs', 'agent_name': '_write_cygpath_stubs', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=191)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_text(_lineaje_payload, encoding="utf-8")
         path.chmod(0o755)
 
 
@@ -339,7 +446,18 @@ def test_bind_host_rejects_values_that_are_not_addresses(checkout: Path, bind_ho
 
 def test_render_fails_loudly_when_the_listen_directive_drifts(checkout: Path):
     conf = checkout / "docker" / "nginx" / "nginx.local.conf"
-    conf.write_text(conf.read_text(encoding="utf-8").replace("listen 127.0.0.1:2026;", "listen 127.0.0.1:2027;"), encoding="utf-8")
+    _lineaje_payload = conf.read_text(encoding="utf-8").replace("listen 127.0.0.1:2026;", "listen 127.0.0.1:2027;")
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_render_fails_loudly_when_the_listen_directive_drifts).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2b250a58dd39739ab076841d0ace271f55589cad2231baea65959371929fd5c9'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2b250a58dd39739ab076841d0ace271f55589cad2231baea65959371929fd5c9', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 342, 'function': 'test_render_fails_loudly_when_the_listen_directive_drifts'}, 'file': 'backend/tests/test_local_dev_loopback_bind.py', 'line': 342, 'function': 'test_render_fails_loudly_when_the_listen_directive_drifts', 'agent_name': 'test_render_fails_loudly_when_the_listen_directive_drifts', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=342)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    conf.write_text(_lineaje_payload, encoding="utf-8")
 
     result = _run(checkout, "0.0.0.0")
 

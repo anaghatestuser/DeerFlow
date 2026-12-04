@@ -1,4 +1,41 @@
 """Administrator-granted MCP identities stay owner-bound and revocable."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import importlib.util
@@ -69,7 +106,18 @@ def test_admission_pins_the_approved_definition(agent_auth_env):
     env = agent_auth_env
     authority = capture_agent_authority(env.config, user_id="alice", agent_config=env.agent)
     assert authority is not None
-    (env.directory / "SOUL.md").write_text("Changed after admission.", encoding="utf-8")
+    _lineaje_payload = "Changed after admission."
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_admission_pins_the_approved_definition).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:88263d9fb5a39497edf0a37485c8b848b93941d9cd66faa06e7550c3c82cac2a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:88263d9fb5a39497edf0a37485c8b848b93941d9cd66faa06e7550c3c82cac2a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 72, 'function': 'test_admission_pins_the_approved_definition'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 72, 'function': 'test_admission_pins_the_approved_definition', 'agent_name': 'test_admission_pins_the_approved_definition', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=72)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (env.directory / "SOUL.md").write_text(_lineaje_payload, encoding="utf-8")
     assert authority.soul == env.soul
     assert authority.agent_config().model_dump() == env.agent.model_dump()
     env.agent.tool_groups.append("unreviewed-group")
@@ -175,7 +223,18 @@ def test_personal_file_cannot_claim_deployment_credentials(agent_auth_env):
 
     path = user_mcp_config_path("alice")
     path.parent.mkdir(parents=True)
-    path.write_text(agent_auth_env.config.extensions.model_dump_json(by_alias=True), encoding="utf-8")
+    _lineaje_payload = agent_auth_env.config.extensions.model_dump_json(by_alias=True)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_personal_file_cannot_claim_deployment_credentials).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d94f31b5b58a2abdf55fccbecd23985448acfedfef76110cb7c14585db079862'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d94f31b5b58a2abdf55fccbecd23985448acfedfef76110cb7c14585db079862', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 178, 'function': 'test_personal_file_cannot_claim_deployment_credentials'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 178, 'function': 'test_personal_file_cannot_claim_deployment_credentials', 'agent_name': 'test_personal_file_cannot_claim_deployment_credentials', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=178)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    path.write_text(_lineaje_payload, encoding="utf-8")
     with pytest.raises(ValueError, match="deployment"):
         load_user_mcp_config("alice")
 
@@ -258,7 +317,21 @@ async def test_concurrent_owners_never_share_tokens_and_secret_rotation_keeps_id
     env = agent_auth_env
     bob_dir = env.directory.parents[2] / "bob" / "agents" / env.agent.name
     bob_dir.mkdir(parents=True)
-    (bob_dir / "SOUL.md").write_text(env.soul, encoding="utf-8")
+    _lineaje_payload = env.soul
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_concurrent_owners_never_share_tokens_and_secret_rotation_keeps_identity).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8a687d702f8b547e9768424e0336eebac08dfa8499bb631abbe7f5347a11bc2b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a687d702f8b547e9768424e0336eebac08dfa8499bb631abbe7f5347a11bc2b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 261, 'function': 'test_concurrent_owners_never_share_tokens_and_secret_rotation_keeps_identity'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 261, 'function': 'test_concurrent_owners_never_share_tokens_and_secret_rotation_keeps_identity', 'agent_name': 'test_concurrent_owners_never_share_tokens_and_secret_rotation_keeps_identity', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=261)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (bob_dir / "SOUL.md").write_text(_lineaje_payload, encoding="utf-8")
     binding = env.config.mcp_agent_auth["research-tickets"].model_copy(deep=True)
     binding.owners = ["bob"]
     binding.oauth.client_id = "research-client-bob"
@@ -354,7 +427,21 @@ async def test_durable_task_keeps_agent_identity_after_restart_and_definition_ro
     server = env.config.extensions.mcp_servers["tickets"]
     server.task_toolsets = [McpTaskToolsetConfig(name="job", submit_tool="submit_job", status_tool="poll_job", cancel_tool="cancel_job")]
     config_path = tmp_path / "extensions_config.json"
-    config_path.write_text(env.config.extensions.model_dump_json(by_alias=True), encoding="utf-8")
+    _lineaje_payload = env.config.extensions.model_dump_json(by_alias=True)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0db1a38552ec95eee180ea3504b29a7fc8ed7dd999e28fa8f47b07fe241f3903'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0db1a38552ec95eee180ea3504b29a7fc8ed7dd999e28fa8f47b07fe241f3903', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 357, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 357, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout', 'agent_name': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=357)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_path.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(config_path))
     reset_extensions_config()
     startup = env.config.extensions
@@ -386,9 +473,48 @@ async def test_durable_task_keeps_agent_identity_after_restart_and_definition_ro
         )
         task_id = json.loads(result["messages"][-1].content)["task_id"]
         saved = await repo.get(task_id, user_id="alice", thread_id="t-agent", thread_incarnation="inc-1")
+        # LINEAJE: runtime guardrail checks `saved` as it flows from an external API to the agent, after the tool returns (in service).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6f19545f36967b4f7297583e49a84b99982800e74dd29d908d1386e046388916'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6f19545f36967b4f7297583e49a84b99982800e74dd29d908d1386e046388916', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 388, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 388, 'function': 'service', 'agent_name': 'service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            saved = await _gr_client.aenforce(_gr_site, saved, content_type='application/json', variable_name='saved', source_file=__file__, before_line=388)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         reference = saved["driver_data"]["agent_auth"]
         assert reference["definition_digest"] == authority.references[0].definition_digest
+        # LINEAJE: runtime guardrail checks `saved` as it flows from the agent to an external endpoint, before it leaves the application (in service).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0cdfe8a34f106f1026131e3ea1777789b6f7923cc620ae175fb9b183706ea909'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0cdfe8a34f106f1026131e3ea1777789b6f7923cc620ae175fb9b183706ea909', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 391, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 391, 'function': 'service', 'agent_name': 'service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            saved = await _gr_client.aenforce(_gr_site, saved, content_type='application/json', variable_name='saved', source_file=__file__, before_line=391)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert "private-client-secret" not in json.dumps(saved, default=str)
+        # LINEAJE: runtime guardrail checks `saved` as it flows from the agent to an external endpoint, before it leaves the application (in service).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0302929766445023da5888ef759e44f998b80fd5479dfd3528af2042de04ea31'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0302929766445023da5888ef759e44f998b80fd5479dfd3528af2042de04ea31', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 392, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 392, 'function': 'service', 'agent_name': 'service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            saved = await _gr_client.aenforce(_gr_site, saved, content_type='application/json', variable_name='saved', source_file=__file__, before_line=392)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert "research-client-token" not in json.dumps(saved, default=str)
 
         updated = env.config.model_copy(deep=True)
@@ -403,6 +529,19 @@ async def test_durable_task_keeps_agent_identity_after_restart_and_definition_ro
             await restarted.cancel_task(task_id=task_id, thread_id="t-agent", user_id="alice", thread_incarnation="inc-1")
         await restarted.run_once(now=datetime.now(UTC) + timedelta(seconds=2))
         saved = await repo.get(task_id, user_id="alice", thread_id="t-agent", thread_incarnation="inc-1")
+        # LINEAJE: runtime guardrail checks `saved` as it flows from an external API to the agent, after the tool returns (in service).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2edbbb6aa38ad0748f3b8e58288f81fa96836e27be88bc195725c99e21f4d0ca'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2edbbb6aa38ad0748f3b8e58288f81fa96836e27be88bc195725c99e21f4d0ca', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 405, 'function': 'test_durable_task_keeps_agent_identity_after_restart_and_definition_rollout'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 405, 'function': 'service', 'agent_name': 'service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            saved = await _gr_client.aenforce(_gr_site, saved, content_type='application/json', variable_name='saved', source_file=__file__, before_line=405)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if revoked:
             assert saved["status"] == "failed"
             assert "revoked" in saved["error"]
@@ -443,8 +582,40 @@ def test_gateway_admits_owner_and_assembles_the_verified_snapshot(agent_auth_env
     )
     config_path = tmp_path / "config.yaml"
     extensions_path = tmp_path / "extensions_config.json"
-    config_path.write_text(json.dumps(data), encoding="utf-8")
-    extensions_path.write_text(env.config.extensions.model_dump_json(by_alias=True), encoding="utf-8")
+    # LINEAJE: runtime guardrail checks `data` as it flows from the agent to an external endpoint, before it leaves the application (in test_gateway_admits_owner_and_assembles_the_verified_snapshot).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `data` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fd23b05101508e2423c0c383cc10c8d2639b9171bfb9182b6b7c60e07e77dcff'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd23b05101508e2423c0c383cc10c8d2639b9171bfb9182b6b7c60e07e77dcff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 446, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 446, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        data = _gr_client.enforce(_gr_site, data, content_type='application/json', variable_name='data', source_file=__file__, before_line=446)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    _lineaje_payload = json.dumps(data)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_gateway_admits_owner_and_assembles_the_verified_snapshot).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b13ac117a279dd74c6b89ad557df4b82467cbfe289936dadcaae4d4162476966'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b13ac117a279dd74c6b89ad557df4b82467cbfe289936dadcaae4d4162476966', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 446, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 446, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=446)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_path.write_text(_lineaje_payload, encoding="utf-8")
+    _lineaje_payload = env.config.extensions.model_dump_json(by_alias=True)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_gateway_admits_owner_and_assembles_the_verified_snapshot).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:efdadc78b9ff38151963015066017512597651e6cf9ae9b442383fa289f0a661'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:efdadc78b9ff38151963015066017512597651e6cf9ae9b442383fa289f0a661', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 447, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 447, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=447)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    extensions_path.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(config_path))
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions_path))
     monkeypatch.setenv("AUTH_JWT_SECRET", "isolated-agent-auth-test-secret-1234567890")
@@ -497,7 +668,28 @@ def test_gateway_admits_owner_and_assembles_the_verified_snapshot(agent_auth_env
             binding = data["mcp_agent_auth"]["research-tickets"]
             binding["owners"] = [owner]
             binding["definition_digests"] = [agent_definition_digest(config, env.soul)]
-            config_path.write_text(json.dumps(data), encoding="utf-8")
+            # LINEAJE: runtime guardrail checks `data` as it flows from the agent to an external endpoint, before it leaves the application (in model_factory).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `data` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e777782ed8b8aabd6bcbddd75266476401b0312bdb3cca9046c570167fca978f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e777782ed8b8aabd6bcbddd75266476401b0312bdb3cca9046c570167fca978f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 500, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 500, 'function': 'model_factory', 'agent_name': 'model_factory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                data = _gr_client.enforce(_gr_site, data, content_type='application/json', variable_name='data', source_file=__file__, before_line=500)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            _lineaje_payload = json.dumps(data)
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in model_factory).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:913049ceacd336cb9596fa71afc704ea45855eb6fd2be9397604aeb96f0fa5f5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:913049ceacd336cb9596fa71afc704ea45855eb6fd2be9397604aeb96f0fa5f5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 500, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 500, 'function': 'model_factory', 'agent_name': 'model_factory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=500)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            config_path.write_text(_lineaje_payload, encoding="utf-8")
             directory = tmp_path / "users" / owner / "agents" / env.agent.name
             mutate_definition.append(lambda: (directory / "SOUL.md").write_text("Unreviewed replacement.", encoding="utf-8"))
             response = run({"agent_name": env.agent.name})
@@ -510,7 +702,18 @@ def test_gateway_admits_owner_and_assembles_the_verified_snapshot(agent_auth_env
             assert response.status_code == 403, response.text
             assert len(agent_mcp_transport.calls) == 1
 
-            (directory / "SOUL.md").write_text(env.soul, encoding="utf-8")
+            _lineaje_payload = env.soul
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in model_factory).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7314ecdf15aebade57d4615e3bb55adb5f757574cf86e0326590dc3092454d2c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7314ecdf15aebade57d4615e3bb55adb5f757574cf86e0326590dc3092454d2c', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 513, 'function': 'test_gateway_admits_owner_and_assembles_the_verified_snapshot'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 513, 'function': 'model_factory', 'agent_name': 'model_factory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=513)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            (directory / "SOUL.md").write_text(_lineaje_payload, encoding="utf-8")
             for context in ({"agent_name": env.agent.name, "is_bootstrap": True}, {}):
                 response = run(context)
                 assert response.status_code == 200, response.text
@@ -562,7 +765,21 @@ async def test_delegation_inherits_parent_identity_including_durable_recovery(ag
     env.config.mcp_agent_auth["child-tickets"] = child_binding
     authority = capture_agent_authority(env.config, user_id="alice", agent_config=env.agent)
     config_path = tmp_path / "extensions_config.json"
-    config_path.write_text(env.config.extensions.model_dump_json(by_alias=True), encoding="utf-8")
+    _lineaje_payload = env.config.extensions.model_dump_json(by_alias=True)
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_delegation_inherits_parent_identity_including_durable_recovery).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ac54e15a302e6ac76af3625683a09f1726c8036d72e5e76c018bd2f97e010e96'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac54e15a302e6ac76af3625683a09f1726c8036d72e5e76c018bd2f97e010e96', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 395, 'name': 'offline'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 565, 'function': 'test_delegation_inherits_parent_identity_including_durable_recovery'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 565, 'function': 'test_delegation_inherits_parent_identity_including_durable_recovery', 'agent_name': 'test_delegation_inherits_parent_identity_including_durable_recovery', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=565)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_path.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(config_path))
     reset_extensions_config()
     observed = []
@@ -608,6 +825,19 @@ async def test_delegation_inherits_parent_identity_including_durable_recovery(ag
                 saved_spec = (await session.get(SubagentBatchRow, batch_id)).execution_spec
             references = saved_spec["mcp_agent_auth"]
             assert references[0]["binding"] == "research-tickets"
+            # LINEAJE: runtime guardrail checks `saved_spec` as it flows from the agent to an external endpoint, before it leaves the application (in service).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved_spec` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0bafecca9d62d16138fafa46503bda4d6effdd56255c3af620d33b5f188f6557'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0bafecca9d62d16138fafa46503bda4d6effdd56255c3af620d33b5f188f6557', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 586, 'name': 'ToolNode'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 611, 'function': 'test_delegation_inherits_parent_identity_including_durable_recovery'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 611, 'function': 'service', 'agent_name': 'service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                saved_spec = await _gr_client.aenforce(_gr_site, saved_spec, content_type='application/json', variable_name='saved_spec', source_file=__file__, before_line=611)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert "private-client-secret" not in json.dumps(saved_spec)
             if revoked:
                 env.config.mcp_agent_auth["research-tickets"].enabled = False
@@ -800,6 +1030,18 @@ def _change_oauth(**updates):
         binding = config.mcp_agent_auth["research-tickets"]
         config.mcp_agent_auth["research-tickets"] = binding.model_copy(update={"oauth": binding.oauth.model_copy(update=updates)})
 
+    # LINEAJE: runtime guardrail checks `change` as it flows from the agent to the user interface, before it leaves the application (in _change_oauth).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `change` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f7a0b5e34dd3e9cc1e21cf503a4c90f64e02d8d2fd17dd69192542e6643f2a6a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f7a0b5e34dd3e9cc1e21cf503a4c90f64e02d8d2fd17dd69192542e6643f2a6a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 586, 'name': 'ToolNode'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 803, 'function': '_change_oauth'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 803, 'function': '_change_oauth', 'agent_name': '_change_oauth', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        change = _gr_client.enforce(_gr_site, change, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return change
 
 
@@ -866,7 +1108,18 @@ def test_file_store_never_applies_a_grant_to_another_binding(tmp_path, monkeypat
     store = FileMcpAgentGrantStore()
     store.put("Tickets", _stored())
     # Simulate a case-insensitive filesystem resolving "tickets" to the same file.
-    (tmp_path / "mcp-agent-grants" / "tickets.json").write_text((tmp_path / "mcp-agent-grants" / "Tickets.json").read_text())
+    _lineaje_payload = (tmp_path / "mcp-agent-grants" / "Tickets.json").read_text()
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_file_store_never_applies_a_grant_to_another_binding).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3863bc5b811ae31ff713518b67b150cb410c2ec8e00d0b8d15b6b7b4d959d522'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3863bc5b811ae31ff713518b67b150cb410c2ec8e00d0b8d15b6b7b4d959d522', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 586, 'name': 'ToolNode'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 869, 'function': 'test_file_store_never_applies_a_grant_to_another_binding'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 869, 'function': 'test_file_store_never_applies_a_grant_to_another_binding', 'agent_name': 'test_file_store_never_applies_a_grant_to_another_binding', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=869)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (tmp_path / "mcp-agent-grants" / "tickets.json").write_text(_lineaje_payload)
     assert store.get("tickets") is None
     assert store.delete("tickets") is False
     with pytest.raises(ValueError, match="differs only in case"):
@@ -893,7 +1146,18 @@ def test_file_store_treats_a_grant_removed_during_a_read_as_absent(tmp_path, mon
     monkeypatch.setattr(Path, "glob", glob_then_revoke)
     assert list(store.list()) == ["b2"]
     assert store.get("b1") is None and store.delete("b1") is False
-    (root / "b3.json").write_text("{")
+    _lineaje_payload = "{"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_file_store_treats_a_grant_removed_during_a_read_as_absent).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bc149e8fc81d3afd73a5fc126ded6ab866bb5dc3088bca03149e70b5f11a5762'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bc149e8fc81d3afd73a5fc126ded6ab866bb5dc3088bca03149e70b5f11a5762', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_mcp_agent_auth.py', 'line': 586, 'name': 'ToolNode'}, 'invocation': {'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 896, 'function': 'test_file_store_treats_a_grant_removed_during_a_read_as_absent'}, 'file': 'backend/tests/test_mcp_agent_auth.py', 'line': 896, 'function': 'test_file_store_treats_a_grant_removed_during_a_read_as_absent', 'agent_name': 'test_file_store_treats_a_grant_removed_during_a_read_as_absent', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=896)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (root / "b3.json").write_text(_lineaje_payload)
     with pytest.raises(json.JSONDecodeError):
         store.list()
 

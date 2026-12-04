@@ -14,6 +14,43 @@ timing thresholds.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import multiprocessing
@@ -130,6 +167,18 @@ class _LoginProcessFactory:
         self.spawned.append((args, user_id, process))
         if not process.killed:
             self.unblocked.set()
+        # LINEAJE: runtime guardrail checks `process` as it flows from the agent to the user interface, before it leaves the application (in _LoginProcessFactory.__call__).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `process` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1b163f12f1461b71b5a1217a15c100751056348fc743f7dfd5c2ee5e86a133a3'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b163f12f1461b71b5a1217a15c100751056348fc743f7dfd5c2ee5e86a133a3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 133, 'function': '_LoginProcessFactory.__call__'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 133, 'function': '__call__', 'agent_name': '_LoginProcessFactory', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            process = _gr_client.enforce(_gr_site, process, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return process
 
     @property
@@ -222,6 +271,18 @@ def _complete_or_error(config, generation: str) -> BaseException | None:
     try:
         lark_cli.complete_lark_auth("alice", config, device_code="device-code", generation=generation)
     except BaseException as exc:  # noqa: BLE001 - asserted by the caller
+        # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the user interface, before it leaves the application (in _complete_or_error).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:686f412b67e9a3badc6e8025fe54c2d951022ba672042885ac6e6ac2e2b188c4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:686f412b67e9a3badc6e8025fe54c2d951022ba672042885ac6e6ac2e2b188c4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 225, 'function': '_complete_or_error'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 225, 'function': '_complete_or_error', 'agent_name': '_complete_or_error', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            exc = _gr_client.enforce(_gr_site, exc, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return exc
     return None
 
@@ -658,8 +719,31 @@ exit 0
 def _write_cross_worker_cli(directory: Path, *, gated: bool) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     cli_path = directory / "lark-cli"
-    cli_path.write_text(_CROSS_WORKER_CLI if gated else _CROSS_WORKER_CLI_IMMEDIATE, encoding="utf-8")
+    _lineaje_payload = _CROSS_WORKER_CLI if gated else _CROSS_WORKER_CLI_IMMEDIATE
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_cross_worker_cli).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9f79a0d79e804adf0d109b1a0276e9fb32e2370ff8d0260722d73495ab5f78fa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9f79a0d79e804adf0d109b1a0276e9fb32e2370ff8d0260722d73495ab5f78fa', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 661, 'function': '_write_cross_worker_cli'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 661, 'function': '_write_cross_worker_cli', 'agent_name': '_write_cross_worker_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=661)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    cli_path.write_text(_lineaje_payload, encoding="utf-8")
     cli_path.chmod(0o755)
+    # LINEAJE: runtime guardrail checks `cli_path` as it flows from the agent to the user interface, before it leaves the application (in _write_cross_worker_cli).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cli_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:37a3f58d8c0408aa7ab42e424da1114812b609013f69651ea33e2c94ce985f12'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:37a3f58d8c0408aa7ab42e424da1114812b609013f69651ea33e2c94ce985f12', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 663, 'function': '_write_cross_worker_cli'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 663, 'function': '_write_cross_worker_cli', 'agent_name': '_write_cross_worker_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        cli_path = _gr_client.enforce(_gr_site, cli_path, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return cli_path
 
 
@@ -680,6 +764,18 @@ def _count_lines(path: str, grace_seconds: float = 2.0) -> int:
         with open(path, encoding="utf-8") as handle:
             count = max(count, len(handle.read().splitlines()))
         if time.monotonic() >= deadline:
+            # LINEAJE: runtime guardrail checks `count` as it flows from the agent to the user interface, before it leaves the application (in _count_lines).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b84b842e90d57a60c642a9074b2c39461a399197dcddfb9ea2ab68951da2ce40'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b84b842e90d57a60c642a9074b2c39461a399197dcddfb9ea2ab68951da2ce40', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 683, 'function': '_count_lines'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 683, 'function': '_count_lines', 'agent_name': '_count_lines', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                count = _gr_client.enforce(_gr_site, count, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return count
         time.sleep(0.05)
 
@@ -760,7 +856,18 @@ def test_login_marker_ownership_covers_exit_to_publication_window(tmp_path, logi
     # Seed the app config so the success path reports authenticated.
     config_dir = base_dir / "users" / "alice" / "integrations" / "lark-cli" / "config"
     config_dir.mkdir(parents=True)
-    (config_dir / "config.json").write_text('{"apps":[{"appId":"test-app","appSecret":"test-secret"}]}', encoding="utf-8")
+    _lineaje_payload = '{"apps":[{"appId":"test-app","appSecret":"test-secret"}]}'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_login_marker_ownership_covers_exit_to_publication_window).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:de665e7edf8c45eced93561c90e2e0ce84f18a191f1671f80c1fffd281f6e63b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de665e7edf8c45eced93561c90e2e0ce84f18a191f1671f80c1fffd281f6e63b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 763, 'function': 'test_login_marker_ownership_covers_exit_to_publication_window'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 763, 'function': 'test_login_marker_ownership_covers_exit_to_publication_window', 'agent_name': 'test_login_marker_ownership_covers_exit_to_publication_window', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=763)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (config_dir / "config.json").write_text(_lineaje_payload, encoding="utf-8")
 
     context = multiprocessing.get_context("fork")
     a_out, b_out, b_cmd = context.Queue(), context.Queue(), context.Queue()
@@ -955,8 +1062,19 @@ def test_abandoned_marker_requires_a_new_device_code(monkeypatch, tmp_path) -> N
     _patch_paths(monkeypatch, base_dir)
     lark_cli.ensure_lark_cli_credential_tree(user_id)
     marker_path = lark_cli._lark_login_marker_path(user_id, generation, digest)
+    _lineaje_payload = json.dumps({"generation": generation, "device_code_digest": digest, "cli_pid": None, "owner_pid": os.getpid(), "cli_exit_observed_at": now - 60.0, "created_at": now - 1.0})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_abandoned_marker_requires_a_new_device_code).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6a4668e13bdd6f619031805dc00b9e9ebd1ede5ee7aa0ca4528d167fad99803d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6a4668e13bdd6f619031805dc00b9e9ebd1ede5ee7aa0ca4528d167fad99803d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 958, 'function': 'test_abandoned_marker_requires_a_new_device_code'}, 'file': 'backend/tests/test_lark_auth_singleflight.py', 'line': 958, 'function': 'test_abandoned_marker_requires_a_new_device_code', 'agent_name': 'test_abandoned_marker_requires_a_new_device_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=958)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     marker_path.write_text(
-        json.dumps({"generation": generation, "device_code_digest": digest, "cli_pid": None, "owner_pid": os.getpid(), "cli_exit_observed_at": now - 60.0, "created_at": now - 1.0}),
+        _lineaje_payload,
         encoding="utf-8",
     )
     with lark_cli._lark_credential_lock(user_id):

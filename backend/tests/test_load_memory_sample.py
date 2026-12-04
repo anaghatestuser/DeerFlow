@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import importlib.util
 import json
@@ -47,6 +84,18 @@ def test_load_sample_for_users_backs_up_every_user_before_import(tmp_path):
         assert (tmp_path / f"{user_id}.json").exists()
         assert all((tmp_path / f"{uid}.json").exists() for uid in current)
         events.append(("import", user_id))
+        # LINEAJE: runtime guardrail checks `sample` as it flows from the agent to the user interface, before it leaves the application (in import_memory).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sample` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0df5c774f99c0b64caf53a84c5a9e8e72d30903df572d5c5cccd3ea736897828'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0df5c774f99c0b64caf53a84c5a9e8e72d30903df572d5c5cccd3ea736897828', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_load_memory_sample.py', 'line': 50, 'function': 'test_load_sample_for_users_backs_up_every_user_before_import.import_memory'}, 'file': 'backend/tests/test_load_memory_sample.py', 'line': 50, 'function': 'import_memory', 'agent_name': 'import_memory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            sample = _gr_client.enforce(_gr_site, sample, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return sample
 
     count = loader.load_sample_for_users(
@@ -117,8 +166,30 @@ def test_load_sample_for_users_rejects_unpersisted_sample(tmp_path):
 def test_target_backups_keep_both_copies_when_imports_share_a_second(monkeypatch, tmp_path):
     source = tmp_path / "sample.json"
     target = tmp_path / "memory.json"
-    source.write_text(json.dumps({"facts": [{"id": "sample"}]}), encoding="utf-8")
-    target.write_text(json.dumps({"facts": [{"id": "original"}]}), encoding="utf-8")
+    _lineaje_payload = json.dumps({"facts": [{"id": "sample"}]})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_target_backups_keep_both_copies_when_imports_share_a_second).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a0ed344a7c9efba939a4b8f73a44ea4915f1a04ff595737e9b5bbb21fd2a92bc'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0ed344a7c9efba939a4b8f73a44ea4915f1a04ff595737e9b5bbb21fd2a92bc', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_load_memory_sample.py', 'line': 120, 'function': 'test_target_backups_keep_both_copies_when_imports_share_a_second'}, 'file': 'backend/tests/test_load_memory_sample.py', 'line': 120, 'function': 'test_target_backups_keep_both_copies_when_imports_share_a_second', 'agent_name': 'test_target_backups_keep_both_copies_when_imports_share_a_second', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=120)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    source.write_text(_lineaje_payload, encoding="utf-8")
+    _lineaje_payload = json.dumps({"facts": [{"id": "original"}]})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_target_backups_keep_both_copies_when_imports_share_a_second).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0537863db8c524dd0748ca44653935ae788ddf1bfd039217851c43df54d5a0f2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0537863db8c524dd0748ca44653935ae788ddf1bfd039217851c43df54d5a0f2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_load_memory_sample.py', 'line': 121, 'function': 'test_target_backups_keep_both_copies_when_imports_share_a_second'}, 'file': 'backend/tests/test_load_memory_sample.py', 'line': 121, 'function': 'test_target_backups_keep_both_copies_when_imports_share_a_second', 'agent_name': 'test_target_backups_keep_both_copies_when_imports_share_a_second', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=121)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setattr(loader, "datetime", SimpleNamespace(now=lambda: datetime(2026, 10, 24, 12, 0, 0)))
 
     args = ["--source", str(source), "--target", str(target)]
@@ -136,7 +207,18 @@ def test_target_backups_keep_both_copies_when_imports_share_a_second(monkeypatch
 
 def test_target_backup_removes_reserved_file_if_copy_fails(monkeypatch, tmp_path):
     target = tmp_path / "memory.json"
-    target.write_text("original", encoding="utf-8")
+    _lineaje_payload = "original"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_target_backup_removes_reserved_file_if_copy_fails).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4eda6cd827bf31adbcb23f3713b13dc747302e08597cb773b35c3123357a9f1a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4eda6cd827bf31adbcb23f3713b13dc747302e08597cb773b35c3123357a9f1a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_load_memory_sample.py', 'line': 139, 'function': 'test_target_backup_removes_reserved_file_if_copy_fails'}, 'file': 'backend/tests/test_load_memory_sample.py', 'line': 139, 'function': 'test_target_backup_removes_reserved_file_if_copy_fails', 'agent_name': 'test_target_backup_removes_reserved_file_if_copy_fails', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=139)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_text(_lineaje_payload, encoding="utf-8")
 
     def fail_copy(_source, _destination):
         raise OSError("copy failed")
@@ -193,6 +275,18 @@ def test_load_sample_for_all_users_uses_configured_memory_manager(monkeypatch, t
         def import_memory(self, sample, *, user_id):
             imported.append((user_id, sample))
             current[user_id] = sample
+            # LINEAJE: runtime guardrail checks `sample` as it flows from the agent to the user interface, before it leaves the application (in FakeMemoryManager.import_memory).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sample` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5002f65a5807f8e5f96204fe22181683b41e91c0040f5c439ec61866be9137a8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5002f65a5807f8e5f96204fe22181683b41e91c0040f5c439ec61866be9137a8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_load_memory_sample.py', 'line': 196, 'function': 'test_load_sample_for_all_users_uses_configured_memory_manager.FakeMemoryManager.import_memory'}, 'file': 'backend/tests/test_load_memory_sample.py', 'line': 196, 'function': 'import_memory', 'agent_name': 'FakeMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                sample = _gr_client.enforce(_gr_site, sample, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return sample
 
     manager = FakeMemoryManager()

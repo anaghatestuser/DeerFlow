@@ -16,6 +16,43 @@ instances (not hand-written simulations of the write) driven inside
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from typing import Any
 from unittest.mock import AsyncMock
@@ -44,6 +81,19 @@ async def test_worker_surfaces_stop_reason_from_loop_detection():
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
             runtime = ((config or {}).get("configurable") or {}).get("__pregel_runtime")
+            # LINEAJE: runtime guardrail checks `runtime` as it flows from an external API to the agent, after the tool returns (in DummyAgent.astream).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `runtime` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:eaef680b184f7d3e7c4e979d88dde275a3f98125a88776d3dedd19f4fcdce43f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eaef680b184f7d3e7c4e979d88dde275a3f98125a88776d3dedd19f4fcdce43f', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 46, 'function': 'test_worker_surfaces_stop_reason_from_loop_detection.DummyAgent.astream'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 46, 'function': 'astream', 'agent_name': 'DummyAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                runtime = await _gr_client.aenforce(_gr_site, runtime, content_type='application/json', variable_name='runtime', source_file=__file__, before_line=46)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert runtime is not None, "LangGraph Runtime must be in configurable"
             captured_runtime[0] = runtime
 
@@ -85,6 +135,19 @@ async def test_worker_surfaces_stop_reason_from_loop_detection():
     assert runtime_ctx.get("stop_reason") == "loop_capped", "The runtime the DummyAgent wrote to is the same one the worker read from"
 
     fetched = await run_manager.get(record.run_id)
+    # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in test_worker_surfaces_stop_reason_from_loop_detection).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7f297b328ecb2a404b96cdbb5bf43e782e971dd142a84b1c8bdbf1ef9b0fc1a7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7f297b328ecb2a404b96cdbb5bf43e782e971dd142a84b1c8bdbf1ef9b0fc1a7', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 87, 'function': 'test_worker_surfaces_stop_reason_from_loop_detection'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 87, 'function': 'test_worker_surfaces_stop_reason_from_loop_detection', 'agent_name': 'test_worker_surfaces_stop_reason_from_loop_detection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=87)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert fetched is not None
     assert fetched.status == RunStatus.success
     assert fetched.stop_reason == "loop_capped"
@@ -115,6 +178,19 @@ async def test_worker_surfaces_stop_reason_from_token_budget():
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
             runtime = ((config or {}).get("configurable") or {}).get("__pregel_runtime")
+            # LINEAJE: runtime guardrail checks `runtime` as it flows from an external API to the agent, after the tool returns (in DummyAgent.astream).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `runtime` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4bcb81cbf6bbad18944ca988866681ac26221f5901ed09e15c8b096f7e00f9d4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4bcb81cbf6bbad18944ca988866681ac26221f5901ed09e15c8b096f7e00f9d4', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 117, 'function': 'test_worker_surfaces_stop_reason_from_token_budget.DummyAgent.astream'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 117, 'function': 'astream', 'agent_name': 'DummyAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                runtime = await _gr_client.aenforce(_gr_site, runtime, content_type='application/json', variable_name='runtime', source_file=__file__, before_line=117)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert runtime is not None, "LangGraph Runtime must be in configurable"
             captured_runtime[0] = runtime
 
@@ -152,6 +228,19 @@ async def test_worker_surfaces_stop_reason_from_token_budget():
     assert runtime_ctx.get("stop_reason") == "token_capped"
 
     fetched = await run_manager.get(record.run_id)
+    # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in test_worker_surfaces_stop_reason_from_token_budget).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8f7a9942c751a3a357ddb4b8c400ca56ddc2928018ebce9d2870d79f25dd6140'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8f7a9942c751a3a357ddb4b8c400ca56ddc2928018ebce9d2870d79f25dd6140', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 154, 'function': 'test_worker_surfaces_stop_reason_from_token_budget'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 154, 'function': 'test_worker_surfaces_stop_reason_from_token_budget', 'agent_name': 'test_worker_surfaces_stop_reason_from_token_budget', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=154)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert fetched is not None
     assert fetched.status == RunStatus.success
     assert fetched.stop_reason == "token_capped"
@@ -182,6 +271,19 @@ async def test_worker_surfaces_stop_reason_from_safety_finish_reason():
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
             runtime = ((config or {}).get("configurable") or {}).get("__pregel_runtime")
+            # LINEAJE: runtime guardrail checks `runtime` as it flows from an external API to the agent, after the tool returns (in DummyAgent.astream).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `runtime` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e3d0e00bf38e85bd4de810ad201ab0e40c43951a828407e8549f39955c007c2c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e3d0e00bf38e85bd4de810ad201ab0e40c43951a828407e8549f39955c007c2c', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 184, 'function': 'test_worker_surfaces_stop_reason_from_safety_finish_reason.DummyAgent.astream'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 184, 'function': 'astream', 'agent_name': 'DummyAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                runtime = await _gr_client.aenforce(_gr_site, runtime, content_type='application/json', variable_name='runtime', source_file=__file__, before_line=184)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert runtime is not None
             captured_runtime[0] = runtime
 
@@ -216,6 +318,19 @@ async def test_worker_surfaces_stop_reason_from_safety_finish_reason():
     assert captured_runtime[0].context.get("stop_reason") == "safety_capped"
 
     fetched = await run_manager.get(record.run_id)
+    # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in test_worker_surfaces_stop_reason_from_safety_finish_reason).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:82327b2ef817db4c03a2af9a167a36967899778cdd6f807519bb0b53c2a877a3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:82327b2ef817db4c03a2af9a167a36967899778cdd6f807519bb0b53c2a877a3', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 218, 'function': 'test_worker_surfaces_stop_reason_from_safety_finish_reason'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 218, 'function': 'test_worker_surfaces_stop_reason_from_safety_finish_reason', 'agent_name': 'test_worker_surfaces_stop_reason_from_safety_finish_reason', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=218)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert fetched is not None
     assert fetched.status == RunStatus.success
     assert fetched.stop_reason == "safety_capped"
@@ -235,6 +350,19 @@ async def test_worker_surfaces_stop_reason_from_model_length_finish_reason():
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
             runtime = ((config or {}).get("configurable") or {}).get("__pregel_runtime")
+            # LINEAJE: runtime guardrail checks `runtime` as it flows from an external API to the agent, after the tool returns (in DummyAgent.astream).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `runtime` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6c76cb17dcb6081cbc744ae01b069043a3c2c49244ed5200d5e721a4b4685a20'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6c76cb17dcb6081cbc744ae01b069043a3c2c49244ed5200d5e721a4b4685a20', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 237, 'function': 'test_worker_surfaces_stop_reason_from_model_length_finish_reason.DummyAgent.astream'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 237, 'function': 'astream', 'agent_name': 'DummyAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                runtime = await _gr_client.aenforce(_gr_site, runtime, content_type='application/json', variable_name='runtime', source_file=__file__, before_line=237)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert runtime is not None
             captured_runtime[0] = runtime
 
@@ -269,6 +397,19 @@ async def test_worker_surfaces_stop_reason_from_model_length_finish_reason():
     assert captured_runtime[0].context.get("stop_reason") == "model_length_capped"
 
     fetched = await run_manager.get(record.run_id)
+    # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in test_worker_surfaces_stop_reason_from_model_length_finish_reason).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:76f73682de05416fd20b588e5cb38dccfca6196699900288eb35ad4f55154fc7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:76f73682de05416fd20b588e5cb38dccfca6196699900288eb35ad4f55154fc7', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 271, 'function': 'test_worker_surfaces_stop_reason_from_model_length_finish_reason'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 271, 'function': 'test_worker_surfaces_stop_reason_from_model_length_finish_reason', 'agent_name': 'test_worker_surfaces_stop_reason_from_model_length_finish_reason', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=271)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert fetched is not None
     assert fetched.status == RunStatus.success
     assert fetched.stop_reason == "model_length_capped"
@@ -289,6 +430,19 @@ async def test_worker_surfaces_stop_reason_from_subagent_limit():
 
         async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
             runtime = ((config or {}).get("configurable") or {}).get("__pregel_runtime")
+            # LINEAJE: runtime guardrail checks `runtime` as it flows from an external API to the agent, after the tool returns (in DummyAgent.astream).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `runtime` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8983b78c130dd63214c9c2afc3738cb0131ee69bce023e1c51688e01bc296fbe'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8983b78c130dd63214c9c2afc3738cb0131ee69bce023e1c51688e01bc296fbe', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 291, 'function': 'test_worker_surfaces_stop_reason_from_subagent_limit.DummyAgent.astream'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 291, 'function': 'astream', 'agent_name': 'DummyAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                runtime = await _gr_client.aenforce(_gr_site, runtime, content_type='application/json', variable_name='runtime', source_file=__file__, before_line=291)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert runtime is not None
             captured_runtime[0] = runtime
 
@@ -328,6 +482,19 @@ async def test_worker_surfaces_stop_reason_from_subagent_limit():
     assert captured_runtime[0].context.get("stop_reason") == "subagent_limit_capped"
 
     fetched = await run_manager.get(record.run_id)
+    # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in test_worker_surfaces_stop_reason_from_subagent_limit).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c33814a897991112caadc38e039305a792e624d715621db710b03a90eab4962c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c33814a897991112caadc38e039305a792e624d715621db710b03a90eab4962c', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 42, 'name': 'DummyAgent'}, 'invocation': {'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 330, 'function': 'test_worker_surfaces_stop_reason_from_subagent_limit'}, 'file': 'backend/tests/test_loop_detection_stop_reason.py', 'line': 330, 'function': 'test_worker_surfaces_stop_reason_from_subagent_limit', 'agent_name': 'test_worker_surfaces_stop_reason_from_subagent_limit', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=330)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert fetched is not None
     assert fetched.status == RunStatus.success
     assert fetched.stop_reason == "subagent_limit_capped"

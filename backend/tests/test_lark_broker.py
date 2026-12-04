@@ -1,6 +1,43 @@
 """Tests for the Lark CLI sandbox credential broker (Pattern B, issue #4338)."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import base64
 import json
@@ -38,8 +75,7 @@ def _fake_lark_cli(tmp_path: Path) -> str:
     the caller) controls LARKSUITE_CLI_CONFIG_DIR / DATA_DIR.
     """
     script = tmp_path / "fake-lark-cli"
-    script.write_text(
-        textwrap.dedent(
+    _lineaje_payload = (textwrap.dedent(
             """\
             #!/usr/bin/env python3
             import json, os, sys
@@ -52,7 +88,19 @@ def _fake_lark_cli(tmp_path: Path) -> str:
             }))
             sys.exit(7 if "--boom" in sys.argv else 0)
             """
-        ),
+        ))
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _fake_lark_cli).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6d6aca6317acb446dab27100742ca12daea82eff50f1c5262b8cf54fc5d576e6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6d6aca6317acb446dab27100742ca12daea82eff50f1c5262b8cf54fc5d576e6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 41, 'function': '_fake_lark_cli'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 41, 'function': '_fake_lark_cli', 'agent_name': '_fake_lark_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=41)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    script.write_text(
+        _lineaje_payload,
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -128,6 +176,16 @@ def broker_server(tmp_path: Path):
 
 def _post_exec(host: str, port: int, body: dict) -> tuple[int, dict]:
     conn = HTTPConnection(host, port, timeout=10)
+    # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in _post_exec).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e8f69ea89a8281b9b3bb5fff12a2880437f84d5345f727a551ca45b9f7daea5b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e8f69ea89a8281b9b3bb5fff12a2880437f84d5345f727a551ca45b9f7daea5b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 131, 'function': '_post_exec'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 131, 'function': '_post_exec', 'agent_name': '_post_exec', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        body = _gr_client.enforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=131)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     data = json.dumps(body).encode()
     conn.request("POST", "/v1/exec", body=data, headers={"Content-Type": "application/json"})
     resp = conn.getresponse()
@@ -228,9 +286,30 @@ def test_exec_endpoint_returns_500_json_on_unexpected_error(broker_server, monke
 def test_shim_forwards_and_replays_exit_code(broker_server, tmp_path: Path) -> None:
     host, port = broker_server
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_forwards_and_replays_exit_code).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c8730fa1ec1ddf2b6a6f86e6f7b534023f0faf7c49eba7a401ec4df42c0c29d5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c8730fa1ec1ddf2b6a6f86e6f7b534023f0faf7c49eba7a401ec4df42c0c29d5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 231, 'function': 'test_shim_forwards_and_replays_exit_code'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 231, 'function': 'test_shim_forwards_and_replays_exit_code', 'agent_name': 'test_shim_forwards_and_replays_exit_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=231)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
 
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_forwards_and_replays_exit_code).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6af82a120d934bfa5452757e555772a2acaf1447a1c58425daa5dc360393bcff'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6af82a120d934bfa5452757e555772a2acaf1447a1c58425daa5dc360393bcff', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 234, 'function': 'test_shim_forwards_and_replays_exit_code'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 234, 'function': 'test_shim_forwards_and_replays_exit_code', 'agent_name': 'test_shim_forwards_and_replays_exit_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=234)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [sys.executable, str(shim), "do", "--boom"],
         input=b"",
@@ -244,8 +323,29 @@ def test_shim_forwards_and_replays_exit_code(broker_server, tmp_path: Path) -> N
 
 def test_shim_fails_loudly_when_broker_unreachable(tmp_path: Path) -> None:
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_fails_loudly_when_broker_unreachable).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:237f71a2bd09b50d9f19ed5f67c13ee9bfe80cc91f479e3d90a742f51175d586'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:237f71a2bd09b50d9f19ed5f67c13ee9bfe80cc91f479e3d90a742f51175d586', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 247, 'function': 'test_shim_fails_loudly_when_broker_unreachable'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 247, 'function': 'test_shim_fails_loudly_when_broker_unreachable', 'agent_name': 'test_shim_fails_loudly_when_broker_unreachable', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=247)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_fails_loudly_when_broker_unreachable).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f382d9aa897ef9c9e13bd8740408672d7a89f92a824b7f110890ffaeb8ec0172'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f382d9aa897ef9c9e13bd8740408672d7a89f92a824b7f110890ffaeb8ec0172', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 249, 'function': 'test_shim_fails_loudly_when_broker_unreachable'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 249, 'function': 'test_shim_fails_loudly_when_broker_unreachable', 'agent_name': 'test_shim_fails_loudly_when_broker_unreachable', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=249)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [sys.executable, str(shim), "auth", "status"],
         input=b"",
@@ -265,10 +365,31 @@ def test_shim_terminal_stdin_needs_no_command_wrapper(broker_server, tmp_path: P
 
     host, port = broker_server
     shim = tmp_path / "lark-cli-shim.py"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_terminal_stdin_needs_no_command_wrapper).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:324b6dc7a02d0821e60a2207c81150a76b1956c7081e4c221068ff9c2c35c5e2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:324b6dc7a02d0821e60a2207c81150a76b1956c7081e4c221068ff9c2c35c5e2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 268, 'function': 'test_shim_terminal_stdin_needs_no_command_wrapper'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 268, 'function': 'test_shim_terminal_stdin_needs_no_command_wrapper', 'agent_name': 'test_shim_terminal_stdin_needs_no_command_wrapper', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=268)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     master, slave = pty.openpty()
     try:
         # Keep the terminal open throughout execution: there is no EOF to read.
+        # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_terminal_stdin_needs_no_command_wrapper).
+        #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:377791e221d01076795e4b2a66c5216d14313512b18747d6df1807c9ef5ebb87'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:377791e221d01076795e4b2a66c5216d14313512b18747d6df1807c9ef5ebb87', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 272, 'function': 'test_shim_terminal_stdin_needs_no_command_wrapper'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 272, 'function': 'test_shim_terminal_stdin_needs_no_command_wrapper', 'agent_name': 'test_shim_terminal_stdin_needs_no_command_wrapper', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=272)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         completed = subprocess.run(
             [sys.executable, str(shim), "auth", "status"],
             stdin=slave,
@@ -290,9 +411,30 @@ def test_shim_open_pipe_stdin_fails_without_executing(broker_server, tmp_path: P
     monkeypatch.setattr(lark_broker, "run_lark_cli", lambda *args: executions.append(args) or lark_broker.ExecResult(0, b"", b"", False))
     host, port = broker_server
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_open_pipe_stdin_fails_without_executing).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2406a31435507bec12320de003f85049c503d3a0b0b2e8e95ffa63a2ae8656b6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2406a31435507bec12320de003f85049c503d3a0b0b2e8e95ffa63a2ae8656b6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 293, 'function': 'test_shim_open_pipe_stdin_fails_without_executing'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 293, 'function': 'test_shim_open_pipe_stdin_fails_without_executing', 'agent_name': 'test_shim_open_pipe_stdin_fails_without_executing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=293)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
 
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_open_pipe_stdin_fails_without_executing).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:db6fdd1b5eeb02e0a58d8db8abb1d47db1066c90f67c6f96466e54658e810021'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:db6fdd1b5eeb02e0a58d8db8abb1d47db1066c90f67c6f96466e54658e810021', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 296, 'function': 'test_shim_open_pipe_stdin_fails_without_executing'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 296, 'function': 'test_shim_open_pipe_stdin_fails_without_executing', 'agent_name': 'test_shim_open_pipe_stdin_fails_without_executing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=296)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     proc = subprocess.Popen(
         [sys.executable, str(shim), "auth", "status"],
         stdin=subprocess.PIPE,  # held open by the parent, never written: no EOF ever arrives
@@ -325,9 +467,30 @@ def test_shim_piped_stdin_still_forwarded(broker_server, tmp_path: Path) -> None
     """`echo x | lark-cli ...` must still pass stdin through to the broker."""
     host, port = broker_server
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_piped_stdin_still_forwarded).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5bedcd381cc04ed0957bbb37fadaaf133054087a0cb90f249071b0ae3e7acc59'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5bedcd381cc04ed0957bbb37fadaaf133054087a0cb90f249071b0ae3e7acc59', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 328, 'function': 'test_shim_piped_stdin_still_forwarded'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 328, 'function': 'test_shim_piped_stdin_still_forwarded', 'agent_name': 'test_shim_piped_stdin_still_forwarded', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=328)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
 
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_piped_stdin_still_forwarded).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1d2554dfc3e8179ee949e3530107f9b648fd04cf37d3b31980f73b609266a45f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1d2554dfc3e8179ee949e3530107f9b648fd04cf37d3b31980f73b609266a45f', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 331, 'function': 'test_shim_piped_stdin_still_forwarded'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 331, 'function': 'test_shim_piped_stdin_still_forwarded', 'agent_name': 'test_shim_piped_stdin_still_forwarded', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=331)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [sys.executable, str(shim), "docs", "+fetch"],
         input=b"streamed-input",
@@ -345,9 +508,30 @@ def test_shim_drip_fed_stdin_round_trips(broker_server, tmp_path: Path) -> None:
     """A slow producer writing in chunks below the idle window keeps its input."""
     host, port = broker_server
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_drip_fed_stdin_round_trips).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9088060ecc6badbdd7a672ee6a923179f27326f5e75c0e691cf70a3176330969'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9088060ecc6badbdd7a672ee6a923179f27326f5e75c0e691cf70a3176330969', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 348, 'function': 'test_shim_drip_fed_stdin_round_trips'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 348, 'function': 'test_shim_drip_fed_stdin_round_trips', 'agent_name': 'test_shim_drip_fed_stdin_round_trips', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=348)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
 
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_drip_fed_stdin_round_trips).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9a10bc2b7d4e8629a9f2a735af852e7015ec2fede382ecd913e33f68f88e6b33'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9a10bc2b7d4e8629a9f2a735af852e7015ec2fede382ecd913e33f68f88e6b33', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 351, 'function': 'test_shim_drip_fed_stdin_round_trips'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 351, 'function': 'test_shim_drip_fed_stdin_round_trips', 'agent_name': 'test_shim_drip_fed_stdin_round_trips', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=351)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     proc = subprocess.Popen(
         [sys.executable, str(shim), "docs", "+fetch"],
         stdin=subprocess.PIPE,
@@ -381,9 +565,30 @@ def test_shim_idle_stdin_fails_without_executing_partial_input(broker_server, tm
     monkeypatch.setattr(lark_broker, "run_lark_cli", lambda *args: executions.append(args) or lark_broker.ExecResult(0, b"", b"", False))
     host, port = broker_server
     shim = tmp_path / "lark-cli"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_idle_stdin_fails_without_executing_partial_input).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:01d83f6ae5ee9a0d619f94a21b1a6f16081ccabafc388edea4d6ea656cb22972'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:01d83f6ae5ee9a0d619f94a21b1a6f16081ccabafc388edea4d6ea656cb22972', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 384, 'function': 'test_shim_idle_stdin_fails_without_executing_partial_input'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 384, 'function': 'test_shim_idle_stdin_fails_without_executing_partial_input', 'agent_name': 'test_shim_idle_stdin_fails_without_executing_partial_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=384)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
 
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_idle_stdin_fails_without_executing_partial_input).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e8076dcb075c0f0a1aab25b11b58c39799764b1c01634940f4a2fdd22ed6f7d3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e8076dcb075c0f0a1aab25b11b58c39799764b1c01634940f4a2fdd22ed6f7d3', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 387, 'function': 'test_shim_idle_stdin_fails_without_executing_partial_input'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 387, 'function': 'test_shim_idle_stdin_fails_without_executing_partial_input', 'agent_name': 'test_shim_idle_stdin_fails_without_executing_partial_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=387)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     proc = subprocess.Popen(
         [sys.executable, str(shim), "docs", "+fetch"],
         stdin=subprocess.PIPE,
@@ -420,7 +625,28 @@ def test_shim_invalid_stdin_window_preserves_input(broker_server, tmp_path: Path
     """Invalid operator settings fall back rather than discarding valid input."""
     host, port = broker_server
     shim = tmp_path / "shim.py"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_invalid_stdin_window_preserves_input).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:890614bd999bf5d2b105ee9b330f4fd6d1c3e662d978c9b11bb4deb302131793'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:890614bd999bf5d2b105ee9b330f4fd6d1c3e662d978c9b11bb4deb302131793', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 423, 'function': 'test_shim_invalid_stdin_window_preserves_input'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 423, 'function': 'test_shim_invalid_stdin_window_preserves_input', 'agent_name': 'test_shim_invalid_stdin_window_preserves_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=423)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_invalid_stdin_window_preserves_input).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:561628aa263c49d5bf2ed45b5976bc34f7e8d2c4b2e8b15025bd2db991f99769'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:561628aa263c49d5bf2ed45b5976bc34f7e8d2c4b2e8b15025bd2db991f99769', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 424, 'function': 'test_shim_invalid_stdin_window_preserves_input'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 424, 'function': 'test_shim_invalid_stdin_window_preserves_input', 'agent_name': 'test_shim_invalid_stdin_window_preserves_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=424)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [sys.executable, str(shim), "docs", "+fetch"],
         input=b"complete-input",
@@ -437,7 +663,28 @@ def test_shim_delayed_first_byte_within_window_is_preserved(broker_server, tmp_p
     """An explicit larger grace window supports producers with startup latency."""
     host, port = broker_server
     shim = tmp_path / "shim.py"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_delayed_first_byte_within_window_is_preserved).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dfb1d7f17e13dd278bd46af8e67d9ff3075c53f689a8f9094b652b9c47c7b854'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dfb1d7f17e13dd278bd46af8e67d9ff3075c53f689a8f9094b652b9c47c7b854', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 440, 'function': 'test_shim_delayed_first_byte_within_window_is_preserved'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 440, 'function': 'test_shim_delayed_first_byte_within_window_is_preserved', 'agent_name': 'test_shim_delayed_first_byte_within_window_is_preserved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=440)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_delayed_first_byte_within_window_is_preserved).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:24862e25625e6ad73dc14b8f386e1fc7b9477ba1ad594b217d48dc6bf93d226a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:24862e25625e6ad73dc14b8f386e1fc7b9477ba1ad594b217d48dc6bf93d226a', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 441, 'function': 'test_shim_delayed_first_byte_within_window_is_preserved'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 441, 'function': 'test_shim_delayed_first_byte_within_window_is_preserved', 'agent_name': 'test_shim_delayed_first_byte_within_window_is_preserved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=441)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     proc = subprocess.Popen(
         [sys.executable, str(shim), "docs", "+fetch"],
         stdin=subprocess.PIPE,
@@ -464,11 +711,42 @@ def test_shim_delayed_first_byte_within_window_is_preserved(broker_server, tmp_p
 def test_shim_large_file_input_is_preserved(broker_server, tmp_path: Path) -> None:
     host, port = broker_server
     shim = tmp_path / "shim.py"
-    shim.write_text(lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT, encoding="utf-8")
+    _lineaje_payload = lark_broker.LARK_CLI_BROKER_SHIM_SCRIPT
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_shim_large_file_input_is_preserved).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:68d2ca482cab97cc2288d0e18c0d2c8cf7784edb093892b6c1ff37b4370ed5bf'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:68d2ca482cab97cc2288d0e18c0d2c8cf7784edb093892b6c1ff37b4370ed5bf', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 467, 'function': 'test_shim_large_file_input_is_preserved'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 467, 'function': 'test_shim_large_file_input_is_preserved', 'agent_name': 'test_shim_large_file_input_is_preserved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=467)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     contents = "文档内容\n" * 16000
     input_file = tmp_path / "input.txt"
+    # LINEAJE: runtime guardrail checks `contents` as it flows from the agent to a file, before it is written to disk (in test_shim_large_file_input_is_preserved).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `contents` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e4177a04b072991ba2998e4fddadeca5c483e99a38679e8993ca99c2b46c18e9'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4177a04b072991ba2998e4fddadeca5c483e99a38679e8993ca99c2b46c18e9', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 470, 'function': 'test_shim_large_file_input_is_preserved'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 470, 'function': 'test_shim_large_file_input_is_preserved', 'agent_name': 'test_shim_large_file_input_is_preserved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        contents = _gr_client.enforce(_gr_site, contents, content_type='application/json', variable_name='contents', source_file=__file__, before_line=470)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     input_file.write_text(contents, encoding="utf-8")
     with input_file.open("rb") as stdin:
+        # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to system, at a security decision (in test_shim_large_file_input_is_preserved).
+        #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3ea24bf1979a3f4834f71d3bf1ecbd34e2401512b7a25a55ec9f7ca35be6d42a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3ea24bf1979a3f4834f71d3bf1ecbd34e2401512b7a25a55ec9f7ca35be6d42a', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 472, 'function': 'test_shim_large_file_input_is_preserved'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 472, 'function': 'test_shim_large_file_input_is_preserved', 'agent_name': 'test_shim_large_file_input_is_preserved', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            shim = _gr_client.enforce(_gr_site, shim, content_type='application/json', variable_name='shim', source_file=__file__, before_line=472)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         completed = subprocess.run(
             [sys.executable, str(shim), "docs", "+fetch"],
             stdin=stdin,
@@ -516,6 +794,16 @@ def test_launcher_resolves_python_and_forwards(broker_server, tmp_path: Path) ->
 
     # A PATH that has the python from this test runner so the launcher resolves it.
     py_dir = str(Path(sys.executable).parent)
+    # LINEAJE: runtime guardrail checks `launcher` as it flows from the agent to system, at a security decision (in test_launcher_resolves_python_and_forwards).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `launcher` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9b98b47260e8e6a268f3689f9620f111512ed9fc26399c57f41e91fbd06b966f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b98b47260e8e6a268f3689f9620f111512ed9fc26399c57f41e91fbd06b966f', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 519, 'function': 'test_launcher_resolves_python_and_forwards'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 519, 'function': 'test_launcher_resolves_python_and_forwards', 'agent_name': 'test_launcher_resolves_python_and_forwards', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        launcher = _gr_client.enforce(_gr_site, launcher, content_type='application/json', variable_name='launcher', source_file=__file__, before_line=519)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [str(launcher), "do", "--boom"],
         input=b"",
@@ -539,6 +827,16 @@ def test_launcher_can_pin_interpreter_via_env(broker_server, tmp_path: Path) -> 
     lark_broker.install_shim(str(dest), version="v1.0.65")
     launcher = dest / "bin" / "lark-cli"
 
+    # LINEAJE: runtime guardrail checks `launcher` as it flows from the agent to system, at a security decision (in test_launcher_can_pin_interpreter_via_env).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `launcher` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bbce61ea36e69c059030a03e3d2257e8fcdebf59191dbdfb803a6558472b7b45'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bbce61ea36e69c059030a03e3d2257e8fcdebf59191dbdfb803a6558472b7b45', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 542, 'function': 'test_launcher_can_pin_interpreter_via_env'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 542, 'function': 'test_launcher_can_pin_interpreter_via_env', 'agent_name': 'test_launcher_can_pin_interpreter_via_env', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        launcher = _gr_client.enforce(_gr_site, launcher, content_type='application/json', variable_name='launcher', source_file=__file__, before_line=542)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [str(launcher), "ping"],
         input=b"",
@@ -562,6 +860,16 @@ def test_launcher_fails_loudly_without_python(tmp_path: Path) -> None:
     lark_broker.install_shim(str(dest), version="v1.0.65")
     launcher = dest / "bin" / "lark-cli"
 
+    # LINEAJE: runtime guardrail checks `launcher` as it flows from the agent to system, at a security decision (in test_launcher_fails_loudly_without_python).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `launcher` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d0c09ebd2b766a8ed2ef18715df2fe39750e8311ce4a954672a3e237577d9e84'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d0c09ebd2b766a8ed2ef18715df2fe39750e8311ce4a954672a3e237577d9e84', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_broker.py', 'line': 565, 'function': 'test_launcher_fails_loudly_without_python'}, 'file': 'backend/tests/test_lark_broker.py', 'line': 565, 'function': 'test_launcher_fails_loudly_without_python', 'agent_name': 'test_launcher_fails_loudly_without_python', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        launcher = _gr_client.enforce(_gr_site, launcher, content_type='application/json', variable_name='launcher', source_file=__file__, before_line=565)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(
         [str(launcher), "auth", "status"],
         input=b"",

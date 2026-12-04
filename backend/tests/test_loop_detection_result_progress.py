@@ -1,4 +1,41 @@
 """Result changes distinguish useful repeated calls from stalled tool loops."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,7 +88,21 @@ def _warnings(model):
 @pytest.mark.parametrize("ranged_read", [False, True])
 async def test_read_modify_reread_keeps_making_progress(tmp_path, async_mode, ranged_read):
     report = tmp_path / "report.md"
-    report.write_text("Report\nv1\n", encoding="utf-8", newline="\n")
+    _lineaje_payload = "Report\nv1\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_read_modify_reread_keeps_making_progress).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3e7243aaf919c7799d5d5ac0c59dcc10371da7a2993591cd6ca8f0c6a43c80a2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e7243aaf919c7799d5d5ac0c59dcc10371da7a2993591cd6ca8f0c6a43c80a2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 54, 'function': 'test_read_modify_reread_keeps_making_progress'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 54, 'function': 'test_read_modify_reread_keeps_making_progress', 'agent_name': 'test_read_modify_reread_keeps_making_progress', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=54)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    report.write_text(_lineaje_payload, encoding="utf-8", newline="\n")
     edits = []
 
     @tool
@@ -65,7 +116,18 @@ async def test_read_modify_reread_keeps_making_progress(tmp_path, async_mode, ra
         target = Path(path)
         content = target.read_text(encoding="utf-8")
         assert old_str in content
-        target.write_text(content.replace(old_str, new_str), encoding="utf-8", newline="\n")
+        _lineaje_payload = content.replace(old_str, new_str)
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _ScriptedModel.str_replace).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ca49da43d1448c6584367a80ab80479f9eac8a27ee7a8c6dcd33ae7e98e30646'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ca49da43d1448c6584367a80ab80479f9eac8a27ee7a8c6dcd33ae7e98e30646', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 68, 'function': 'test_read_modify_reread_keeps_making_progress.str_replace'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 68, 'function': 'str_replace', 'agent_name': '_ScriptedModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=68)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_text(_lineaje_payload, encoding="utf-8", newline="\n")
         edits.append(new_str)
         return "Successfully replaced the requested text."
 
@@ -103,7 +165,21 @@ async def test_read_modify_reread_keeps_making_progress(tmp_path, async_mode, ra
 async def test_reread_near_limit_after_file_edit(tmp_path, async_mode, edit_result):
     report = tmp_path / "report.md"
     other = tmp_path / "other.md"
-    report.write_text("v1", encoding="utf-8")
+    _lineaje_payload = "v1"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_reread_near_limit_after_file_edit).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:51fbfdbc610853bff029d55d36e167854402f1fb3f5497181227afa3464e2164'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:51fbfdbc610853bff029d55d36e167854402f1fb3f5497181227afa3464e2164', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 106, 'function': 'test_reread_near_limit_after_file_edit'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 106, 'function': 'test_reread_near_limit_after_file_edit', 'agent_name': 'test_reread_near_limit_after_file_edit', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=106)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    report.write_text(_lineaje_payload, encoding="utf-8")
     reads = []
 
     @tool
@@ -111,6 +187,16 @@ async def test_reread_near_limit_after_file_edit(tmp_path, async_mode, edit_resu
         """Read the report."""
         content = Path(path).read_text(encoding="utf-8")
         reads.append(content)
+        # LINEAJE: runtime guardrail checks `content` as it flows from a tool to the agent, after the tool returns (in _ScriptedModel.read_file).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:851e50d92cc2586a57bdd44717dcb65c7c5af3c4321ab75234d91d8e1c0b958d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:851e50d92cc2586a57bdd44717dcb65c7c5af3c4321ab75234d91d8e1c0b958d', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 114, 'function': 'test_reread_near_limit_after_file_edit.read_file'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 114, 'function': 'read_file', 'agent_name': '_ScriptedModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=114)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         return content
 
     @tool
@@ -362,7 +448,21 @@ async def test_changing_results_are_not_stopped_by_tool_frequency_metrics():
 @pytest.mark.asyncio
 async def test_noop_writes_still_hit_the_loop_limit(tmp_path):
     report = tmp_path / "report.md"
-    report.write_text("unchanged", encoding="utf-8", newline="\n")
+    _lineaje_payload = "unchanged"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_noop_writes_still_hit_the_loop_limit).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a51a071e22b9c58783465d7d4682e7d92efed8d76cf63277557f7e43b6a4281d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a51a071e22b9c58783465d7d4682e7d92efed8d76cf63277557f7e43b6a4281d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 365, 'function': 'test_noop_writes_still_hit_the_loop_limit'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 365, 'function': 'test_noop_writes_still_hit_the_loop_limit', 'agent_name': 'test_noop_writes_still_hit_the_loop_limit', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=365)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    report.write_text(_lineaje_payload, encoding="utf-8", newline="\n")
     reads, writes = [], []
 
     @tool
@@ -375,6 +475,16 @@ async def test_noop_writes_still_hit_the_loop_limit(tmp_path):
     def write_file(path: str, content: str) -> str:
         """Write the same report contents."""
         writes.append(path)
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to a file, before it is written to disk (in _ScriptedModel.write_file).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bcc84cebf9a51d4e93df1a3077dc8e3a73c957a2f65228606e5c83f5a6a5ab94'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bcc84cebf9a51d4e93df1a3077dc8e3a73c957a2f65228606e5c83f5a6a5ab94', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_result_progress.py', 'line': 81, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 378, 'function': 'test_noop_writes_still_hit_the_loop_limit.write_file'}, 'file': 'backend/tests/test_loop_detection_result_progress.py', 'line': 378, 'function': 'write_file', 'agent_name': '_ScriptedModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=378)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         Path(path).write_text(content, encoding="utf-8", newline="\n")
         return "Saved."
 

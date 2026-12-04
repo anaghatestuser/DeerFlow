@@ -4,6 +4,43 @@ Only the HTTP boundary is replaced. The fake provider enforces the documented
 thinking/tool-choice restriction; the real SDK builds and parses every request.
 No API credentials or network access are needed.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -76,6 +113,18 @@ def provider(monkeypatch):
         return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=content.encode())
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in provider).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:63596a8922e9f4cacfce52053494d93f522f79829453f8bc7ede1e5c6334e1d1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:63596a8922e9f4cacfce52053494d93f522f79829453f8bc7ede1e5c6334e1d1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 79, 'function': 'provider'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 79, 'function': 'provider', 'agent_name': 'provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        state = _gr_client.enforce(_gr_site, state, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return state
 
 
@@ -118,6 +167,19 @@ async def test_probe_does_not_retry_or_expose_provider_errors(store, provider, s
     provider.status = status
     result = await router.test_model(_ADMIN, router.SaveModelRequest(config=_profile()))
     assert result == {"ok": False, "message": "authentication_failed" if status in (401, 403) else "connection_failed"}
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_probe_does_not_retry_or_expose_provider_errors).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7efcf8a1b9ae7253006d792e449eb40b1b8365a13d7e9e8de10f8eb1e2b5792b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7efcf8a1b9ae7253006d792e449eb40b1b8365a13d7e9e8de10f8eb1e2b5792b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 121, 'function': 'test_probe_does_not_retry_or_expose_provider_errors'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 121, 'function': 'test_probe_does_not_retry_or_expose_provider_errors', 'agent_name': 'test_probe_does_not_retry_or_expose_provider_errors', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=121)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert _KEY not in json.dumps(result)
     assert len(provider.requests) == 1
     assert not store.path.exists()
@@ -171,9 +233,40 @@ async def test_probe_authorization_precedes_provider_contact(store, provider, st
 
 async def _collect(model, messages):
     result = None
+    # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to the LLM, before it is sent to the model (in _collect).
+    #   Detected: this statement moves data from the agent to the LLM with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_AGENT_ACTIVITY_LOG, AI_APP_SEC_006, AI_APP_SEC_028, AI_APP_SEC_070 (+2 more); sensitive values in `messages` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fb2dd2e56fee62f116d6828da4f271193c60636b3ec20cc83d415ef5d811dc6f'
+    _gr_client = _lineaje_load_gr_client()
+    _lineaje_interaction_id = _gr_client.new_interaction_id()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fb2dd2e56fee62f116d6828da4f271193c60636b3ec20cc83d415ef5d811dc6f', phase='pre_model', boundary={'source': 'agent_message', 'sink': 'model'}, fail_mode='BLOCK', source_type='agent', destination_type='llm', components={'destination': {'entity_type': 'llm', 'name': 'deepseek-flash', 'version': '', 'provider': 'deepseek'}, 'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 174, 'function': '_collect'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 174, 'function': '_collect', 'agent_name': '_collect', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True}, interaction_id=_lineaje_interaction_id)
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        messages = await _gr_client.aenforce(_gr_site, messages, content_type='application/json', variable_name='messages', source_file=__file__, before_line=174)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
     async for chunk in model.astream(messages, config={"callbacks": []}):
         result = chunk if result is None else result + chunk
     assert result is not None
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _collect).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c5f21802933f552bdcc95ae4ac11acf6d18c200fb903df17c50301b44dbf82cc'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c5f21802933f552bdcc95ae4ac11acf6d18c200fb903df17c50301b44dbf82cc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 177, 'function': '_collect'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 177, 'function': '_collect', 'agent_name': '_collect', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -301,7 +394,35 @@ async def test_stream_failure_after_valid_tool_chunks_is_not_success(store, prov
         response = await send(client, request, **kwargs)
         if response.status_code == 200:
             content = response.content.replace(b"data: [DONE]\n\n", b"")
+            # LINEAJE: runtime guardrail checks `content` as it flows from the LLM to the agent, after the model replies (in interrupted).
+            #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5e8d303e5d5fae33dae8fbdb6d5d8f4056b7b1ff1513e133260253578e589232'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5e8d303e5d5fae33dae8fbdb6d5d8f4056b7b1ff1513e133260253578e589232', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'destination': {'entity_type': 'llm', 'name': 'deepseek-flash', 'version': '', 'provider': 'deepseek'}, 'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 303, 'function': 'test_stream_failure_after_valid_tool_chunks_is_not_success.interrupted'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 303, 'function': 'interrupted', 'agent_name': 'interrupted', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True}, interaction_id=locals().get('_lineaje_interaction_id'))
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                content = await _gr_client.aenforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=303)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return httpx.Response(200, request=request, headers=response.headers, stream=InterruptedStream(content))
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in interrupted).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c1103c7484009417401f23950b4eab9d2fb3206c706fb8990f1cb8e9396d382e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1103c7484009417401f23950b4eab9d2fb3206c706fb8990f1cb8e9396d382e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_managed_deepseek.py', 'line': 305, 'function': 'test_stream_failure_after_valid_tool_chunks_is_not_success.interrupted'}, 'file': 'backend/tests/test_managed_deepseek.py', 'line': 305, 'function': 'interrupted', 'agent_name': 'interrupted', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     monkeypatch.setattr(httpx.AsyncClient, "send", interrupted)

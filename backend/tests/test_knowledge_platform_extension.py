@@ -1,4 +1,41 @@
 """Synthetic platform policy, persistence and management composition regressions."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 from pathlib import Path
@@ -332,6 +369,19 @@ async def test_http_trusted_auth_and_bounded_input(platform):
     scopes = []
     app.state.deerflow_extension_principal_resolver = lambda request: principal
 
+    # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the policy engine, at a security decision (in test_http_trusted_auth_and_bounded_input).
+    #   Detected: this statement moves data from the agent to the policy engine with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8a484bce275353608b287c7f0f6d8f8ae59fec1efb6f667c342e6448b7207b77'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a484bce275353608b287c7f0f6d8f8ae59fec1efb6f667c342e6448b7207b77', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='policy_engine', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 335, 'function': 'test_http_trusted_auth_and_bounded_input.authorize'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 335, 'function': 'test_http_trusted_auth_and_bounded_input', 'agent_name': 'test_http_trusted_auth_and_bounded_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        request = await _gr_client.aenforce(_gr_site, request, content_type='application/json', variable_name='request', source_file=__file__, before_line=335)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     async def authorize(request, namespace, scope):
         scopes.append((namespace, scope))
         return True
@@ -339,8 +389,34 @@ async def test_http_trusted_auth_and_bounded_input(platform):
     app.state.deerflow_extension_plugin_authz_resolver_async = authorize
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.put("/api/extensions/knowledge-platform/policy", json={"revision": 0, "policy": document(resource)})
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:368ed85ce5f193876f83faa6b8b431b3e50a99866561fb087e2d24f7e3a27012'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:368ed85ce5f193876f83faa6b8b431b3e50a99866561fb087e2d24f7e3a27012', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 341, 'function': 'test_http_trusted_auth_and_bounded_input'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 341, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=341)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert response.status_code == 200
         response = await client.put("/api/extensions/knowledge-platform/policy", json={"revision": 0, "policy": document(resource)})
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d9ae161ef0dde593cd4075859e14d759f24f2e11b42be7ea5084b81d28e0993e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d9ae161ef0dde593cd4075859e14d759f24f2e11b42be7ea5084b81d28e0993e', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 343, 'function': 'test_http_trusted_auth_and_bounded_input'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 343, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=343)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert response.status_code == 409
         principal = MEMBER
         assert (await client.get("/api/extensions/knowledge-platform/spaces/project")).status_code == 200
@@ -380,12 +456,51 @@ async def test_policy_storage_lock_returns_503_without_mutating(platform, monkey
         with closing(sqlite3.connect(store.path)) as owner:
             owner.execute("BEGIN EXCLUSIVE")
             response = await client.request(method, "/api/extensions/knowledge-platform/policy", **({"json": {"revision": 0, "policy": document(resource)}} if method == "PUT" else {}))
+            # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in authorize).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:01bbcd1c37c0df5ce13731fafc998f8d5dad976dca5ab8cb074a04c51b5ff84a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:01bbcd1c37c0df5ce13731fafc998f8d5dad976dca5ab8cb074a04c51b5ff84a', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 382, 'function': 'test_policy_storage_lock_returns_503_without_mutating'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 382, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=382)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert response.status_code == 503
             assert response.json() == {"detail": "Policy storage is busy or unavailable; reload policy before retrying"}
             assert str(store.path) not in response.text
         snapshot = await client.get("/api/extensions/knowledge-platform/policy")
+        # LINEAJE: runtime guardrail checks `snapshot` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `snapshot` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f0aaed811755907089cb84f36e7627219372000f3c848992393d24ec7d291398'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0aaed811755907089cb84f36e7627219372000f3c848992393d24ec7d291398', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 386, 'function': 'test_policy_storage_lock_returns_503_without_mutating'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 386, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            snapshot = await _gr_client.aenforce(_gr_site, snapshot, content_type='application/json', variable_name='snapshot', source_file=__file__, before_line=386)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert snapshot.status_code == 200 and snapshot.json()["revision"] == 0
         saved = await client.put("/api/extensions/knowledge-platform/policy", json={"revision": 0, "policy": document(resource)})
+        # LINEAJE: runtime guardrail checks `saved` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `saved` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f6a556c7a9077e13d6207f9ef15dbcdcd4374d2cf5e403888d29e1824c7b7872'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6a556c7a9077e13d6207f9ef15dbcdcd4374d2cf5e403888d29e1824c7b7872', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 388, 'function': 'test_policy_storage_lock_returns_503_without_mutating'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 388, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            saved = await _gr_client.aenforce(_gr_site, saved, content_type='application/json', variable_name='saved', source_file=__file__, before_line=388)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert saved.status_code == 200 and saved.json()["revision"] == 1
 
 
@@ -397,7 +512,21 @@ async def test_unavailable_policy_database_returns_sanitized_503(platform):
     from fastapi import FastAPI
 
     store, settings, _ = platform
-    store.path.write_bytes(b"invalid SQLite database with private diagnostic content")
+    _lineaje_payload = b"invalid SQLite database with private diagnostic content"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_unavailable_policy_database_returns_sanitized_503).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3176c21fda403a0511bd4b2d66d93c944a88e3682fc481556d4b0f18b3080032'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3176c21fda403a0511bd4b2d66d93c944a88e3682fc481556d4b0f18b3080032', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 400, 'function': 'test_unavailable_policy_database_returns_sanitized_503'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 400, 'function': 'test_unavailable_policy_database_returns_sanitized_503', 'agent_name': 'test_unavailable_policy_database_returns_sanitized_503', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=400)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    store.path.write_bytes(_lineaje_payload)
     app = FastAPI()
     app.include_router(build_router(Platform(settings, store, {})))
     app.state.deerflow_extension_principal_resolver = lambda request: ADMIN
@@ -408,6 +537,19 @@ async def test_unavailable_policy_database_returns_sanitized_503(platform):
     app.state.deerflow_extension_plugin_authz_resolver_async = authorize
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
         response = await client.get("/api/extensions/knowledge-platform/policy")
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:113d1cf2820b1c6a5130014e891b6c60e79b971fc7f9ccc42cf73d9bd427dd52'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:113d1cf2820b1c6a5130014e891b6c60e79b971fc7f9ccc42cf73d9bd427dd52', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 410, 'function': 'test_unavailable_policy_database_returns_sanitized_503'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 410, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=410)
+        except _gr_client.GuardrailUnavailableError:
+            pass
     assert response.status_code == 503
     assert response.json() == {"detail": "Policy storage is busy or unavailable; reload policy before retrying"}
     assert "private diagnostic" not in response.text and str(store.path) not in response.text
@@ -653,12 +795,38 @@ async def test_dual_namespace_authorization_is_required(platform):
     app.include_router(build_router(Platform(settings, store, {})))
     app.state.deerflow_extension_principal_resolver = lambda request: ADMIN
 
+    # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the policy engine, at a security decision (in test_dual_namespace_authorization_is_required).
+    #   Detected: this statement moves data from the agent to the policy engine with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d685430a07af7364f63204d29695c7fe64c3d36520df9eda17b280791779b3df'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d685430a07af7364f63204d29695c7fe64c3d36520df9eda17b280791779b3df', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='policy_engine', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 656, 'function': 'test_dual_namespace_authorization_is_required.authorize'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 656, 'function': 'test_dual_namespace_authorization_is_required', 'agent_name': 'test_dual_namespace_authorization_is_required', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        request = await _gr_client.aenforce(_gr_site, request, content_type='application/json', variable_name='request', source_file=__file__, before_line=656)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     async def authorize(request, namespace, scope):
         return namespace == "knowledge-platform"
 
     app.state.deerflow_extension_plugin_authz_resolver_async = authorize
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(f"/api/extensions/knowledge-platform/spaces/project/resources/{resource}/capabilities")
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in authorize).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1cfb278e814c9f85baf4858167a79a9d6d2cc22329a556f84d66ada2085545b5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1cfb278e814c9f85baf4858167a79a9d6d2cc22329a556f84d66ada2085545b5', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 661, 'function': 'test_dual_namespace_authorization_is_required'}, 'file': 'backend/tests/test_knowledge_platform_extension.py', 'line': 661, 'function': 'authorize', 'agent_name': 'authorize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=661)
+        except _gr_client.GuardrailUnavailableError:
+            pass
     assert response.status_code == 403
 
 

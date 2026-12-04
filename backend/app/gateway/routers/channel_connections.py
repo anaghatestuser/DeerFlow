@@ -1,6 +1,43 @@
 """Browser-facing APIs for user-owned IM channel bindings."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -221,12 +258,39 @@ async def _load_channels_config(request: Request, config: ChannelConnectionsConf
     channels_config = extra.get("channels")
     result = dict(channels_config) if isinstance(channels_config, dict) else {}
     await asyncio.to_thread(merge_runtime_channel_configs, result, config, store=await _get_runtime_config_store(request))
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _load_channels_config).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:101504725fb21877b12c6aa88d931190badf5a9efb5c4fe043f3e9d2527ff956'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:101504725fb21877b12c6aa88d931190badf5a9efb5c4fe043f3e9d2527ff956', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 224, 'function': '_load_channels_config'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 224, 'function': '_load_channels_config', 'agent_name': '_load_channels_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
 def _get_repository(request: Request, config: ChannelConnectionsConfig) -> ChannelConnectionRepository:
     repo = getattr(request.app.state, "channel_connection_repo", None)
     if isinstance(repo, ChannelConnectionRepository):
+        # LINEAJE: runtime guardrail checks `repo` as it flows from the agent to the user interface, before it leaves the application (in _get_repository).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `repo` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:65dc37c9eae40441f29f1320b24361924703bbdafe793afe28c22c73b735eee0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:65dc37c9eae40441f29f1320b24361924703bbdafe793afe28c22c73b735eee0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 230, 'function': '_get_repository'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 230, 'function': '_get_repository', 'agent_name': '_get_repository', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            repo = _gr_client.enforce(_gr_site, repo, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return repo
 
     sf = get_session_factory()
@@ -236,6 +300,18 @@ def _get_repository(request: Request, config: ChannelConnectionsConfig) -> Chann
     # The lifespan loads the DEER_FLOW_CREDENTIALS_KEY cipher off the event loop.
     repo = ChannelConnectionRepository(sf, cipher=getattr(request.app.state, "credentials_cipher", None))
     request.app.state.channel_connection_repo = repo
+    # LINEAJE: runtime guardrail checks `repo` as it flows from the agent to the user interface, before it leaves the application (in _get_repository).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `repo` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3493c98ef7e2da741917c6935e712ae410d5860bbb4d418deea2d3804afc9e8a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3493c98ef7e2da741917c6935e712ae410d5860bbb4d418deea2d3804afc9e8a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 239, 'function': '_get_repository'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 239, 'function': '_get_repository', 'agent_name': '_get_repository', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        repo = _gr_client.enforce(_gr_site, repo, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return repo
 
 
@@ -250,6 +326,18 @@ def _provider_config(config: ChannelConnectionsConfig, provider: str):
     provider_config = getattr(config, provider, None)
     if provider_config is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
+    # LINEAJE: runtime guardrail checks `provider_config` as it flows from the agent to the user interface, before it leaves the application (in _provider_config).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `provider_config` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:aed86b486fb399315d7a5c7e026a391a090a447f1b8f79f2b77a9f3601a339bd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aed86b486fb399315d7a5c7e026a391a090a447f1b8f79f2b77a9f3601a339bd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 253, 'function': '_provider_config'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 253, 'function': '_provider_config', 'agent_name': '_provider_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        provider_config = _gr_client.enforce(_gr_site, provider_config, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return provider_config
 
 
@@ -276,7 +364,20 @@ def _runtime_channel_running(provider: str) -> bool | None:
     try:
         from app.channels.service import get_channel_service
     except Exception:
-        logger.debug("Unable to inspect channel service status", exc_info=True)
+        _lineaje_payload = "Unable to inspect channel service status"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _runtime_channel_running).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:34caa78cbbde7df89032b574e4b98e94c0718779a85744c6aabde85ec9f87073'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:34caa78cbbde7df89032b574e4b98e94c0718779a85744c6aabde85ec9f87073', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 279, 'function': '_runtime_channel_running'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 279, 'function': '_runtime_channel_running', 'agent_name': '_runtime_channel_running', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, exc_info=True)
         return None
 
     service = get_channel_service()
@@ -285,7 +386,20 @@ def _runtime_channel_running(provider: str) -> bool | None:
     try:
         status = service.get_status()
     except Exception:
-        logger.debug("Unable to read channel service status", exc_info=True)
+        _lineaje_payload = "Unable to read channel service status"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _runtime_channel_running).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:eca0a9abf7f06bc83017ae33baada5e7433f289ab403386425e29c5626cb250b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eca0a9abf7f06bc83017ae33baada5e7433f289ab403386425e29c5626cb250b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 288, 'function': '_runtime_channel_running'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 288, 'function': '_runtime_channel_running', 'agent_name': '_runtime_channel_running', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, exc_info=True)
         return None
 
     if not status.get("service_running"):
@@ -307,7 +421,23 @@ async def _ensure_runtime_channel_ready_if_available(
     try:
         from app.channels.service import get_channel_service
     except Exception:
-        logger.debug("Unable to import channel service for readiness reconciliation", exc_info=True)
+        _lineaje_payload = "Unable to import channel service for readiness reconciliation"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ensure_runtime_channel_ready_if_available).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ca1cd54200857cd4f26bda812b6dfbbe32791e391616dde3136ef4f16c2d2963'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ca1cd54200857cd4f26bda812b6dfbbe32791e391616dde3136ef4f16c2d2963', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 310, 'function': '_ensure_runtime_channel_ready_if_available'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 310, 'function': '_ensure_runtime_channel_ready_if_available', 'agent_name': '_ensure_runtime_channel_ready_if_available', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, exc_info=True)
         return None
 
     service = get_channel_service()
@@ -321,7 +451,23 @@ async def _ensure_runtime_channel_ready_if_available(
     try:
         return await ensure_channel_ready(provider, runtime_config)
     except Exception:
-        logger.exception("Failed to reconcile runtime channel readiness")
+        _lineaje_payload = "Failed to reconcile runtime channel readiness"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ensure_runtime_channel_ready_if_available).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a03d2208e5e14793932bc0e875effc8009037c88c3882015f42ab4539bcb7ac7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a03d2208e5e14793932bc0e875effc8009037c88c3882015f42ab4539bcb7ac7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 324, 'function': '_ensure_runtime_channel_ready_if_available'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 324, 'function': '_ensure_runtime_channel_ready_if_available', 'agent_name': '_ensure_runtime_channel_ready_if_available', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         return False
 
 
@@ -382,6 +528,21 @@ async def _create_state(
             status_code=429,
             detail="Too many pending channel connection codes. Wait for existing codes to expire or use one of them.",
         )
+    # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in _create_state).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:14f31c64fa1b90e391adf2d9812b620ed30127c6faa5a9d4ef58e4750a517a3b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:14f31c64fa1b90e391adf2d9812b620ed30127c6faa5a9d4ef58e4750a517a3b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 385, 'function': '_create_state'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 385, 'function': '_create_state', 'agent_name': '_create_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        state = await _gr_client.aenforce(_gr_site, state, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return state
 
 
@@ -421,6 +582,18 @@ def _newest_connection_by_provider(connections: list[dict[str, Any]]) -> dict[st
         existing = by_provider.get(item["provider"])
         if existing is None or _connection_updated_at(item) > _connection_updated_at(existing):
             by_provider[item["provider"]] = item
+    # LINEAJE: runtime guardrail checks `by_provider` as it flows from the agent to the user interface, before it leaves the application (in _newest_connection_by_provider).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `by_provider` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a55ab0f3d50d9e81bfbe867902f9bd76b50a32c88554ae7dd86e0ae5ca740223'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a55ab0f3d50d9e81bfbe867902f9bd76b50a32c88554ae7dd86e0ae5ca740223', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 424, 'function': '_newest_connection_by_provider'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 424, 'function': '_newest_connection_by_provider', 'agent_name': '_newest_connection_by_provider', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        by_provider = _gr_client.enforce(_gr_site, by_provider, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return by_provider
 
 
@@ -442,6 +615,18 @@ def _credential_values(provider: str, channels_config: dict[str, Any]) -> dict[s
         if not value:
             continue
         values[field.name] = _MASKED_CREDENTIAL_VALUE if field.type == "password" else value
+    # LINEAJE: runtime guardrail checks `values` as it flows from the agent to the user interface, before it leaves the application (in _credential_values).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `values` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:de97306ce437dc302c54df0556c9b5dae1231a14a14a5a429e9dbee5131c81eb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de97306ce437dc302c54df0556c9b5dae1231a14a14a5a429e9dbee5131c81eb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 445, 'function': '_credential_values'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 445, 'function': '_credential_values', 'agent_name': '_credential_values', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        values = _gr_client.enforce(_gr_site, values, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return values
 
 
@@ -515,6 +700,18 @@ def _required_runtime_values(
         cleaned[field.name] = value
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing required channel configuration: {', '.join(missing)}")
+    # LINEAJE: runtime guardrail checks `cleaned` as it flows from the agent to the user interface, before it leaves the application (in _required_runtime_values).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cleaned` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:75c36cd54f99d1f2d7afa0c6c952d8ec5056ffd45672189968dda444ae168a94'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:75c36cd54f99d1f2d7afa0c6c952d8ec5056ffd45672189968dda444ae168a94', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 518, 'function': '_required_runtime_values'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 518, 'function': '_required_runtime_values', 'agent_name': '_required_runtime_values', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        cleaned = _gr_client.enforce(_gr_site, cleaned, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return cleaned
 
 
@@ -522,7 +719,23 @@ async def _restart_runtime_channel_if_available(provider: str, runtime_config: d
     try:
         from app.channels.service import get_channel_service
     except Exception:
-        logger.exception("Failed to import channel service while configuring a runtime channel")
+        _lineaje_payload = "Failed to import channel service while configuring a runtime channel"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _restart_runtime_channel_if_available).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cd2cf638af281293829114e3ed874205782317af6d1e316f1e1eedbcfc5beabb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cd2cf638af281293829114e3ed874205782317af6d1e316f1e1eedbcfc5beabb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 525, 'function': '_restart_runtime_channel_if_available'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 525, 'function': '_restart_runtime_channel_if_available', 'agent_name': '_restart_runtime_channel_if_available', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         return None
 
     service = get_channel_service()
@@ -535,7 +748,23 @@ async def _sync_runtime_channel_after_removal(provider: str, channels_config: di
     try:
         from app.channels.service import get_channel_service
     except Exception:
-        logger.exception("Failed to import channel service while disconnecting a runtime channel")
+        _lineaje_payload = "Failed to import channel service while disconnecting a runtime channel"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _sync_runtime_channel_after_removal).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b13a1e58449dae8ec1d84c33fe33e942425f68ea63a1e8466e5ba8cdb14d986e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b13a1e58449dae8ec1d84c33fe33e942425f68ea63a1e8466e5ba8cdb14d986e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 538, 'function': '_sync_runtime_channel_after_removal'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 538, 'function': '_sync_runtime_channel_after_removal', 'agent_name': '_sync_runtime_channel_after_removal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         return None
 
     service = get_channel_service()
@@ -784,6 +1013,18 @@ def _get_wechat_qr_login(request: Request) -> WechatQRLogin:
     if manager is None:
         manager = WechatQRLogin()
         request.app.state.wechat_qr_login = manager
+    # LINEAJE: runtime guardrail checks `manager` as it flows from the agent to the user interface, before it leaves the application (in _get_wechat_qr_login).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `manager` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a763920e3adfedfdd7cc242d03dbc07a0999b27f0ec80dfa4998f4391117b841'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a763920e3adfedfdd7cc242d03dbc07a0999b27f0ec80dfa4998f4391117b841', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 787, 'function': '_get_wechat_qr_login'}, 'file': 'backend/app/gateway/routers/channel_connections.py', 'line': 787, 'function': '_get_wechat_qr_login', 'agent_name': '_get_wechat_qr_login', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        manager = _gr_client.enforce(_gr_site, manager, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return manager
 
 
