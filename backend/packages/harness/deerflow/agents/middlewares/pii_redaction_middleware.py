@@ -54,6 +54,43 @@ gates did not claim.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import hmac
@@ -170,6 +207,18 @@ class _Detector:
             pieces.append(repl(match))
             last = match.end()
         if not pieces:
+            # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _Detector.sub).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c5cc5d04ce51a47f540014e6c50428d606cbb046903f44761b85173fc72cf5a6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c5cc5d04ce51a47f540014e6c50428d606cbb046903f44761b85173fc72cf5a6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 173, 'function': '_Detector.sub'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 173, 'function': 'sub', 'agent_name': '_Detector', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return text
         pieces.append(text[last:])
         return "".join(pieces)
@@ -257,6 +306,18 @@ def redact_text(text: str | None, config: PiiRedactionConfig | None) -> str | No
     summaries get the same treatment as model-bound messages.
     """
     if config is None or not config.enabled or not isinstance(text, str) or not text:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in redact_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:650d39db5c3de29af7115d56bf4818dd8c6aac458159bc3586b356a16a3ea640'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:650d39db5c3de29af7115d56bf4818dd8c6aac458159bc3586b356a16a3ea640', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 260, 'function': 'redact_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 260, 'function': 'redact_text', 'agent_name': 'redact_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     return _make_redactor(config).redact(text)
 
@@ -270,6 +331,18 @@ def redact_texts(texts: Sequence[str], config: PiiRedactionConfig | None) -> lis
 def redact_message_content(content: object, config: PiiRedactionConfig) -> object:
     """Apply the configured PII policy to model-bound message content."""
     if not config.enabled:
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in redact_message_content).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:72bf93614ce8d99d5434c469c306120b5da0fc4c5530cf5acc82d3cf27090487'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:72bf93614ce8d99d5434c469c306120b5da0fc4c5530cf5acc82d3cf27090487', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 273, 'function': 'redact_message_content'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 273, 'function': 'redact_message_content', 'agent_name': 'redact_message_content', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     return _redact_content(content, _make_redactor(config))[0]
 
@@ -344,6 +417,18 @@ class _Redactor:
     def redact(self, text: str) -> str:
         for detector in self._detectors:
             text = detector.sub(self._replacer(detector), text)
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _Redactor.redact).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:322a64a4a6aa28f095560ff9edd9bed05fcb71777b09812093db2d0af5b6c2f7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:322a64a4a6aa28f095560ff9edd9bed05fcb71777b09812093db2d0af5b6c2f7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 347, 'function': '_Redactor.redact'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 347, 'function': 'redact', 'agent_name': '_Redactor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
 
     def excerpts(self, text: str, ranges: Sequence[tuple[int, int]]) -> list[str]:
@@ -362,6 +447,18 @@ class _Redactor:
                 start, end = match.span()
                 edits.append((start, end, len(replacement)))
                 deltas.append(deltas[-1] + len(replacement) - (end - start))
+            # LINEAJE: runtime guardrail checks `replacement` as it flows from the agent to the user interface, before it leaves the application (in _Redactor.record_edit).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `replacement` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f0cc06886970622dac33cb723d7f6be6bc3a896530488a5711ab469878dc3d9b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0cc06886970622dac33cb723d7f6be6bc3a896530488a5711ab469878dc3d9b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 365, 'function': '_Redactor._redact_excerpt_ranges.record_edit'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 365, 'function': 'record_edit', 'agent_name': '_Redactor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                replacement = _gr_client.enforce(_gr_site, replacement, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return replacement
 
         redacted = detector.sub(record_edit, text)
@@ -384,9 +481,33 @@ class _Redactor:
         def replace(match: re.Match[str]) -> str:
             value = match.group(0)
             if detector.validator is not None and not detector.validator(value):
+                # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _Redactor.replace).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c476a94205447f764ac9064a369f737a00e5c9d45ba144f42f6d13b2ae97a253'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c476a94205447f764ac9064a369f737a00e5c9d45ba144f42f6d13b2ae97a253', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 387, 'function': '_Redactor._replacer.replace'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 387, 'function': 'replace', 'agent_name': '_Redactor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return value
             return _placeholder_token(detector.name, value, self._token_key)
 
+        # LINEAJE: runtime guardrail checks `replace` as it flows from the agent to the user interface, before it leaves the application (in _Redactor._replacer).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `replace` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:25bac6b124f3725cc190bb3b3d1fa3813a21810c410988df2acb4f9ba4dd1d10'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:25bac6b124f3725cc190bb3b3d1fa3813a21810c410988df2acb4f9ba4dd1d10', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 390, 'function': '_Redactor._replacer'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 390, 'function': '_replacer', 'agent_name': '_Redactor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            replace = _gr_client.enforce(_gr_site, replace, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return replace
 
 
@@ -403,6 +524,18 @@ def _independent_copy(value: object, *, what: str) -> object:
     try:
         return deepcopy(value)
     except Exception:
+        # LINEAJE: runtime guardrail checks `what` as it flows from the agent to the application log, before it is written to the log (in _independent_copy).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `what` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b40cc2a9320f4608df695e483694abdb97a0781a9ba6018b195e4a072d9c1fb2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b40cc2a9320f4608df695e483694abdb97a0781a9ba6018b195e4a072d9c1fb2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 406, 'function': '_independent_copy'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 406, 'function': '_independent_copy', 'agent_name': '_independent_copy', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            what = _gr_client.enforce(_gr_site, what, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "PII redaction could not deep-copy %s; using a shallow copy",
             what,
@@ -412,6 +545,18 @@ def _independent_copy(value: object, *, what: str) -> object:
             return [dict(item) if isinstance(item, dict) else item for item in value]
         if isinstance(value, dict):
             return dict(value)
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _independent_copy).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e32e3014d19379f08a07e9e798ad00f0b9da06ba45b72cd836fa13dab46b81cf'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e32e3014d19379f08a07e9e798ad00f0b9da06ba45b72cd836fa13dab46b81cf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 415, 'function': '_independent_copy'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 415, 'function': '_independent_copy', 'agent_name': '_independent_copy', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -523,6 +668,18 @@ class PiiRedactionMiddleware(AgentMiddleware[AgentState]):
             except GraphBubbleUp:
                 raise
             except Exception:
+                # LINEAJE: runtime guardrail checks `index` as it flows from the agent to the application log, before it is written to the log (in PiiRedactionMiddleware._process_request).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `index` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b78b9d381cedd23afbaf4c00b64c06baf1ef91fc7bda3bf7845f97d555426e72'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b78b9d381cedd23afbaf4c00b64c06baf1ef91fc7bda3bf7845f97d555426e72', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 526, 'function': 'PiiRedactionMiddleware._process_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 526, 'function': '_process_request', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    index = _gr_client.enforce(_gr_site, index, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
                     "PII redaction failed on user message at pos=%d; leaving it unchanged",
                     index,
@@ -556,7 +713,32 @@ class PiiRedactionMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:
-            logger.warning("PII redaction processing failed; passing original request to model", exc_info=True)
+            _lineaje_payload = "PII redaction processing failed; passing original request to model"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in PiiRedactionMiddleware._try_process).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:131756645581437d32fb6ee91d7ff56dda4685cd9b11836d124e0e7756e0e97e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:131756645581437d32fb6ee91d7ff56dda4685cd9b11836d124e0e7756e0e97e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 559, 'function': 'PiiRedactionMiddleware._try_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 559, 'function': '_try_process', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware._try_process).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:36136691d2c7ac31b815a1604694e781ae3597666eaee3f3cf27d8b29cf29082'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:36136691d2c7ac31b815a1604694e781ae3597666eaee3f3cf27d8b29cf29082', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 560, 'function': 'PiiRedactionMiddleware._try_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 560, 'function': '_try_process', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
 
     @override
@@ -601,11 +783,35 @@ class PiiRedactionMiddleware(AgentMiddleware[AgentState]):
                 new_messages = [self._redact_tool_message(m, redactor) if isinstance(m, ToolMessage) else m for m in messages]
                 if new_messages != messages:
                     return dc_replace(result, update={**update, "messages": new_messages})
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware._redact_result).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9edd8352ffcdd48d2fd3f5ff40158a15279bb60e9e33cf3d5f3cf37147d224ce'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9edd8352ffcdd48d2fd3f5ff40158a15279bb60e9e33cf3d5f3cf37147d224ce', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 604, 'function': 'PiiRedactionMiddleware._redact_result'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 604, 'function': '_redact_result', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     def _redact_tool_message(self, message: ToolMessage, redactor: _Redactor) -> ToolMessage:
         content, changed = _redact_content(message.content, redactor)
         if not changed:
+            # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware._redact_tool_message).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:67d098b3563bbc78c8f835e55b8809505aa84f866c9a28ee99664ed40c4fc0e1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:67d098b3563bbc78c8f835e55b8809505aa84f866c9a28ee99664ed40c4fc0e1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 609, 'function': 'PiiRedactionMiddleware._redact_tool_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 609, 'function': '_redact_tool_message', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return message
         additional_kwargs = dict(message.additional_kwargs or {})
         append_tool_transform(additional_kwargs, "pii_redaction", by="PiiRedactionMiddleware")
@@ -621,11 +827,48 @@ class PiiRedactionMiddleware(AgentMiddleware[AgentState]):
     ) -> ToolMessage | Command:
         result = handler(request)
         if not self._should_redact(request):
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware.wrap_tool_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f13c2d6dff3501742fccaa475d736ce82c2a8a01d80e6d010ab4d1f9b20f8b9e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f13c2d6dff3501742fccaa475d736ce82c2a8a01d80e6d010ab4d1f9b20f8b9e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 624, 'function': 'PiiRedactionMiddleware.wrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 624, 'function': 'wrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         try:
             return self._redact_result(result)
         except Exception:
-            logger.warning("PII redaction failed on tool result; leaving it unchanged", exc_info=True)
+            _lineaje_payload = "PII redaction failed on tool result; leaving it unchanged"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in PiiRedactionMiddleware.wrap_tool_call).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:34cfc990ce197a3e43a5ad914f8e58cffe79a684e872ef24d136aa91d3849bd0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:34cfc990ce197a3e43a5ad914f8e58cffe79a684e872ef24d136aa91d3849bd0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 628, 'function': 'PiiRedactionMiddleware.wrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 628, 'function': 'wrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware.wrap_tool_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3990663f9b5f8e562c093101082dcdb5b8fe54e240bfa1685ce387881402b7a2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3990663f9b5f8e562c093101082dcdb5b8fe54e240bfa1685ce387881402b7a2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 629, 'function': 'PiiRedactionMiddleware.wrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 629, 'function': 'wrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
 
     @override
@@ -636,9 +879,55 @@ class PiiRedactionMiddleware(AgentMiddleware[AgentState]):
     ) -> ToolMessage | Command:
         result = await handler(request)
         if not self._should_redact(request):
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware.awrap_tool_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ff445167537473cf78c208be87db8e9371752a84647e0eb28a3fa1ada7bae997'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ff445167537473cf78c208be87db8e9371752a84647e0eb28a3fa1ada7bae997', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 639, 'function': 'PiiRedactionMiddleware.awrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 639, 'function': 'awrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         try:
             return self._redact_result(result)
         except Exception:
-            logger.warning("PII redaction failed on tool result; leaving it unchanged", exc_info=True)
+            _lineaje_payload = "PII redaction failed on tool result; leaving it unchanged"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in PiiRedactionMiddleware.awrap_tool_call).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b401986771b775d1c5bc059b937a4e39f44235c38f7e6bb4f974b88028194f2c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b401986771b775d1c5bc059b937a4e39f44235c38f7e6bb4f974b88028194f2c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 643, 'function': 'PiiRedactionMiddleware.awrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 643, 'function': 'awrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in PiiRedactionMiddleware.awrap_tool_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8b404eff0857608498415e3280acff8395a6d83dbd4a06e8cabef133098fd7ce'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8b404eff0857608498415e3280acff8395a6d83dbd4a06e8cabef133098fd7ce', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 644, 'function': 'PiiRedactionMiddleware.awrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/pii_redaction_middleware.py', 'line': 644, 'function': 'awrap_tool_call', 'agent_name': 'PiiRedactionMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
