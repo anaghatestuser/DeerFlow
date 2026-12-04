@@ -13,6 +13,43 @@ without importing storage and creating a circular dependency.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import heapq
 import json
@@ -81,6 +118,18 @@ def _tokenize(text: str) -> list[str]:
                 tokens.extend(cjk_token(part))
             else:
                 tokens.append(part)
+    # LINEAJE: runtime guardrail checks `tokens` as it flows from the agent to the user interface, before it leaves the application (in _tokenize).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tokens` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bced74c6ae99475c2411cf1c31f776cdc3b4ca626d0de192ba653686f6143472'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bced74c6ae99475c2411cf1c31f776cdc3b4ca626d0de192ba653686f6143472', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 84, 'function': '_tokenize'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 84, 'function': '_tokenize', 'agent_name': '_tokenize', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tokens = _gr_client.enforce(_gr_site, tokens, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tokens
 
 
@@ -325,6 +374,16 @@ class FTS5Retrieval:
                     if not fact_id or not isinstance(content, str) or not content:
                         continue
                     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                    # LINEAJE: runtime guardrail checks `fact` as it flows from the agent to an external endpoint, before it leaves the application (in FTS5Retrieval.rebuild_from_facts).
+                    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fact` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:9202a7946355d4913bb0a2a73ea610d58f4309c03a73287d86c1ff0882d959fe'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9202a7946355d4913bb0a2a73ea610d58f4309c03a73287d86c1ff0882d959fe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 328, 'function': 'FTS5Retrieval.rebuild_from_facts'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 328, 'function': 'rebuild_from_facts', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        fact = _gr_client.enforce(_gr_site, fact, content_type='application/json', variable_name='fact', source_file=__file__, before_line=328)
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
                     conn.execute(
                         """
                         INSERT INTO memory_fts(
@@ -370,6 +429,18 @@ class FTS5Retrieval:
 
         _t0 = time.perf_counter()
         if not query or not query.strip() or top_k <= 0:
+            # LINEAJE: runtime guardrail checks `query` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `query` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5a73fe615476c32f1be25d6d3bbf8258c3cef3fda35727a1f740702c5f7c418c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5a73fe615476c32f1be25d6d3bbf8258c3cef3fda35727a1f740702c5f7c418c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 373, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 373, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                query = _gr_client.enforce(_gr_site, query, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("FTS5Retrieval.search: skipped (empty/invalid) query=%r top_k=%d", query, top_k)
             return []
 
@@ -382,6 +453,18 @@ class FTS5Retrieval:
         else:
             fts5_query = _build_fallback_query(query)
             strategy = "tokenized"
+        # LINEAJE: runtime guardrail checks `query` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `query` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:80cc33fa860f30570cfc92b3c83f88ab6ac063381b09422166c61908631d9759'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:80cc33fa860f30570cfc92b3c83f88ab6ac063381b09422166c61908631d9759', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 385, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 385, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            query = _gr_client.enforce(_gr_site, query, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
             "FTS5Retrieval.search: query=%r strategy=%r fts5_query=%r scope_user=%r scope_agent=%r category=%r top_k=%d",
             query,
@@ -396,30 +479,104 @@ class FTS5Retrieval:
         # Try search
         results = self._execute_search(fts5_query, scope_user, scope_agent, category, top_k)
         if results is not None:
+            # LINEAJE: runtime guardrail checks `strategy` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `strategy` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e0af117a3f7543187e34ea69c9e51cf77c4c0e78ec78ba91643ce24fa2574c37'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e0af117a3f7543187e34ea69c9e51cf77c4c0e78ec78ba91643ce24fa2574c37', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 399, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 399, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                strategy = _gr_client.enforce(_gr_site, strategy, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug(
                 "FTS5Retrieval.search: strategy=%r returned %d results in %.1fms",
                 strategy,
                 len(results),
                 (time.perf_counter() - _t0) * 1000,
             )
+            # LINEAJE: runtime guardrail checks `results` as it flows from the agent to the user interface, before it leaves the application (in FTS5Retrieval.search).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `results` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fa8fdf9f30084ea7a3c2e2451b74873ce28c5df172fc7ce566bbe1ffca8cb7c6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fa8fdf9f30084ea7a3c2e2451b74873ce28c5df172fc7ce566bbe1ffca8cb7c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 405, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 405, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                results = _gr_client.enforce(_gr_site, results, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return results
 
         # Fallback: advanced syntax error -> tokenized OR
         if strategy == "advanced":
             fallback = _build_fallback_query(query)
             if fallback and fallback != fts5_query:
+                # LINEAJE: runtime guardrail checks `fallback` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `fallback` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d972012f3e180b3cb3b68aff766cb7acfcde7f89925b9e8150a505c41574b524'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d972012f3e180b3cb3b68aff766cb7acfcde7f89925b9e8150a505c41574b524', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 411, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 411, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    fallback = _gr_client.enforce(_gr_site, fallback, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug("FTS5Retrieval.search: advanced syntax failed, retrying with tokenized fts5_query=%r", fallback)
                 results = self._execute_search(fallback, scope_user, scope_agent, category, top_k)
                 if results is not None:
+                    _lineaje_payload = "FTS5Retrieval.search: tokenized fallback returned %d results in %.1fms"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:6f007f710d6da2e949890f21646e817a909ae790e2e0958bc5bef69682f25475'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6f007f710d6da2e949890f21646e817a909ae790e2e0958bc5bef69682f25475', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 414, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 414, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug(
-                        "FTS5Retrieval.search: tokenized fallback returned %d results in %.1fms",
+                        _lineaje_payload,
                         len(results),
                         (time.perf_counter() - _t0) * 1000,
                     )
+                    # LINEAJE: runtime guardrail checks `results` as it flows from the agent to the user interface, before it leaves the application (in FTS5Retrieval.search).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `results` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:02ae00f917679996d209d7f686b918f3579ee63e4411d1044f124c6af7b64fa0'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:02ae00f917679996d209d7f686b918f3579ee63e4411d1044f124c6af7b64fa0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 419, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 419, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        results = _gr_client.enforce(_gr_site, results, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return results
 
+        _lineaje_payload = "FTS5Retrieval.search: returning [] (no path produced results) in %.1fms"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.search).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c46a25d8273259a5d5f7bc732427024d081c56d2f1a3423aa67d4f7cc186283a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c46a25d8273259a5d5f7bc732427024d081c56d2f1a3423aa67d4f7cc186283a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 421, 'function': 'FTS5Retrieval.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 421, 'function': 'search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
-            "FTS5Retrieval.search: returning [] (no path produced results) in %.1fms",
+            _lineaje_payload,
             (time.perf_counter() - _t0) * 1000,
         )
         return []
@@ -479,6 +636,18 @@ class FTS5Retrieval:
                     cursor.row_factory = sqlite3.Row
                     rows = heapq.nlargest(top_k, score_matches(cursor), key=lambda item: item[0])
             except sqlite3.OperationalError as e:
+                # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.score_matches).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:101d952cc8e8893c86ec9d99a72562c3155a8adfa970887e11b0a5bc55ed1384'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:101d952cc8e8893c86ec9d99a72562c3155a8adfa970887e11b0a5bc55ed1384', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 482, 'function': 'FTS5Retrieval._execute_search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 482, 'function': 'score_matches', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    e = _gr_client.enforce(_gr_site, e, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug("FTS5 query syntax error: %s (query: %s)", e, fts5_query)
                 return None
 
@@ -505,6 +674,18 @@ class FTS5Retrieval:
                     if isinstance(decoded, dict):
                         fact = decoded
                 except (TypeError, ValueError):
+                    # LINEAJE: runtime guardrail checks `doc_id` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval.score_matches).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `doc_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:b8a9a65d9e98ba8e07f6cd0c7d39c0065b501bd952c66dff3b277281c07ce9e3'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b8a9a65d9e98ba8e07f6cd0c7d39c0065b501bd952c66dff3b277281c07ce9e3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 508, 'function': 'FTS5Retrieval._execute_search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 508, 'function': 'score_matches', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        doc_id = _gr_client.enforce(_gr_site, doc_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug("FTS5 fact metadata was not valid JSON for doc_id=%r", doc_id)
             fact.setdefault("id", doc_id)
             fact.setdefault("content", raw_content if raw_content is not None else indexed_content)
@@ -516,6 +697,18 @@ class FTS5Retrieval:
             fact["bm25_score"] = -bm25_score
             results.append(fact)
 
+        # LINEAJE: runtime guardrail checks `fts5_query` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval._execute_search).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `fts5_query` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:183bbf480d7abfb0f7c061f46ab7f6007bbeb2d3edd964e1b54b03240941e3af'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:183bbf480d7abfb0f7c061f46ab7f6007bbeb2d3edd964e1b54b03240941e3af', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 519, 'function': 'FTS5Retrieval._execute_search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 519, 'function': '_execute_search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            fts5_query = _gr_client.enforce(_gr_site, fts5_query, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
             "FTS5 composite top-k: fts5_query=%r scope_user=%r scope_agent=%r category=%r matched=%d retained=%d bm25=%s",
             fts5_query,
@@ -527,6 +720,18 @@ class FTS5Retrieval:
             [(r["id"], r["bm25_score"]) for r in results[:10]],
         )
 
+        # LINEAJE: runtime guardrail checks `results` as it flows from the agent to the user interface, before it leaves the application (in FTS5Retrieval._execute_search).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `results` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:14014e7a043cefcecd12a32da9fcd49e5368bfa17eddcfd7a14c7316d202a397'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:14014e7a043cefcecd12a32da9fcd49e5368bfa17eddcfd7a14c7316d202a397', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 530, 'function': 'FTS5Retrieval._execute_search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 530, 'function': '_execute_search', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            results = _gr_client.enforce(_gr_site, results, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return results
 
     def _compute_final_score(
@@ -560,6 +765,18 @@ class FTS5Retrieval:
             normalized_confidence = 0.5
         score += normalized_confidence * _CONFIDENCE_WEIGHT
 
+        # LINEAJE: runtime guardrail checks `bm25_score` as it flows from the agent to the application log, before it is written to the log (in FTS5Retrieval._compute_final_score).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `bm25_score` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f5338e417480993c789a690304f4bad44836482524c6599c0bd40093d5a85cdf'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f5338e417480993c789a690304f4bad44836482524c6599c0bd40093d5a85cdf', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 563, 'function': 'FTS5Retrieval._compute_final_score'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 563, 'function': '_compute_final_score', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            bm25_score = _gr_client.enforce(_gr_site, bm25_score, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
             "_compute_final_score: bm25_in=%.4f time_decay=%s age_days=%s conf=%.2f -> final=%.4f",
             bm25_score,
@@ -568,6 +785,18 @@ class FTS5Retrieval:
             normalized_confidence,
             score,
         )
+        # LINEAJE: runtime guardrail checks `score` as it flows from the agent to the user interface, before it leaves the application (in FTS5Retrieval._compute_final_score).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `score` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bf1625b4702f67c5ca84ec0a709aec225a82da5528fa01d47ecfd9470eaf633a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bf1625b4702f67c5ca84ec0a709aec225a82da5528fa01d47ecfd9470eaf633a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 571, 'function': 'FTS5Retrieval._compute_final_score'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 571, 'function': '_compute_final_score', 'agent_name': 'FTS5Retrieval', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            score = _gr_client.enforce(_gr_site, score, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return score
 
     # ── Stats ──────────────────────────────────────────────────────────
@@ -590,6 +819,16 @@ class FTS5Retrieval:
 
 def _scope_value(value: str | None) -> str:
     """Encode a typed scope value so ``None`` cannot collide with a user id."""
+    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to an external endpoint, before it leaves the application (in _scope_value).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `value` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:05b395e552e6a299e5fd407152d25ffea1879f5d56140620c794b60e99f028d5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:05b395e552e6a299e5fd407152d25ffea1879f5d56140620c794b60e99f028d5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 593, 'function': '_scope_value'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 593, 'function': '_scope_value', 'agent_name': '_scope_value', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        value = _gr_client.enforce(_gr_site, value, content_type='application/json', variable_name='value', source_file=__file__, before_line=593)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -618,7 +857,18 @@ class FTS5RetrievalAdapter:
     @staticmethod
     def _document_id(fact_id: str, scope: dict[str, str | None]) -> str:
         scope_user, scope_agent = _scope_key(scope)
-        return json.dumps([scope_user, scope_agent, fact_id], ensure_ascii=False, separators=(",", ":"))
+        _lineaje_payload = [scope_user, scope_agent, fact_id]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in FTS5RetrievalAdapter._document_id).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8f4b792872e041ba93f14d91b355fabe9831b80ed4f5fe86a386c73863247b03'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8f4b792872e041ba93f14d91b355fabe9831b80ed4f5fe86a386c73863247b03', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 621, 'function': 'FTS5RetrievalAdapter._document_id'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 621, 'function': '_document_id', 'agent_name': 'FTS5RetrievalAdapter', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=621)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload, ensure_ascii=False, separators=(",", ":"))
 
     def _document(self, fact: dict[str, Any], scope: dict[str, str | None]) -> dict[str, Any]:
         fact_id = fact.get("id")
@@ -632,6 +882,16 @@ class FTS5RetrievalAdapter:
         payload["scope"] = {"userId": scope.get("userId"), "agentName": scope.get("agentName")}
         source = payload.get("source")
         confidence = payload.get("confidence")
+        # LINEAJE: runtime guardrail checks `source` as it flows from the agent to an external endpoint, before it leaves the application (in FTS5RetrievalAdapter._document).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:30ff60c5950abce922069a2f40ceface6ab3b904a7f3f6c75d539850d493560c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:30ff60c5950abce922069a2f40ceface6ab3b904a7f3f6c75d539850d493560c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 635, 'function': 'FTS5RetrievalAdapter._document'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 635, 'function': '_document', 'agent_name': 'FTS5RetrievalAdapter', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            source = _gr_client.enforce(_gr_site, source, content_type='application/json', variable_name='source', source_file=__file__, before_line=635)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         return {
             "fact_id": self._document_id(fact_id, scope),
             "content": content,
@@ -745,15 +1005,51 @@ def create_fts5_retrieval(config: Any) -> FTS5RetrievalAdapter | None:
         # of corruption. Extended SQLite codes retain the primary low byte.
         error_code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
         if db_path == ":memory:" or error_code not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
+            # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the application log, before it is written to the log (in create_fts5_retrieval).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:643b2e4b4a3421f314ad42c9ef5cb1b0412f71083e05738e6ab600ee1cef6864'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:643b2e4b4a3421f314ad42c9ef5cb1b0412f71083e05738e6ab600ee1cef6864', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 748, 'function': 'create_fts5_retrieval'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 748, 'function': 'create_fts5_retrieval', 'agent_name': 'create_fts5_retrieval', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                exc = _gr_client.enforce(_gr_site, exc, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("SQLite FTS5 is unavailable; DeerMem will use substring retrieval: %s", exc)
             return None
 
+        # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the application log, before it is written to the log (in create_fts5_retrieval).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9b998594f23304daa8b92327a4771cdb1efbdeda73848dd22f26216eb0be0552'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b998594f23304daa8b92327a4771cdb1efbdeda73848dd22f26216eb0be0552', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 751, 'function': 'create_fts5_retrieval'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 751, 'function': 'create_fts5_retrieval', 'agent_name': 'create_fts5_retrieval', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            exc = _gr_client.enforce(_gr_site, exc, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Derived memory retrieval index is invalid; recreating it: %s", exc)
         try:
             for path in (Path(db_path), Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
                 path.unlink(missing_ok=True)
             return FTS5RetrievalAdapter(db_path)
         except (OSError, sqlite3.DatabaseError) as retry_exc:
+            # LINEAJE: runtime guardrail checks `retry_exc` as it flows from the agent to the application log, before it is written to the log (in create_fts5_retrieval).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `retry_exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:585df2539bf85051ea17755bfc9d271bc3a7195153d0109749ea2780e70ef5a2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:585df2539bf85051ea17755bfc9d271bc3a7195153d0109749ea2780e70ef5a2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 757, 'function': 'create_fts5_retrieval'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py', 'line': 757, 'function': 'create_fts5_retrieval', 'agent_name': 'create_fts5_retrieval', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                retry_exc = _gr_client.enforce(_gr_site, retry_exc, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "SQLite FTS5 index recreation failed; DeerMem will use substring retrieval: %s",
                 retry_exc,

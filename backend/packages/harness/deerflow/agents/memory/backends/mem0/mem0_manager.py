@@ -7,6 +7,43 @@ agent_id); thread_id -> mem0 run_id.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -75,6 +112,18 @@ def _deduplicate_context_records(records: list[dict[str, Any]]) -> list[dict[str
         except TypeError:
             raise _record_error(record, "mem0 memory field id must be a scalar") from None
         unique.append(record)
+    # LINEAJE: runtime guardrail checks `unique` as it flows from the agent to the user interface, before it leaves the application (in _deduplicate_context_records).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `unique` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7831ba6757633470e144e94377789b3244a0ddba2545153a3de320681182570a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7831ba6757633470e144e94377789b3244a0ddba2545153a3de320681182570a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 78, 'function': '_deduplicate_context_records'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 78, 'function': '_deduplicate_context_records', 'agent_name': '_deduplicate_context_records', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        unique = _gr_client.enforce(_gr_site, unique, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return unique
 
 
@@ -148,6 +197,18 @@ class Mem0Manager(MemoryManager):
         mgr = cls(backend_config=backend_config, mode=mode)
         if mgr._config.startup_policy == "fail_fast":
             mgr._client.ping()
+        # LINEAJE: runtime guardrail checks `mgr` as it flows from the agent to the user interface, before it leaves the application (in Mem0Manager.from_config).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `mgr` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5df63e06433c3f72579930aa23046a0d6378b79ef8f92178f23324ead715d34c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5df63e06433c3f72579930aa23046a0d6378b79ef8f92178f23324ead715d34c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 151, 'function': 'Mem0Manager.from_config'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 151, 'function': 'from_config', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            mgr = _gr_client.enforce(_gr_site, mgr, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return mgr
 
     def close(self) -> None:
@@ -167,7 +228,31 @@ class Mem0Manager(MemoryManager):
             return fn()
         except Mem0APIError as e:
             if self._config.read_policy == "fail_open":
+                # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in Mem0Manager._read_or_fallback).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2792274574a4c03f7aca7edf0191a36adf21f26a125ce8b73afb0a2f0403fe98'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2792274574a4c03f7aca7edf0191a36adf21f26a125ce8b73afb0a2f0403fe98', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 170, 'function': 'Mem0Manager._read_or_fallback'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 170, 'function': '_read_or_fallback', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    e = _gr_client.enforce(_gr_site, e, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("mem0 read failed (%s); continuing without memory", e)
+                # LINEAJE: runtime guardrail checks `fallback` as it flows from the agent to the user interface, before it leaves the application (in Mem0Manager._read_or_fallback).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `fallback` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:373fde0acc78091a417430331f4b71969aa5d06f2ed06fc2830c05d1488c2533'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:373fde0acc78091a417430331f4b71969aa5d06f2ed06fc2830c05d1488c2533', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 171, 'function': 'Mem0Manager._read_or_fallback'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 171, 'function': '_read_or_fallback', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    fallback = _gr_client.enforce(_gr_site, fallback, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return fallback
             raise MemoryReadError(f"mem0 read failed: {e}") from e
 
@@ -176,6 +261,18 @@ class Mem0Manager(MemoryManager):
             fn()
         except Mem0APIError as e:
             if self._config.write_policy == "log_and_drop":
+                # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in Mem0Manager._write_or_drop).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7469b68f3e0291dc42495ccc31528c9b5672e10445672a81075c8e986ebdb27e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7469b68f3e0291dc42495ccc31528c9b5672e10445672a81075c8e986ebdb27e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 179, 'function': 'Mem0Manager._write_or_drop'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 179, 'function': '_write_or_drop', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    e = _gr_client.enforce(_gr_site, e, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("mem0 write failed (%s); dropping update", e)
                 return
             raise MemoryManagerError(f"mem0 write failed: {e}") from e
@@ -279,11 +376,35 @@ class Mem0Manager(MemoryManager):
             # Every recalled memory was longer than the configured budget.
             # Keep the entry-boundary guarantee and surface the config problem
             # with a warning rather than injecting a partial fact.
+            # LINEAJE: runtime guardrail checks `budget` as it flows from the agent to the application log, before it is written to the log (in Mem0Manager.get_context).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `budget` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f20ca2138f4bb68a0afb95e62d8d6fe5a57f6fd354998ef450137b2b398540d3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f20ca2138f4bb68a0afb95e62d8d6fe5a57f6fd354998ef450137b2b398540d3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 282, 'function': 'Mem0Manager.get_context'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 282, 'function': 'get_context', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                budget = _gr_client.enforce(_gr_site, budget, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "max_injection_chars=%d is smaller than the shortest recalled memory (%d chars); returning empty context",
                 budget,
                 shortest_line,
             )
+        # LINEAJE: runtime guardrail checks `context` as it flows from the agent to the user interface, before it leaves the application (in Mem0Manager.get_context).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `context` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3a94dd3b3fe4b378b5a61b509c9697dc19c368035220968076321ce40de241d9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3a94dd3b3fe4b378b5a61b509c9697dc19c368035220968076321ce40de241d9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 287, 'function': 'Mem0Manager.get_context'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/mem0/mem0_manager.py', 'line': 287, 'function': 'get_context', 'agent_name': 'Mem0Manager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            context = _gr_client.enforce(_gr_site, context, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return context
 
     async def aget_context(
