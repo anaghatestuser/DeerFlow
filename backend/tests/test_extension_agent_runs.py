@@ -1,4 +1,41 @@
 """Host-bound run control: authorization, lifecycle and ordinary admission."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import os
 from types import SimpleNamespace
@@ -341,7 +378,21 @@ async def test_plugin_actions_isolate_same_local_idempotency_key(runtime):
 
     async def invoke(namespace):
         async def receive():
-            return {"type": "http.request", "body": json.dumps({"key": "shared:operation"}).encode(), "more_body": False}
+            _lineaje_payload = {"key": "shared:operation"}
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in receive).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bf691b925d3bdfcf4c155e856ff62d1c369a053cff3922dca3f973290cf1f0f5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bf691b925d3bdfcf4c155e856ff62d1c369a053cff3922dca3f973290cf1f0f5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 344, 'function': 'test_plugin_actions_isolate_same_local_idempotency_key.invoke.receive'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 344, 'function': 'receive', 'agent_name': 'receive', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=344)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            return {"type": "http.request", "body": json.dumps(_lineaje_payload).encode(), "more_body": False}
 
         admitted = Request({"type": "http", "app": request.app, "headers": [], "state": {"user": request.state.user, "auth": request.state.auth, "auth_source": "session"}}, receive)
         return await invoke_plugin_action(admitted, namespace, "start")
@@ -588,9 +639,35 @@ async def test_peer_takeover_during_assembly_is_not_undone_by_evidence(runtime, 
         thread = await runs.create_thread(thread_id="takeover-during-assembly")
         run = await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "must not run"}]})
         record = await state.run_manager.get(run.run_id)
+        # LINEAJE: runtime guardrail checks `record` as it flows from an external API to the agent, after the tool returns (in factory_with_takeover).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e5b67aab0a3fdc3e0fe50e9c58106c7bb9d845d34d34ed9ebaff954ce371094a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e5b67aab0a3fdc3e0fe50e9c58106c7bb9d845d34d34ed9ebaff954ce371094a', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 590, 'function': 'test_peer_takeover_during_assembly_is_not_undone_by_evidence'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 590, 'function': 'factory_with_takeover', 'agent_name': 'factory_with_takeover', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            record = await _gr_client.aenforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=590)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         await asyncio.wait({record.task}, timeout=5)
         assert [record.run_id for record in taken_over] == [run.run_id]
         row = await repository.get(run.run_id, user_id=None)
+        # LINEAJE: runtime guardrail checks `row` as it flows from an external API to the agent, after the tool returns (in factory_with_takeover).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `row` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:78fa314aaa3a719ec086dd82650461897ddf4ccff5e62b8386970539a6bec35b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:78fa314aaa3a719ec086dd82650461897ddf4ccff5e62b8386970539a6bec35b', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 593, 'function': 'test_peer_takeover_during_assembly_is_not_undone_by_evidence'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 593, 'function': 'factory_with_takeover', 'agent_name': 'factory_with_takeover', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            row = await _gr_client.aenforce(_gr_site, row, content_type='application/json', variable_name='row', source_file=__file__, before_line=593)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert row["status"] == "error"
         assert row["error"] == "reclaimed by worker-b"
         assert row["stop_reason"] == "orphan_recovered"
@@ -851,9 +928,37 @@ async def _wait_for_worker(client, task_id, section, field, value):
     async with asyncio.timeout(12):
         while True:
             response = await client.get(f"/api/coordination/tasks/{task_id}")
+            # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in _wait_for_worker).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8cd07d494f7e4c17c7658b2a5b75ef54aa7487c4392dffac4618484d9cd861e5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8cd07d494f7e4c17c7658b2a5b75ef54aa7487c4392dffac4618484d9cd861e5', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 853, 'function': '_wait_for_worker'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 853, 'function': '_wait_for_worker', 'agent_name': '_wait_for_worker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=853)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             response.raise_for_status()
             view = response.json()
             if view[section][field] == value:
+                # LINEAJE: runtime guardrail checks `view` as it flows from a tool to the user interface, before it leaves the application (in _wait_for_worker).
+                #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `view` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7232a7ceb383a8a548aabf7a21a312a9a2998164713aea9048caeff63365b09e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7232a7ceb383a8a548aabf7a21a312a9a2998164713aea9048caeff63365b09e', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 857, 'function': '_wait_for_worker'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 857, 'function': '_wait_for_worker', 'agent_name': '_wait_for_worker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    view = await _gr_client.aenforce(_gr_site, view, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return view
             await asyncio.sleep(0.05)
 
@@ -955,9 +1060,35 @@ async def test_queued_attachments_are_delivered_in_order_and_cancelled_bytes_are
         state.release_worker.set()
         assert await asyncio.wait_for(observed.get(), 5) == ("wait", initial.run_id, set())
         prompt, first_run, visible = await asyncio.wait_for(observed.get(), 5)
+        # LINEAJE: runtime guardrail checks `visible` as it flows from an external API to the agent, after the tool returns (in observe_uploads).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `visible` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fda00e9f0a9ed1674e493551e3a2da9b1835dc9b53b30b9d9062e3c33b5937a0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fda00e9f0a9ed1674e493551e3a2da9b1835dc9b53b30b9d9062e3c33b5937a0', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 957, 'function': 'test_queued_attachments_are_delivered_in_order_and_cancelled_bytes_are_discarded'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 957, 'function': 'observe_uploads', 'agent_name': 'observe_uploads', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            visible = await _gr_client.aenforce(_gr_site, visible, content_type='application/json', variable_name='visible', source_file=__file__, before_line=957)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert prompt == "first follow-up" and visible == {first_png}
         finish_first_followup.set()
         prompt, second_run, visible = await asyncio.wait_for(observed.get(), 5)
+        # LINEAJE: runtime guardrail checks `visible` as it flows from an external API to the agent, after the tool returns (in observe_uploads).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `visible` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e4f1d3a2b28cfb2171bf71034cb7bf570b73d8a478173c919003ce548579d850'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4f1d3a2b28cfb2171bf71034cb7bf570b73d8a478173c919003ce548579d850', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 960, 'function': 'test_queued_attachments_are_delivered_in_order_and_cancelled_bytes_are_discarded'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 960, 'function': 'observe_uploads', 'agent_name': 'observe_uploads', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            visible = await _gr_client.aenforce(_gr_site, visible, content_type='application/json', variable_name='visible', source_file=__file__, before_line=960)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert prompt == "second follow-up" and visible == {first_png, second_png}
         assert (await runs.wait(thread_id=thread, run_id=second_run, timeout=5)).status == "success"
 
@@ -1018,6 +1149,19 @@ async def test_startup_sweep_removes_published_queue_stage_after_delete_failure(
             publish_patch.setattr(run_input_files.shutil, "rmtree", fail_stage_removal)
             state.release_worker.set()
             source = await state.run_manager.get(initial.run_id, user_id=owner)
+            # LINEAJE: runtime guardrail checks `source` as it flows from an external API to the agent, after the tool returns (in OrderedSet.fail_stage_removal).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:289adb90c1a50113ba2b129acd0e890e2755865cf165292fd15c9e21788bf255'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:289adb90c1a50113ba2b129acd0e890e2755865cf165292fd15c9e21788bf255', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1020, 'function': 'test_startup_sweep_removes_published_queue_stage_after_delete_failure'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1020, 'function': 'fail_stage_removal', 'agent_name': 'OrderedSet', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                source = await _gr_client.aenforce(_gr_site, source, content_type='application/json', variable_name='source', source_file=__file__, before_line=1020)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             await asyncio.wait_for(asyncio.shield(source.task), 5)
     finally:
         state.release_worker.set()
@@ -1147,6 +1291,19 @@ async def test_queued_attachment_can_recover_when_child_stops_before_publication
             await runs.cancel(thread_id=thread, run_id=first_child)
             start_child.set()
             child = await state.run_manager.get(first_child, user_id=owner)
+            # LINEAJE: runtime guardrail checks `child` as it flows from an external API to the agent, after the tool returns (in observe_receipt).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `child` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ebbc7bef332ec7475122a2abcf25cebc06a68d3fd4e6f1669c13cfb2388e99e0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebbc7bef332ec7475122a2abcf25cebc06a68d3fd4e6f1669c13cfb2388e99e0', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1149, 'function': 'test_queued_attachment_can_recover_when_child_stops_before_publication'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1149, 'function': 'observe_receipt', 'agent_name': 'observe_receipt', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                child = await _gr_client.aenforce(_gr_site, child, content_type='application/json', variable_name='child', source_file=__file__, before_line=1149)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             await asyncio.wait_for(asyncio.shield(child.task), 5)
             if action == "list_then_retry":
                 (receipt,) = (await client.get(thread_inputs)).raise_for_status().json()["items"]
@@ -1179,6 +1336,19 @@ async def test_queued_attachment_publication_failure_leaves_input_actionable(wor
     uploads.mkdir(parents=True, exist_ok=True)
     existing_screenshot = uploads / "screenshot.png"
     original = _png("white")
+    # LINEAJE: runtime guardrail checks `original` as it flows from the agent to a file, before it is written to disk (in test_queued_attachment_publication_failure_leaves_input_actionable).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `original` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:93a6ef994f8ed6021ff00d76f70f2f8367fc69d2e73649ab3c277b9cdb584608'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:93a6ef994f8ed6021ff00d76f70f2f8367fc69d2e73649ab3c277b9cdb584608', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1182, 'function': 'test_queued_attachment_publication_failure_leaves_input_actionable'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1182, 'function': 'test_queued_attachment_publication_failure_leaves_input_actionable', 'agent_name': 'test_queued_attachment_publication_failure_leaves_input_actionable', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        original = await _gr_client.aenforce(_gr_site, original, content_type='application/json', variable_name='original', source_file=__file__, before_line=1182)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     existing_screenshot.write_bytes(original)
     staging_root = get_paths().thread_dir(thread, user_id=owner) / ".queued-uploads"
     attempts = []
@@ -1214,6 +1384,19 @@ async def test_queued_attachment_publication_failure_leaves_input_actionable(wor
         state.release_worker.set()
 
     source = await state.run_manager.get(initial.run_id, user_id=owner)
+    # LINEAJE: runtime guardrail checks `source` as it flows from an external API to the agent, after the tool returns (in test_queued_attachment_publication_failure_leaves_input_actionable).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:32f00fc28d41d5c9c0b9e44f0c9e684027c000def38817439f1b1089fc39736a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:32f00fc28d41d5c9c0b9e44f0c9e684027c000def38817439f1b1089fc39736a', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1216, 'function': 'test_queued_attachment_publication_failure_leaves_input_actionable'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1216, 'function': 'test_queued_attachment_publication_failure_leaves_input_actionable', 'agent_name': 'test_queued_attachment_publication_failure_leaves_input_actionable', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        source = await _gr_client.aenforce(_gr_site, source, content_type='application/json', variable_name='source', source_file=__file__, before_line=1216)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     await asyncio.wait_for(asyncio.shield(source.task), 5)
     ([destination],) = attempts
     assert destination != existing_screenshot.name
@@ -1282,11 +1465,37 @@ async def test_queued_report_keeps_its_relative_attachment_reference(worker_gate
             data={"input": json.dumps({"request_id": "report", "mode": "queue", "text": "review this report"})},
             files=[("files", ("report.md", report_text.encode(), "text/markdown")), ("files", ("chart.png", chart, "image/png"))],
         )
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in test_queued_report_keeps_its_relative_attachment_reference).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:86232d62711b8f2afe80357c6957f0def819f87647843b21bb7d14dbfaa9534c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:86232d62711b8f2afe80357c6957f0def819f87647843b21bb7d14dbfaa9534c', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1280, 'function': 'test_queued_report_keeps_its_relative_attachment_reference'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1280, 'function': 'test_queued_report_keeps_its_relative_attachment_reference', 'agent_name': 'test_queued_report_keeps_its_relative_attachment_reference', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=1280)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert response.raise_for_status().json()["status"] == "pending"
     finally:
         state.release_worker.set()
 
     source = await state.run_manager.get(initial.run_id, user_id=owner)
+    # LINEAJE: runtime guardrail checks `source` as it flows from an external API to the agent, after the tool returns (in test_queued_report_keeps_its_relative_attachment_reference).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ffce08391b9b5e258e8b1c3a96c1e8b70f20a42803d3186cb7f1576a9a72a386'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ffce08391b9b5e258e8b1c3a96c1e8b70f20a42803d3186cb7f1576a9a72a386', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1289, 'function': 'test_queued_report_keeps_its_relative_attachment_reference'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1289, 'function': 'test_queued_report_keeps_its_relative_attachment_reference', 'agent_name': 'test_queued_report_keeps_its_relative_attachment_reference', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        source = await _gr_client.aenforce(_gr_site, source, content_type='application/json', variable_name='source', source_file=__file__, before_line=1289)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     await asyncio.wait_for(asyncio.shield(source.task), 5)
     messages = (await runs.get_state(thread_id=thread))["values"]["messages"]
     report_message = next(message for message in messages if message["content"] == "review this report")
@@ -1651,6 +1860,19 @@ async def test_managed_worker_reuses_saved_run_settings_for_followups(worker_gat
 async def test_managed_worker_rejects_invalid_run_settings(worker_gateway, settings):
     client, _, _, _, _ = worker_gateway
     response = await client.post("/api/coordination/tasks", json={"request_id": "invalid", "objective": "Review", "run": settings})
+    # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in test_managed_worker_rejects_invalid_run_settings).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9cf638e26f7005565124d855b0ad477b9c7613867a21d20ceb1b6a27802f1ac8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9cf638e26f7005565124d855b0ad477b9c7613867a21d20ceb1b6a27802f1ac8', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1653, 'function': 'test_managed_worker_rejects_invalid_run_settings'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1653, 'function': 'test_managed_worker_rejects_invalid_run_settings', 'agent_name': 'test_managed_worker_rejects_invalid_run_settings', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=1653)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"][:2] == ["body", "run"]
 
@@ -1884,6 +2106,19 @@ async def test_managed_worker_admission_waits_for_restored_authorization(worker_
     assert view["execution"]["status"] == "admitting"
     assert view["authorization_required"] is True
     retry = await client.post("/api/coordination/tasks", json={"request_id": "pending-admission", "objective": "continue"})
+    # LINEAJE: runtime guardrail checks `retry` as it flows from an external API to the agent, after the tool returns (in test_managed_worker_admission_waits_for_restored_authorization).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `retry` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:29bc1088d73aff5a4bed771115aeef5c1449ca9f25f8c5928aec95263aa93421'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:29bc1088d73aff5a4bed771115aeef5c1449ca9f25f8c5928aec95263aa93421', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1886, 'function': 'test_managed_worker_admission_waits_for_restored_authorization'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 1886, 'function': 'test_managed_worker_admission_waits_for_restored_authorization', 'agent_name': 'test_managed_worker_admission_waits_for_restored_authorization', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        retry = await _gr_client.aenforce(_gr_site, retry, content_type='application/json', variable_name='retry', source_file=__file__, before_line=1886)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert retry.status_code == 403
     await service.recover_once()
     assert (owner, task_id) not in service._drivers
@@ -2033,7 +2268,18 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
             if text.startswith("Task ID: "):
                 loop.call_soon_threadsafe(receipts.put_nowait, text)
             payload = {"message_id": "om_ack"}
-        return SimpleNamespace(status_code=200, headers={}, content=json.dumps({"code": code, "msg": "test", "data": payload}).encode())
+        _lineaje_payload = {"code": code, "msg": "test", "data": payload}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in transport).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ee474a4920fa13a925c3b231445dae6b64e271910346e39ece482fefab3f7983'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ee474a4920fa13a925c3b231445dae6b64e271910346e39ece482fefab3f7983', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2036, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery.transport'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2036, 'function': 'transport', 'agent_name': 'transport', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2036)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return SimpleNamespace(status_code=200, headers={}, content=json.dumps(_lineaje_payload).encode())
 
     monkeypatch.setattr("lark_oapi.core.http.transport.requests.request", transport)
 
@@ -2054,7 +2300,21 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
     monkeypatch.setattr("app.gateway.coordinator_agent.create_chat_model", lambda **_: model)
     monkeypatch.setattr("app.gateway.coordination_workers.RECOVERY_INTERVAL", 0.05)
 
-    message = SimpleNamespace(chat_id="oc_private", message_id="om_start", chat_type="p2p", message_type="text", content=json.dumps({"text": "/task start Write a report"}))
+    _lineaje_payload = {"text": "/task start Write a report"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_private_task_receipt_and_proactive_delivery).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:772a2a4d543673e3b8d0c1d34bbd130ae019c8b82761d2c6841b3489a5bccf3e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:772a2a4d543673e3b8d0c1d34bbd130ae019c8b82761d2c6841b3489a5bccf3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2057, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2057, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery', 'agent_name': 'test_feishu_private_task_receipt_and_proactive_delivery', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2057)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    message = SimpleNamespace(chat_id="oc_private", message_id="om_start", chat_type="p2p", message_type="text", content=json.dumps(_lineaje_payload))
     event = SimpleNamespace(event=SimpleNamespace(message=message, sender=SimpleNamespace(sender_id=SimpleNamespace(open_id="ou_test"))))
 
     binding_lookups = 0
@@ -2067,6 +2327,21 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
             await preferences.patch(owner, {"feishu": False})
             # Reopening restores preferences, but the claimed rows must stay revoked.
             await preferences.patch(owner, {"feishu": True})
+        # LINEAJE: runtime guardrail checks `bindings` as it flows from the agent to the user interface, before it leaves the application (in lookup_bindings).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `bindings` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:17180e9abf7012263117914b99cc7f8918b442afab06b663084e2cf5ab920f94'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:17180e9abf7012263117914b99cc7f8918b442afab06b663084e2cf5ab920f94', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2070, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery.lookup_bindings'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2070, 'function': 'lookup_bindings', 'agent_name': 'lookup_bindings', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            bindings = await _gr_client.aenforce(_gr_site, bindings, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return bindings
 
     async def resolve_preferences(user_id):
@@ -2079,6 +2354,21 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
         if delivery == "mute-reenable-during-artifact-read":
             await preferences.patch(owner, {"feishu": False})
             await preferences.patch(owner, {"feishu": True})
+        # LINEAJE: runtime guardrail checks `artifact` as it flows from the agent to the user interface, before it leaves the application (in read_artifact).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `artifact` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:00eba270e99688ab78dc6cde3f28fd20833040485867864446c95a4623f19b67'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:00eba270e99688ab78dc6cde3f28fd20833040485867864446c95a4623f19b67', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2082, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery.read_artifact'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2082, 'function': 'read_artifact', 'agent_name': 'read_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            artifact = await _gr_client.aenforce(_gr_site, artifact, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return artifact
 
     upload_attachment = channel.upload_task_attachment
@@ -2087,6 +2377,21 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
         key = await upload_attachment(**kwargs)
         await preferences.patch(owner, {"feishu": False})
         await preferences.patch(owner, {"feishu": True})
+        # LINEAJE: runtime guardrail checks `key` as it flows from the agent to the user interface, before it leaves the application (in upload_with_opt_out).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `key` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9fd15edfd56234003d87c70c96c92afb19419f1d9e1a0f338622a0aadcab1e94'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9fd15edfd56234003d87c70c96c92afb19419f1d9e1a0f338622a0aadcab1e94', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2090, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery.upload_with_opt_out'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2090, 'function': 'upload_with_opt_out', 'agent_name': 'upload_with_opt_out', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            key = await _gr_client.aenforce(_gr_site, key, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return key
 
     if delivery == "mute-reenable-during-upload":
@@ -2106,6 +2411,19 @@ async def test_feishu_private_task_receipt_and_proactive_delivery(worker_gateway
     try:
         await asyncio.to_thread(channel._on_message, event)
         ack = await asyncio.wait_for(receipts.get(), 5)
+        # LINEAJE: runtime guardrail checks `ack` as it flows from an external API to the agent, after the tool returns (in worker).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `ack` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fe9e7df8adef7ffa9a4ca6c1154f5664b6dd4a1978ab396fdf8941b873a64a81'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fe9e7df8adef7ffa9a4ca6c1154f5664b6dd4a1978ab396fdf8941b873a64a81', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_extension_agent_runs.py', 'line': 209, 'name': 'LeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2108, 'function': 'test_feishu_private_task_receipt_and_proactive_delivery'}, 'file': 'backend/tests/test_extension_agent_runs.py', 'line': 2108, 'function': 'worker', 'agent_name': 'worker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            ack = await _gr_client.aenforce(_gr_site, ack, content_type='application/json', variable_name='ack', source_file=__file__, before_line=2108)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         task_id = ack.splitlines()[0].removeprefix("Task ID: ")
         await asyncio.wait_for(entered.wait(), 5)
         await worker().run_once(now=datetime.now(UTC))

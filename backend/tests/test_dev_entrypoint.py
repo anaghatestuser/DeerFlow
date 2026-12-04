@@ -7,6 +7,43 @@ same shape — see PR #2767 / Issue #2754.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import os
 import shlex
@@ -43,8 +80,19 @@ def _windows_python_shim_dir() -> str | None:
             shim = Path(shim_dir) / name
             # newline="\n": the default newline=None would write CRLF on
             # Windows, gluing a stray \r onto the shim's last argument.
+            _lineaje_payload = f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n'
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _windows_python_shim_dir).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2e9d51a3eeb39b743b965aff4609cde0c0087db344f66c8287365348dd1a1e0d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e9d51a3eeb39b743b965aff4609cde0c0087db344f66c8287365348dd1a1e0d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_dev_entrypoint.py', 'line': 46, 'function': '_windows_python_shim_dir'}, 'file': 'backend/tests/test_dev_entrypoint.py', 'line': 46, 'function': '_windows_python_shim_dir', 'agent_name': '_windows_python_shim_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=46)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             shim.write_text(
-                f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n',
+                _lineaje_payload,
                 encoding="utf-8",
                 newline="\n",
             )
@@ -129,8 +177,19 @@ def test_no_uv_extras_yields_empty_flags():
 
 def test_no_explicit_extras_uses_the_runtime_selected_config(tmp_path: Path):
     config_path = tmp_path / "deployment.yaml"
+    _lineaje_payload = "database:\n  backend: postgres\ntools:\n  - name: browser_navigate\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_no_explicit_extras_uses_the_runtime_selected_config).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:114973b5844460a1f3d0524af5e034e4100f0489cd56c36bd736282532b0aea6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:114973b5844460a1f3d0524af5e034e4100f0489cd56c36bd736282532b0aea6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_dev_entrypoint.py', 'line': 132, 'function': 'test_no_explicit_extras_uses_the_runtime_selected_config'}, 'file': 'backend/tests/test_dev_entrypoint.py', 'line': 132, 'function': 'test_no_explicit_extras_uses_the_runtime_selected_config', 'agent_name': 'test_no_explicit_extras_uses_the_runtime_selected_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=132)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     config_path.write_text(
-        "database:\n  backend: postgres\ntools:\n  - name: browser_navigate\n",
+        _lineaje_payload,
         encoding="utf-8",
     )
 
@@ -143,8 +202,19 @@ def test_no_explicit_extras_uses_the_runtime_selected_config(tmp_path: Path):
 @pytest.mark.parametrize("uv_extras, expected", [(None, "--extra buzz --extra discord"), ("postgres", "--extra postgres")])
 def test_channel_connections_extras_respect_explicit_override(tmp_path: Path, uv_extras, expected):
     config_path = tmp_path / "deployment.yaml"
+    _lineaje_payload = "channel_connections:\n  enabled: true\n  discord:\n    enabled: true\n  buzz:\n    enabled: true\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_channel_connections_extras_respect_explicit_override).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b5744acc23d2263dda0747f731fc7ae626295dd8edec751d79ae8e21524611a4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b5744acc23d2263dda0747f731fc7ae626295dd8edec751d79ae8e21524611a4', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_dev_entrypoint.py', 'line': 146, 'function': 'test_channel_connections_extras_respect_explicit_override'}, 'file': 'backend/tests/test_dev_entrypoint.py', 'line': 146, 'function': 'test_channel_connections_extras_respect_explicit_override', 'agent_name': 'test_channel_connections_extras_respect_explicit_override', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=146)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     config_path.write_text(
-        "channel_connections:\n  enabled: true\n  discord:\n    enabled: true\n  buzz:\n    enabled: true\n",
+        _lineaje_payload,
         encoding="utf-8",
     )
 
@@ -180,7 +250,18 @@ def test_multi_extra_mixed_separators():
 
 def test_explicit_extras_override_config_and_are_deduplicated(tmp_path: Path):
     config_path = tmp_path / "deployment.yaml"
-    config_path.write_text("database:\n  backend: postgres\n", encoding="utf-8")
+    _lineaje_payload = "database:\n  backend: postgres\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_explicit_extras_override_config_and_are_deduplicated).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a1e2cbc071e4acc63f6de560b167a8dc1e9ba5a12fc1865b46576e67c4a08a32'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a1e2cbc071e4acc63f6de560b167a8dc1e9ba5a12fc1865b46576e67c4a08a32', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_dev_entrypoint.py', 'line': 183, 'function': 'test_explicit_extras_override_config_and_are_deduplicated'}, 'file': 'backend/tests/test_dev_entrypoint.py', 'line': 183, 'function': 'test_explicit_extras_override_config_and_are_deduplicated', 'agent_name': 'test_explicit_extras_override_config_and_are_deduplicated', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=183)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_path.write_text(_lineaje_payload, encoding="utf-8")
 
     proc = _run("redis,redis browser redis", config_path=config_path)
 
@@ -281,6 +362,16 @@ def _run_sync_block(tmp_path: Path, stub_uv: str) -> subprocess.CompletedProcess
     bin_dir.mkdir()
     uv_stub = bin_dir / "uv"
     # newline="\n": keep the stub POSIX-sh clean on Windows (no stray \r).
+    # LINEAJE: runtime guardrail checks `stub_uv` as it flows from the agent to a file, before it is written to disk (in _run_sync_block).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `stub_uv` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b187af84c70aae6da126190d7955baa74782931379d57d85bd7231e0bf5d92aa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b187af84c70aae6da126190d7955baa74782931379d57d85bd7231e0bf5d92aa', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_dev_entrypoint.py', 'line': 284, 'function': '_run_sync_block'}, 'file': 'backend/tests/test_dev_entrypoint.py', 'line': 284, 'function': '_run_sync_block', 'agent_name': '_run_sync_block', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        stub_uv = _gr_client.enforce(_gr_site, stub_uv, content_type='application/json', variable_name='stub_uv', source_file=__file__, before_line=284)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     uv_stub.write_text(stub_uv, encoding="utf-8", newline="\n")
     uv_stub.chmod(0o755)
 

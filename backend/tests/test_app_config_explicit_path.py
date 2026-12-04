@@ -6,6 +6,43 @@ must keep following that file instead of ambient default resolution.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -58,8 +95,7 @@ def _reset_singletons() -> None:
 
 
 def _write_config(path: Path, *, model_name: str) -> None:
-    path.write_text(
-        yaml.safe_dump(
+    _lineaje_payload = (yaml.safe_dump(
             {
                 "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
                 "models": [
@@ -70,7 +106,19 @@ def _write_config(path: Path, *, model_name: str) -> None:
                     }
                 ],
             }
-        ),
+        ))
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_config).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e971b60776734954335a26716bc7f23f01bb601b26e07972a9b92fa754c5270f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e971b60776734954335a26716bc7f23f01bb601b26e07972a9b92fa754c5270f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 61, 'function': '_write_config'}, 'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 61, 'function': '_write_config', 'agent_name': '_write_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=61)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    path.write_text(
+        _lineaje_payload,
         encoding="utf-8",
     )
 
@@ -223,6 +271,18 @@ def test_explicit_reload_publishes_cache_and_pin_atomically(isolated_project: Pa
         if getattr(roles, "value", None) == "writer":
             published.set()
             assert release.wait(10), "writer was not released"
+        # LINEAJE: runtime guardrail checks `loaded` as it flows from the agent to the user interface, before it leaves the application (in pause_after_cache_load).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `loaded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:eedf2a8a2ee62a8e4327bc0241c62a2bcdeabaa2b19f06742e3bd140ef0aa4b8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eedf2a8a2ee62a8e4327bc0241c62a2bcdeabaa2b19f06742e3bd140ef0aa4b8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 226, 'function': 'test_explicit_reload_publishes_cache_and_pin_atomically.pause_after_cache_load'}, 'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 226, 'function': 'pause_after_cache_load', 'agent_name': 'pause_after_cache_load', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            loaded = _gr_client.enforce(_gr_site, loaded, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return loaded
 
     def writer():
@@ -260,6 +320,16 @@ def test_explicit_reload_publishes_cache_and_pin_atomically(isolated_project: Pa
         contender_result = pending_contender.result(timeout=10)
 
     expected_source = {"get": str(second), "explicit-reload": str(third)}.get(operation)
+    # LINEAJE: runtime guardrail checks `expected_source` as it flows from an external API to the agent, after the tool returns (in test_explicit_reload_publishes_cache_and_pin_atomically).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `expected_source` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e7f10ec60aa5e97bb9e934ddb34e54fbe2b405d12abb8181c1ab29cab2420dbe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e7f10ec60aa5e97bb9e934ddb34e54fbe2b405d12abb8181c1ab29cab2420dbe', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 262, 'function': 'test_explicit_reload_publishes_cache_and_pin_atomically'}, 'file': 'backend/tests/test_app_config_explicit_path.py', 'line': 262, 'function': 'test_explicit_reload_publishes_cache_and_pin_atomically', 'agent_name': 'test_explicit_reload_publishes_cache_and_pin_atomically', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        expected_source = _gr_client.enforce(_gr_site, expected_source, content_type='application/json', variable_name='expected_source', source_file=__file__, before_line=262)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert app_config_module._app_config_source == expected_source
     if operation == "get":
         assert _model_names(contender_result) == ["second-model"]

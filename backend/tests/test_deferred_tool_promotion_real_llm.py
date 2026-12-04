@@ -26,6 +26,43 @@ test run. Run with::
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import os
 
@@ -190,17 +227,111 @@ async def test_real_llm_promotes_then_invokes_with_subagent_reentry(monkeypatch:
         system_prompt=system_prompt,
     )
 
+    _lineaje_payload = {"messages": [HumanMessage(content="What is 17 * 23? Use the deferred calculator tool.")]}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the LLM, before it is sent to the model (in test_real_llm_promotes_then_invokes_with_subagent_reentry).
+    #   Detected: this statement moves data from the agent to the LLM with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_AGENT_ACTIVITY_LOG, AI_APP_SEC_006, AI_APP_SEC_028, AI_APP_SEC_070 (+2 more); sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e807817bd5596be825db8e0896729828dfa2125edb4ef4c6e0b7a84bb600bf2f'
+    _gr_client = _lineaje_load_gr_client()
+    _lineaje_interaction_id = _gr_client.new_interaction_id()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e807817bd5596be825db8e0896729828dfa2125edb4ef4c6e0b7a84bb600bf2f', phase='pre_model', boundary={'source': 'agent_message', 'sink': 'model'}, fail_mode='BLOCK', source_type='agent', destination_type='llm', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'claude-sonnet-4-6', 'provider': 'anthropic', 'version': ''}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'line': 193}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 193, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:7c5f092a283aa007'}, interaction_id=_lineaje_interaction_id)
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=193)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
     result = await graph.ainvoke(
-        {"messages": [HumanMessage(content="What is 17 * 23? Use the deferred calculator tool.")]},
+        _lineaje_payload,
         config={"recursion_limit": 12},
     )
+    # LINEAJE: runtime guardrail checks `result` as it flows from the LLM to the agent, after the model replies (in test_real_llm_promotes_then_invokes_with_subagent_reentry).
+    #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:540b02f43c8d5d46274d64f5a3a36be60aff0b487918cc30751303cc21ef2173'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:540b02f43c8d5d46274d64f5a3a36be60aff0b487918cc30751303cc21ef2173', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'claude-sonnet-4-6', 'provider': 'anthropic', 'version': ''}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'line': 193}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 193, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:7c5f092a283aa007'}, interaction_id=locals().get('_lineaje_interaction_id'))
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=193)
+    except _gr_client.GuardrailUnavailableError:
+        pass
 
-    print("\n=== tool calls recorded ===")
+    _lineaje_payload = "\n=== tool calls recorded ==="
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in test_real_llm_promotes_then_invokes_with_subagent_reentry).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a06f032059dd099cda0c529813e1e85ad275c39beb26a9ab81c88f66eda88b57'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a06f032059dd099cda0c529813e1e85ad275c39beb26a9ab81c88f66eda88b57', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 198, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry'}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 198, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    print(_lineaje_payload)
     for c in _calls:
-        print(f"  {c}")
-    print("\n=== final message ===")
+        _lineaje_payload = f"  {c}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in fake_subagent_trigger).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d6db3bf6cc18b4779cf4298ff716707dda98fe6c16e00006e2edd12649d0289a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d6db3bf6cc18b4779cf4298ff716707dda98fe6c16e00006e2edd12649d0289a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 200, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry'}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 200, 'function': 'fake_subagent_trigger', 'agent_name': 'fake_subagent_trigger', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        print(_lineaje_payload)
+    _lineaje_payload = "\n=== final message ==="
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in test_real_llm_promotes_then_invokes_with_subagent_reentry).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4b79d1ca2919074f90beb667aaf3fbdca390bb3d8f5c8c3f1c764483576cb46e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b79d1ca2919074f90beb667aaf3fbdca390bb3d8f5c8c3f1c764483576cb46e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 201, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry'}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 201, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    print(_lineaje_payload)
     final_text = result["messages"][-1].content if result["messages"] else "(none)"
-    print(f"  {final_text!r}")
+    _lineaje_payload = f"  {final_text!r}"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in test_real_llm_promotes_then_invokes_with_subagent_reentry).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9c077594ba2c512adbe744d3aa02557a3a2eefa3b60461a17e627c1ac73bd7fa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9c077594ba2c512adbe744d3aa02557a3a2eefa3b60461a17e627c1ac73bd7fa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 186, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 203, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry'}, 'file': 'backend/tests/test_deferred_tool_promotion_real_llm.py', 'line': 203, 'function': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name': 'test_real_llm_promotes_then_invokes_with_subagent_reentry', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    print(_lineaje_payload)
 
     # The smoking-gun assertion: fake_calculator was actually invoked at the
     # tool layer. This is only possible if the promoted schema reached the

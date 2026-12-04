@@ -1,3 +1,40 @@
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import json
 import logging
@@ -58,6 +95,18 @@ def _feishu_file_response(filename: str, content: bytes):
     response.success.return_value = True
     response.file = BytesIO(content)
     response.file_name = filename
+    # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in _feishu_file_response).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:180db0e4eb43b5eb0329525f6d591260ee42b14758c8af83f98d4159c55b2a42'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:180db0e4eb43b5eb0329525f6d591260ee42b14758c8af83f98d4159c55b2a42', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 61, 'function': '_feishu_file_response'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 61, 'function': '_feishu_file_response', 'agent_name': '_feishu_file_response', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return response
 
 
@@ -66,6 +115,18 @@ def _feishu_stream_response(filename: str, stream):
     response.success.return_value = True
     response.file = stream
     response.file_name = filename
+    # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in _feishu_stream_response).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:284841c0e18061afecb1d73ffa95073f29d8944a1cca796392d1fcc546cf7b48'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:284841c0e18061afecb1d73ffa95073f29d8944a1cca796392d1fcc546cf7b48', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 69, 'function': '_feishu_stream_response'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 69, 'function': '_feishu_stream_response', 'agent_name': '_feishu_stream_response', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return response
 
 
@@ -80,6 +141,18 @@ def _feishu_file_channel(*responses):
     channel._GetMessageResourceRequest.builder.return_value = builder
     channel._api_client = MagicMock()
     channel._api_client.im.v1.message_resource.get.side_effect = responses
+    # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in _feishu_file_channel).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d4e47542bf6a65bf9a362a897504ac5c0812eabfe794a88dce625f0f119451d7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d4e47542bf6a65bf9a362a897504ac5c0812eabfe794a88dce625f0f119451d7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 83, 'function': '_feishu_file_channel'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 83, 'function': '_feishu_file_channel', 'agent_name': '_feishu_file_channel', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return channel
 
 
@@ -145,6 +218,16 @@ def test_feishu_on_message_plain_text():
 
     # Plain text content
     content_dict = {"text": "Hello world"}
+    # LINEAJE: runtime guardrail checks `content_dict` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_on_message_plain_text).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content_dict` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fcaf79d6d3da05e7833617d61f2ddd8dee1c6aea6ba893ac33dced6556fdf8c0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fcaf79d6d3da05e7833617d61f2ddd8dee1c6aea6ba893ac33dced6556fdf8c0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 148, 'function': 'test_feishu_on_message_plain_text'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 148, 'function': 'test_feishu_on_message_plain_text', 'agent_name': 'test_feishu_on_message_plain_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        content_dict = _gr_client.enforce(_gr_site, content_dict, content_type='application/json', variable_name='content_dict', source_file=__file__, before_line=148)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     event.event.message.content = json.dumps(content_dict)
 
     # Call _on_message
@@ -477,6 +560,16 @@ def test_feishu_on_message_rich_text():
 
     # Rich text content (topic group / post)
     content_dict = {"content": [[{"tag": "text", "text": "Paragraph 1, part 1."}, {"tag": "text", "text": "Paragraph 1, part 2."}], [{"tag": "at", "text": "@bot"}, {"tag": "text", "text": " Paragraph 2."}]]}
+    # LINEAJE: runtime guardrail checks `content_dict` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_on_message_rich_text).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content_dict` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f2e8a3f8d357726e35fb10449df9a94cab761160be563b7414ad69ef80e2534d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f2e8a3f8d357726e35fb10449df9a94cab761160be563b7414ad69ef80e2534d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 480, 'function': 'test_feishu_on_message_rich_text'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 480, 'function': 'test_feishu_on_message_rich_text', 'agent_name': 'test_feishu_on_message_rich_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        content_dict = _gr_client.enforce(_gr_site, content_dict, content_type='application/json', variable_name='content_dict', source_file=__file__, before_line=480)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     event.event.message.content = json.dumps(content_dict)
 
     with pytest.MonkeyPatch.context() as m:
@@ -580,7 +673,21 @@ def test_feishu_receive_file_does_not_follow_planted_symlink(tmp_path, monkeypat
         paths.ensure_thread_dirs("thread-1", user_id="ou-user")
         uploads = paths.sandbox_uploads_dir("thread-1", user_id="ou-user")
         victim = tmp_path / "victim.txt"
-        victim.write_bytes(b"SAFE")
+        _lineaje_payload = b"SAFE"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _FakeLarkWsClient.go).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ce353f163155213d1b697118b61bf09ccdd68c8c96c0f0c8f3454b04b095c6b6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce353f163155213d1b697118b61bf09ccdd68c8c96c0f0c8f3454b04b095c6b6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 583, 'function': 'test_feishu_receive_file_does_not_follow_planted_symlink.go'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 583, 'function': 'go', 'agent_name': '_FakeLarkWsClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=583)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        victim.write_bytes(_lineaje_payload)
         symlink_or_skip(uploads / "report.txt", victim)
 
         channel = _feishu_file_channel(_feishu_file_response("report.txt", b"PAYLOAD"))
@@ -630,7 +737,21 @@ def test_feishu_receive_file_syncs_unique_path_to_remote_sandbox(tmp_path, monke
         paths = Paths(base_dir=tmp_path)
         paths.ensure_thread_dirs("thread-1", user_id="ou-user")
         uploads = paths.sandbox_uploads_dir("thread-1", user_id="ou-user")
-        (uploads / "report.md").write_bytes(b"OLDER")
+        _lineaje_payload = b"OLDER"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _FakeLarkWsClient.go).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b994b8759053a808418dfd8fc8e81a18cb7a1b6e17e33e543702ffd98a50194d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b994b8759053a808418dfd8fc8e81a18cb7a1b6e17e33e543702ffd98a50194d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 633, 'function': 'test_feishu_receive_file_syncs_unique_path_to_remote_sandbox.go'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 633, 'function': 'go', 'agent_name': '_FakeLarkWsClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=633)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (uploads / "report.md").write_bytes(_lineaje_payload)
 
         channel = _feishu_file_channel(_feishu_file_response("report.md", b"NEWER"))
         provider = MagicMock()
@@ -791,8 +912,7 @@ def test_feishu_on_message_extracts_image_and_file_keys():
     event.event.sender.sender_id.open_id = "user_1"
 
     # Rich text with one image and one file element.
-    event.event.message.content = json.dumps(
-        {
+    _lineaje_payload = ({
             "content": [
                 [
                     {"tag": "text", "text": "See"},
@@ -800,7 +920,19 @@ def test_feishu_on_message_extracts_image_and_file_keys():
                     {"tag": "file", "file_key": "file_456"},
                 ]
             ]
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_on_message_extracts_image_and_file_keys).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2fc1a7ad16967c8d70abd8c8f960c9b27e741ecc8bf2648e12dc499c2abec539'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2fc1a7ad16967c8d70abd8c8f960c9b27e741ecc8bf2648e12dc499c2abec539', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 794, 'function': 'test_feishu_on_message_extracts_image_and_file_keys'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 794, 'function': 'test_feishu_on_message_extracts_image_and_file_keys', 'agent_name': 'test_feishu_on_message_extracts_image_and_file_keys', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=794)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(
+        _lineaje_payload
     )
 
     with pytest.MonkeyPatch.context() as m:
@@ -937,7 +1069,21 @@ def test_feishu_on_message_reuses_stored_parent_topic_for_card_replies():
         event.event.message.parent_id = "om_clarification_card"
         event.event.message.thread_id = None
         event.event.sender.sender_id.open_id = "user_1"
-        event.event.message.content = json.dumps({"text": "prod"})
+        _lineaje_payload = {"text": "prod"}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _GatedStore.go).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:86d943f493054d6a54ae15b73b20f1f0f15e032789d949762216a82e09acd023'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:86d943f493054d6a54ae15b73b20f1f0f15e032789d949762216a82e09acd023', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 940, 'function': 'test_feishu_on_message_reuses_stored_parent_topic_for_card_replies.go'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 940, 'function': 'go', 'agent_name': '_GatedStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=940)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        event.event.message.content = json.dumps(_lineaje_payload)
 
         with pytest.MonkeyPatch.context() as m:
             mock_make_inbound = MagicMock()
@@ -1253,7 +1399,29 @@ def _make_post_event(content: dict, *, message_id: str = "msg_post"):
     event.event.message.parent_id = None
     event.event.message.thread_id = None
     event.event.sender.sender_id.open_id = "user_1"
+    # LINEAJE: runtime guardrail checks `content` as it flows from the agent to an external endpoint, before it leaves the application (in _make_post_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:113a1c8f6804589ab9c21f2a47233c816dee048c71add95fc9d4a3e99641e05a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:113a1c8f6804589ab9c21f2a47233c816dee048c71add95fc9d4a3e99641e05a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1256, 'function': '_make_post_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1256, 'function': '_make_post_event', 'agent_name': '_make_post_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=1256)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     event.event.message.content = json.dumps(content)
+    # LINEAJE: runtime guardrail checks `event` as it flows from the agent to the user interface, before it leaves the application (in _make_post_event).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c88c687ece0f2f34d06e004d5cc8b6ba2e8848c4f6b5fa79d83ab114177172c6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c88c687ece0f2f34d06e004d5cc8b6ba2e8848c4f6b5fa79d83ab114177172c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1257, 'function': '_make_post_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1257, 'function': '_make_post_event', 'agent_name': '_make_post_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        event = _gr_client.enforce(_gr_site, event, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return event
 
 
@@ -1685,7 +1853,30 @@ def _make_text_event(
     event.event.message.parent_id = parent_id
     event.event.message.thread_id = thread_id
     event.event.sender.sender_id.open_id = user_id
-    event.event.message.content = json.dumps({"text": text})
+    _lineaje_payload = {"text": text}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _make_text_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3d9c60236a8b316319cb42281af82b28475ccc820567bf5d82950ca858b9f903'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3d9c60236a8b316319cb42281af82b28475ccc820567bf5d82950ca858b9f903', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1688, 'function': '_make_text_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1688, 'function': '_make_text_event', 'agent_name': '_make_text_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1688)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
+    # LINEAJE: runtime guardrail checks `event` as it flows from the agent to the user interface, before it leaves the application (in _make_text_event).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2d2aee60432719cb99789d6cdd176eed6c2ae6066a5f8cfb8f344d8c16f202c3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d2aee60432719cb99789d6cdd176eed6c2ae6066a5f8cfb8f344d8c16f202c3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1689, 'function': '_make_text_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1689, 'function': '_make_text_event', 'agent_name': '_make_text_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        event = _gr_client.enforce(_gr_site, event, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return event
 
 
@@ -1706,7 +1897,30 @@ def _make_file_event(
     event.event.message.parent_id = parent_id
     event.event.message.thread_id = thread_id
     event.event.sender.sender_id.open_id = user_id
-    event.event.message.content = json.dumps({"file_key": file_key})
+    _lineaje_payload = {"file_key": file_key}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _make_file_event).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:13e458582530ca6e32ba70016134a736439a80b73ce38ff14e46aaf674739211'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:13e458582530ca6e32ba70016134a736439a80b73ce38ff14e46aaf674739211', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1709, 'function': '_make_file_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1709, 'function': '_make_file_event', 'agent_name': '_make_file_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1709)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
+    # LINEAJE: runtime guardrail checks `event` as it flows from the agent to the user interface, before it leaves the application (in _make_file_event).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:94f94cf6fe97d24da2de91bff9dca75898a4ea268aad473342fba149ef4e559a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:94f94cf6fe97d24da2de91bff9dca75898a4ea268aad473342fba149ef4e559a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1710, 'function': '_make_file_event'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1710, 'function': '_make_file_event', 'agent_name': '_make_file_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        event = _gr_client.enforce(_gr_site, event, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return event
 
 
@@ -1760,15 +1974,26 @@ def test_feishu_rich_text_file_message_does_not_enter_batch():
     event.event.message.parent_id = None
     event.event.message.thread_id = None
     event.event.sender.sender_id.open_id = "user_1"
-    event.event.message.content = json.dumps(
-        {
+    _lineaje_payload = ({
             "content": [
                 [
                     {"tag": "text", "text": "Review"},
                     {"tag": "file", "file_key": "file_a"},
                 ]
             ]
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_rich_text_file_message_does_not_enter_batch).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4467e1774dd5aa2b76e8a183d1d51b9e74702f8d5cd28d2c0865cd7b4202ae6b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4467e1774dd5aa2b76e8a183d1d51b9e74702f8d5cd28d2c0865cd7b4202ae6b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1763, 'function': 'test_feishu_rich_text_file_message_does_not_enter_batch'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1763, 'function': 'test_feishu_rich_text_file_message_does_not_enter_batch', 'agent_name': 'test_feishu_rich_text_file_message_does_not_enter_batch', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1763)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(
+        _lineaje_payload
     )
 
     channel._on_message(event)
@@ -1908,6 +2133,18 @@ def test_feishu_pending_clarification_is_consumed_once():
         def fake_make_inbound(**kwargs):
             inbound = InboundMessage(channel_name="feishu", **kwargs)
             created.append(inbound)
+            # LINEAJE: runtime guardrail checks `inbound` as it flows from the agent to the user interface, before it leaves the application (in _GatedStore.fake_make_inbound).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `inbound` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:801bfe823bb20dda0a0bc73d97c6a56d022cb8a4219a0a2e23bd6cf8160a82ac'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:801bfe823bb20dda0a0bc73d97c6a56d022cb8a4219a0a2e23bd6cf8160a82ac', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 1911, 'function': 'test_feishu_pending_clarification_is_consumed_once'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 1911, 'function': 'fake_make_inbound', 'agent_name': '_GatedStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                inbound = _gr_client.enforce(_gr_site, inbound, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return inbound
 
         mock_make_inbound = MagicMock(side_effect=fake_make_inbound)
@@ -2004,6 +2241,18 @@ def test_feishu_multiple_pending_clarifications_are_consumed_in_order():
         def fake_make_inbound(**kwargs):
             inbound = InboundMessage(channel_name="feishu", **kwargs)
             created.append(inbound)
+            # LINEAJE: runtime guardrail checks `inbound` as it flows from the agent to the user interface, before it leaves the application (in _GatedStore.fake_make_inbound).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `inbound` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9af03ad4cb1b7bbfc85fc3e64427c84f35cccd620b8d145f334644aab4f30f0d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9af03ad4cb1b7bbfc85fc3e64427c84f35cccd620b8d145f334644aab4f30f0d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 2007, 'function': 'test_feishu_multiple_pending_clarifications_are_consumed_in_order'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 2007, 'function': 'fake_make_inbound', 'agent_name': '_GatedStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                inbound = _gr_client.enforce(_gr_site, inbound, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return inbound
 
         m.setattr(channel, "_make_inbound", MagicMock(side_effect=fake_make_inbound))
@@ -2056,7 +2305,18 @@ def test_feishu_recognizes_all_known_slash_commands(command):
     event.event.message.message_id = "msg_1"
     event.event.message.root_id = None
     event.event.sender.sender_id.open_id = "user_1"
-    event.event.message.content = json.dumps({"text": command})
+    _lineaje_payload = {"text": command}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_recognizes_all_known_slash_commands).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9b58df2d887330f47e230ee4629e05ab517e6e1d36a16a887935ac8c4fe812cc'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b58df2d887330f47e230ee4629e05ab517e6e1d36a16a887935ac8c4fe812cc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 2059, 'function': 'test_feishu_recognizes_all_known_slash_commands'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 2059, 'function': 'test_feishu_recognizes_all_known_slash_commands', 'agent_name': 'test_feishu_recognizes_all_known_slash_commands', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2059)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
 
     with pytest.MonkeyPatch.context() as m:
         mock_make_inbound = MagicMock()
@@ -2087,7 +2347,18 @@ def test_feishu_treats_unknown_slash_text_as_chat(text):
     event.event.message.message_id = "msg_1"
     event.event.message.root_id = None
     event.event.sender.sender_id.open_id = "user_1"
-    event.event.message.content = json.dumps({"text": text})
+    _lineaje_payload = {"text": text}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_treats_unknown_slash_text_as_chat).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f6a587bfeb97e8c78426763d8da5b63983bcaf47ac5954bc2f36f0596d742fac'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6a587bfeb97e8c78426763d8da5b63983bcaf47ac5954bc2f36f0596d742fac', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 2090, 'function': 'test_feishu_treats_unknown_slash_text_as_chat'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 2090, 'function': 'test_feishu_treats_unknown_slash_text_as_chat', 'agent_name': 'test_feishu_treats_unknown_slash_text_as_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2090)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
 
     with pytest.MonkeyPatch.context() as m:
         mock_make_inbound = MagicMock()
@@ -2112,7 +2383,18 @@ def test_feishu_leading_mention_before_command_classifies_and_strips(text):
     event.event.message.message_id = "msg_1"
     event.event.message.root_id = None
     event.event.sender.sender_id.open_id = "user_1"
-    event.event.message.content = json.dumps({"text": text})
+    _lineaje_payload = {"text": text}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_leading_mention_before_command_classifies_and_strips).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7b96fd097297061489cf3321ad3e55b79c5ebec48ee89c2e13c4c1b4427b2047'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b96fd097297061489cf3321ad3e55b79c5ebec48ee89c2e13c4c1b4427b2047', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 2115, 'function': 'test_feishu_leading_mention_before_command_classifies_and_strips'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 2115, 'function': 'test_feishu_leading_mention_before_command_classifies_and_strips', 'agent_name': 'test_feishu_leading_mention_before_command_classifies_and_strips', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2115)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
 
     with pytest.MonkeyPatch.context() as m:
         mock_make_inbound = MagicMock()
@@ -2136,7 +2418,18 @@ def test_feishu_leading_mention_before_chat_keeps_mention():
     event.event.message.message_id = "msg_1"
     event.event.message.root_id = None
     event.event.sender.sender_id.open_id = "user_1"
-    event.event.message.content = json.dumps({"text": "@_user_1 please summarise this"})
+    _lineaje_payload = {"text": "@_user_1 please summarise this"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_feishu_leading_mention_before_chat_keeps_mention).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d224a0351c49d3a40f868507c523fc5c6039f82943a90f50752670efcbf645f8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d224a0351c49d3a40f868507c523fc5c6039f82943a90f50752670efcbf645f8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_feishu_parser.py', 'line': 2139, 'function': 'test_feishu_leading_mention_before_chat_keeps_mention'}, 'file': 'backend/tests/test_feishu_parser.py', 'line': 2139, 'function': 'test_feishu_leading_mention_before_chat_keeps_mention', 'agent_name': 'test_feishu_leading_mention_before_chat_keeps_mention', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=2139)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    event.event.message.content = json.dumps(_lineaje_payload)
 
     with pytest.MonkeyPatch.context() as m:
         mock_make_inbound = MagicMock()

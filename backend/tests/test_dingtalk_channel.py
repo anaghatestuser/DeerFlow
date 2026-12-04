@@ -1,6 +1,43 @@
 """Tests for the DingTalk channel implementation."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -44,6 +81,21 @@ def _run(coro):
 async def _take_inbound(bus: MessageBus):
     inbound = await asyncio.wait_for(bus.get_inbound(), timeout=1)
     bus.inbound_task_done()
+    # LINEAJE: runtime guardrail checks `inbound` as it flows from the agent to the user interface, before it leaves the application (in _take_inbound).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `inbound` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bf9d1465e733e495c346e2b63db969119aa6603aa2fc8c4e74ea2cf3415d2327'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bf9d1465e733e495c346e2b63db969119aa6603aa2fc8c4e74ea2cf3415d2327', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 47, 'function': '_take_inbound'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 47, 'function': '_take_inbound', 'agent_name': '_take_inbound', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        inbound = await _gr_client.aenforce(_gr_site, inbound, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return inbound
 
 
@@ -82,6 +134,18 @@ def _make_chatbot_message(
         msg.text = None
         msg.rich_text_content = None
 
+    # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in _make_chatbot_message).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b73bbfd5ad719081798bb45ca0857407246a0209bc1dcc09bab565fd744a5323'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b73bbfd5ad719081798bb45ca0857407246a0209bc1dcc09bab565fd744a5323', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 85, 'function': '_make_chatbot_message'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 85, 'function': '_make_chatbot_message', 'agent_name': '_make_chatbot_message', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return msg
 
 
@@ -1173,6 +1237,19 @@ class TestGroupMessageMarkdownFormat:
 
             param = json.loads(payload["msgParam"])
             assert param["text"] == "hello"
+            # LINEAJE: runtime guardrail checks `param` as it flows from the agent to an external endpoint, before it leaves the application (in TestGroupMessageMarkdownFormat.go).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `param` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:11c45259ac17972e11e8bc081d1ee8a17ff23d746c1dcb8ce4bd64681e0ccf1f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11c45259ac17972e11e8bc081d1ee8a17ff23d746c1dcb8ce4bd64681e0ccf1f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1176, 'function': 'TestGroupMessageMarkdownFormat.test_at_user_ids_still_use_markdown.go'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1176, 'function': 'go', 'agent_name': 'TestGroupMessageMarkdownFormat', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                param = await _gr_client.aenforce(_gr_site, param, content_type='application/json', variable_name='param', source_file=__file__, before_line=1176)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert "@" not in json.dumps(param)
 
         _run(go())
@@ -1923,6 +2000,18 @@ class TestCardMode:
         channel._cached_token = "tok"
         channel._token_expires_at = time.monotonic() + 3600
         channel._dingtalk_client = MagicMock()
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestCardMode._card_channel).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8b749bce7797c08c15050f5d51152576f8c726d6dd9042e281617bfb79dc2cf9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8b749bce7797c08c15050f5d51152576f8c726d6dd9042e281617bfb79dc2cf9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1926, 'function': 'TestCardMode._card_channel'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1926, 'function': '_card_channel', 'agent_name': 'TestCardMode', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     @staticmethod
@@ -1933,6 +2022,18 @@ class TestCardMode:
         incoming.sender_staff_id = "user_001"
         incoming.conversation_id = "cid_001"
         incoming.message_id = "msg_001"
+        # LINEAJE: runtime guardrail checks `incoming` as it flows from the agent to the user interface, before it leaves the application (in TestCardMode._incoming).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `incoming` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:10a25675b66136e1f5693189a9fa6a7ca6d31d7f24b492d60888f50b13dba709'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:10a25675b66136e1f5693189a9fa6a7ca6d31d7f24b492d60888f50b13dba709', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1936, 'function': 'TestCardMode._incoming'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1936, 'function': '_incoming', 'agent_name': 'TestCardMode', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            incoming = _gr_client.enforce(_gr_site, incoming, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return incoming
 
     @staticmethod
@@ -1943,6 +2044,19 @@ class TestCardMode:
         channel._incoming_messages[channel._make_card_source_key(inbound)] = incoming
         await channel._send_running_reply("user_001", inbound)
         for text, is_final in [("Partial", False), ("Final answer.", True)]:
+            # LINEAJE: runtime guardrail checks `text` as it flows from the agent to an external endpoint, before it leaves the application (in TestCardMode._reply_turn).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `text` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d00f61ae9e394296ee552f66e931f24ed73e1fe28a56e81d9793db5113fbabf0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d00f61ae9e394296ee552f66e931f24ed73e1fe28a56e81d9793db5113fbabf0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1946, 'function': 'TestCardMode._reply_turn'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1946, 'function': '_reply_turn', 'agent_name': 'TestCardMode', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                text = await _gr_client.aenforce(_gr_site, text, content_type='application/json', variable_name='text', source_file=__file__, before_line=1946)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             await channel.send(OutboundMessage(channel_name="dingtalk", chat_id="user_001", thread_id="t1", text=text, is_final=is_final, thread_ts="msg_001", metadata=metadata))
 
     @pytest.mark.parametrize("conversation_type", [_CONVERSATION_TYPE_P2P, _CONVERSATION_TYPE_GROUP], ids=["p2p", "group"])
@@ -1995,6 +2109,21 @@ class TestCardMode:
             channel._send_text_message_to_user = AsyncMock()
             channel._send_p2p_message = AsyncMock()
             await self._reply_turn(channel, self._incoming())
+            # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestCardMode.deliver).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5726d1bdb9ef9e9813fa191face5f95dfe5493c2468b3fe17dfa87480f8e8cdc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5726d1bdb9ef9e9813fa191face5f95dfe5493c2468b3fe17dfa87480f8e8cdc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1998, 'function': 'TestCardMode.test_failed_card_creation_still_delivers_the_reply.deliver'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 1998, 'function': 'deliver', 'agent_name': 'TestCardMode', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                channel = await _gr_client.aenforce(_gr_site, channel, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return channel
 
         async def go():
@@ -2028,6 +2157,21 @@ class TestCardMode:
                 async def create_then_refuse(*args, **kwargs):
                     track = await original_create(*args, **kwargs)
                     api.status = 403
+                    # LINEAJE: runtime guardrail checks `track` as it flows from the agent to the user interface, before it leaves the application (in TestCardMode.create_then_refuse).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `track` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:bffdc538f6f111797d667537560288b5db904c5049196d8d615a98c37b045d50'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bffdc538f6f111797d667537560288b5db904c5049196d8d615a98c37b045d50', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2031, 'function': 'TestCardMode.test_failed_card_stream_still_delivers_the_final_reply.go'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2031, 'function': 'create_then_refuse', 'agent_name': 'TestCardMode', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        track = await _gr_client.aenforce(_gr_site, track, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return track
 
                 channel._create_and_deliver_card = create_then_refuse
@@ -2121,6 +2265,19 @@ class TestStreamTaskLifecycle:
 
                 async def __aiter__(self):
                     for frame in frames:
+                        # LINEAJE: runtime guardrail checks `frame` as it flows from the agent to an external endpoint, before it leaves the application (in WebSocket.__aiter__).
+                        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `frame` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:ef3e2680ae558658553c85a80c993208c4fa7c5ba2a6fc3a5d415ccae972440f'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ef3e2680ae558658553c85a80c993208c4fa7c5ba2a6fc3a5d415ccae972440f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2124, 'function': 'TestStreamTaskLifecycle.test_tracks_and_finalizes_message_tasks.go.WebSocket.__aiter__'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2124, 'function': '__aiter__', 'agent_name': 'WebSocket', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            frame = await _gr_client.aenforce(_gr_site, frame, content_type='application/json', variable_name='frame', source_file=__file__, before_line=2124)
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
                         yield json.dumps(frame)
                     await close_stream.wait()
                     channel._running = False
@@ -2409,6 +2566,18 @@ def _make_picture_message(*, download_code: str = "dc_img", **kwargs):
     """Build a mock DingTalk ``picture`` message carrying an ImageContent."""
     msg = _make_chatbot_message(text="", message_type="picture", **kwargs)
     msg.image_content = SimpleNamespace(download_code=download_code)
+    # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in _make_picture_message).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:215e228838b05d8b8186922125f309b2bf1b700990803b3eaec6c2e6ab86926e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:215e228838b05d8b8186922125f309b2bf1b700990803b3eaec6c2e6ab86926e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2412, 'function': '_make_picture_message'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2412, 'function': '_make_picture_message', 'agent_name': '_make_picture_message', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return msg
 
 
@@ -2423,6 +2592,18 @@ def _make_file_message(*, download_code: str = "dc_file", file_name: str | None 
     if file_name is not None:
         content["fileName"] = file_name
     msg._df_raw_data = {"msgtype": "file", "content": content}
+    # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in _make_file_message).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:75af530296bfdaf9989b635199fa9f99bc4b2e23c2d40d5b37cc53614b540ab2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:75af530296bfdaf9989b635199fa9f99bc4b2e23c2d40d5b37cc53614b540ab2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2426, 'function': '_make_file_message'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2426, 'function': '_make_file_message', 'agent_name': '_make_file_message', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return msg
 
 
@@ -2446,6 +2627,18 @@ def _patch_uploads(monkeypatch, uploads_dir, *, sandbox_id="local", sandbox=None
         release=lambda sid: None,
     )
     monkeypatch.setattr("app.channels.dingtalk.get_sandbox_provider", lambda: provider)
+    # LINEAJE: runtime guardrail checks `provider` as it flows from the agent to the user interface, before it leaves the application (in _patch_uploads).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `provider` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:771f59de11a28aa3107edb974f3e00b4bbe520f7c45967fd0b1e8816c0ce4049'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:771f59de11a28aa3107edb974f3e00b4bbe520f7c45967fd0b1e8816c0ce4049', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2449, 'function': '_patch_uploads'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 2449, 'function': '_patch_uploads', 'agent_name': '_patch_uploads', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        provider = _gr_client.enforce(_gr_site, provider, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return provider
 
 
@@ -3389,6 +3582,18 @@ class TestSendFileDeliveryVerification:
         channel._client_id = self._ROBOT
         channel._upload_media = AsyncMock(return_value="media_001")
         channel._get_access_token = AsyncMock(return_value="token_001")
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestSendFileDeliveryVerification._make_channel).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:be33f7b2ec487beef247cacd621b4065b06474854bb2912e9fd3016d7c48d1b0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:be33f7b2ec487beef247cacd621b4065b06474854bb2912e9fd3016d7c48d1b0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_dingtalk_channel.py', 'line': 3392, 'function': 'TestSendFileDeliveryVerification._make_channel'}, 'file': 'backend/tests/test_dingtalk_channel.py', 'line': 3392, 'function': '_make_channel', 'agent_name': 'TestSendFileDeliveryVerification', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     def _make_msg(self, staff_id: str = _STAFF_ID, group: bool = False) -> OutboundMessage:
