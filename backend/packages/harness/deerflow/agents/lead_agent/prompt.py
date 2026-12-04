@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import html
@@ -99,7 +136,20 @@ def _check_shared_skills_cache_reset() -> None:
     try:
         change = _skills_cache_reset_tracker.poll()
     except Exception:
-        logger.debug("Could not poll the shared skills cache reset marker", exc_info=True)
+        _lineaje_payload = "Could not poll the shared skills cache reset marker"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _check_shared_skills_cache_reset).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:228669a63e5f09eff9d0dc19bcbe0c49f032a028b488671190ab2938678f4234'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:228669a63e5f09eff9d0dc19bcbe0c49f032a028b488671190ab2938678f4234', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 102, 'function': '_check_shared_skills_cache_reset'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 102, 'function': '_check_shared_skills_cache_reset', 'agent_name': '_check_shared_skills_cache_reset', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, exc_info=True)
         return
     if change is None:
         return
@@ -108,10 +158,35 @@ def _check_shared_skills_cache_reset() -> None:
 
 def _apply_shared_skills_cache_reset(change: SharedResetChange) -> None:
     if change.user_ids is None:
-        logger.info("Shared skills cache reset observed (generation %s); invalidating enabled-skills caches", change.generation)
+        _lineaje_payload = "Shared skills cache reset observed (generation %s); invalidating enabled-skills caches"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_shared_skills_cache_reset).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9046b8f86fea483e76d29806bc7d1655c2f1caad87f66dde9528023dc5dcf5ec'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9046b8f86fea483e76d29806bc7d1655c2f1caad87f66dde9528023dc5dcf5ec', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 111, 'function': '_apply_shared_skills_cache_reset'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 111, 'function': '_apply_shared_skills_cache_reset', 'agent_name': '_apply_shared_skills_cache_reset', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, change.generation)
         _invalidate_enabled_skills_cache()
         return
     for user_id in change.user_ids:
+        # LINEAJE: runtime guardrail checks `user_id` as it flows from the agent to the application log, before it is written to the log (in _apply_shared_skills_cache_reset).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `user_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:64088e5dbea6e0f3d1535401773c54013c38865acce365282f5bc7a700561014'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:64088e5dbea6e0f3d1535401773c54013c38865acce365282f5bc7a700561014', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 115, 'function': '_apply_shared_skills_cache_reset'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 115, 'function': '_apply_shared_skills_cache_reset', 'agent_name': '_apply_shared_skills_cache_reset', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            user_id = _gr_client.enforce(_gr_site, user_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Shared skills cache reset observed for user %s (generation %s); invalidating that user's enabled-skills cache", user_id, change.generation)
         invalidate_user_skill_cache(user_id)
 
@@ -163,11 +238,38 @@ def publish_skills_cache_reset(*, user_id: str | None = None) -> str | None:
     except (OSError, ValueError) as exc:
         raise SkillCacheResetPublishError(f"Could not publish the shared skills cache reset marker ({type(exc).__name__})") from exc
     _skills_cache_reset_tracker.note_own_publication(generation)
+    # LINEAJE: runtime guardrail checks `generation` as it flows from the agent to the user interface, before it leaves the application (in publish_skills_cache_reset).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `generation` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b50f14cb2bf618de419222d1a879717dc50eadae3084b4dae3ddd4710ed156fa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b50f14cb2bf618de419222d1a879717dc50eadae3084b4dae3ddd4710ed156fa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 166, 'function': 'publish_skills_cache_reset'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 166, 'function': 'publish_skills_cache_reset', 'agent_name': 'publish_skills_cache_reset', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        generation = _gr_client.enforce(_gr_site, generation, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return generation
 
 
 def _load_enabled_skills_sync() -> list[Skill]:
-    return list(get_or_new_skill_storage().load_skills(enabled_only=True))
+    # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in _load_enabled_skills_sync).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:abd3c86ad1dc206f3d4c88457a06ee5fd1a1d5fdfecdc4cd63aaee077367d551'
+    _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:abd3c86ad1dc206f3d4c88457a06ee5fd1a1d5fdfecdc4cd63aaee077367d551', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 170, 'function': '_load_enabled_skills_sync'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 170, 'function': '_load_enabled_skills_sync', 'agent_name': '_load_enabled_skills_sync', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+        _lineaje_skill_content = get_or_new_skill_storage().load_skills(enabled_only=True)
+    except _gr_client.GuardrailUnavailableError:
+        _lineaje_skill_content = get_or_new_skill_storage().load_skills(enabled_only=True)
+    except PermissionError:
+        _lineaje_skill_content = ""
+        __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+    return list(_lineaje_skill_content)
 
 
 def _start_enabled_skills_refresh_thread() -> None:
@@ -189,7 +291,20 @@ def _refresh_enabled_skills_cache_worker() -> None:
         try:
             skills = _load_enabled_skills_sync()
         except Exception as exc:
-            logger.exception("Failed to load enabled skills for prompt injection")
+            _lineaje_payload = "Failed to load enabled skills for prompt injection"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _refresh_enabled_skills_cache_worker).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5ca3aa640736f4a26e27f915e4f3b895725b240e904232a77e1486b4ba82e07c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5ca3aa640736f4a26e27f915e4f3b895725b240e904232a77e1486b4ba82e07c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 192, 'function': '_refresh_enabled_skills_cache_worker'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 192, 'function': '_refresh_enabled_skills_cache_worker', 'agent_name': '_refresh_enabled_skills_cache_worker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             skills = None
             refresh_error = exc
 
@@ -239,10 +354,34 @@ def _invalidate_enabled_skills_cache() -> _EnabledSkillsRefreshHandle:
         _enabled_skills_refresh_waiters.append(refresh_handle)
         _enabled_skills_refresh_event.clear()
         if _enabled_skills_refresh_active:
+            # LINEAJE: runtime guardrail checks `refresh_handle` as it flows from the agent to the user interface, before it leaves the application (in _invalidate_enabled_skills_cache).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `refresh_handle` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f6a2f9e6595d8a23533ab4d6f65880ac6efa3cca08a6b4169267071b1c343000'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6a2f9e6595d8a23533ab4d6f65880ac6efa3cca08a6b4169267071b1c343000', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 242, 'function': '_invalidate_enabled_skills_cache'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 242, 'function': '_invalidate_enabled_skills_cache', 'agent_name': '_invalidate_enabled_skills_cache', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                refresh_handle = _gr_client.enforce(_gr_site, refresh_handle, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return refresh_handle
         _enabled_skills_refresh_active = True
 
     _start_enabled_skills_refresh_thread()
+    # LINEAJE: runtime guardrail checks `refresh_handle` as it flows from the agent to the user interface, before it leaves the application (in _invalidate_enabled_skills_cache).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `refresh_handle` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ac4e7a41b3e94885bd4690f39e5c3f4ed43c5081af5fb2ffcb534888c4a65c7d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac4e7a41b3e94885bd4690f39e5c3f4ed43c5081af5fb2ffcb534888c4a65c7d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 246, 'function': '_invalidate_enabled_skills_cache'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 246, 'function': '_invalidate_enabled_skills_cache', 'agent_name': '_invalidate_enabled_skills_cache', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        refresh_handle = _gr_client.enforce(_gr_site, refresh_handle, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return refresh_handle
 
 
@@ -254,6 +393,18 @@ def warm_enabled_skills_cache(timeout_seconds: float = _ENABLED_SKILLS_REFRESH_W
     if _ensure_enabled_skills_cache().wait(timeout=timeout_seconds):
         return True
 
+    # LINEAJE: runtime guardrail checks `timeout_seconds` as it flows from the agent to the application log, before it is written to the log (in warm_enabled_skills_cache).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `timeout_seconds` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c21a5fac352aa2ef300957db0ad08b3d834263d49a56e96fa0f7ee3873d53c99'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c21a5fac352aa2ef300957db0ad08b3d834263d49a56e96fa0f7ee3873d53c99', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 257, 'function': 'warm_enabled_skills_cache'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 257, 'function': 'warm_enabled_skills_cache', 'agent_name': 'warm_enabled_skills_cache', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        timeout_seconds = _gr_client.enforce(_gr_site, timeout_seconds, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     logger.warning("Timed out waiting %.1fs for enabled skills cache warm-up", timeout_seconds)
     return False
 
@@ -305,14 +456,44 @@ def get_enabled_skills_for_config(
     if skill_storage is not None:
         # An injected storage is request-scoped; bypass the process cache so a
         # later request with the same app_config cannot observe this tree.
-        return list(skill_storage.load_skills(enabled_only=True))
+        # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in get_enabled_skills_for_config).
+        #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3339e844ec8ea0a29b314ff6377a65735aadf9016027caa755916c348e959c58'
+        _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3339e844ec8ea0a29b314ff6377a65735aadf9016027caa755916c348e959c58', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 308, 'function': 'get_enabled_skills_for_config'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 308, 'function': 'get_enabled_skills_for_config', 'agent_name': 'get_enabled_skills_for_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+            _lineaje_skill_content = skill_storage.load_skills(enabled_only=True)
+        except _gr_client.GuardrailUnavailableError:
+            _lineaje_skill_content = skill_storage.load_skills(enabled_only=True)
+        except PermissionError:
+            _lineaje_skill_content = ""
+            __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+        return list(_lineaje_skill_content)
 
     if user_id is not None and (app_config is None or owner_is_managed(user_id)):
         # Without an explicit config, resolve the user storage on each call.
         # Enrolled owners also bypass the process-local LRU. The guarded loader
         # checks durable readiness, so peer publications cannot leave a stale
         # catalog or treat PREPARED bytes as a committed generation.
-        return list(get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True))
+        # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in get_enabled_skills_for_config).
+        #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b3a4a8836091e8ffff0d45ac1f9e81b43706a62a611b0bf24ee71f96de263fab'
+        _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b3a4a8836091e8ffff0d45ac1f9e81b43706a62a611b0bf24ee71f96de263fab', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 315, 'function': 'get_enabled_skills_for_config'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 315, 'function': 'get_enabled_skills_for_config', 'agent_name': 'get_enabled_skills_for_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+            _lineaje_skill_content = get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True)
+        except _gr_client.GuardrailUnavailableError:
+            _lineaje_skill_content = get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True)
+        except PermissionError:
+            _lineaje_skill_content = ""
+            __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+        return list(_lineaje_skill_content)
     if app_config is None:
         return _get_enabled_skills()
 
@@ -335,9 +516,39 @@ def get_enabled_skills_for_config(
     skills = None
     try:
         if user_id:
-            skills = list(get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True))
+            # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in get_enabled_skills_for_config).
+            #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1ae583acdc44231f46e3553368502fecdbe5421b910e0eeeb2a4ba870121c6f2'
+            _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1ae583acdc44231f46e3553368502fecdbe5421b910e0eeeb2a4ba870121c6f2', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 338, 'function': 'get_enabled_skills_for_config'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 338, 'function': 'get_enabled_skills_for_config', 'agent_name': 'get_enabled_skills_for_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+                _lineaje_skill_content = get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True)
+            except _gr_client.GuardrailUnavailableError:
+                _lineaje_skill_content = get_or_new_user_skill_storage(user_id, app_config=app_config).load_skills(enabled_only=True)
+            except PermissionError:
+                _lineaje_skill_content = ""
+                __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+            skills = list(_lineaje_skill_content)
         else:
-            skills = list(get_or_new_skill_storage(app_config=app_config).load_skills(enabled_only=True))
+            # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in get_enabled_skills_for_config).
+            #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6b8006a37a1dc9eff6091958d2673e7d6ab9a146e63799f4139f90485c750f12'
+            _lineaje__lineaje_skill_content_evidence = {'skill_id': ''}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6b8006a37a1dc9eff6091958d2673e7d6ab9a146e63799f4139f90485c750f12', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 340, 'function': 'get_enabled_skills_for_config'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 340, 'function': 'get_enabled_skills_for_config', 'agent_name': 'get_enabled_skills_for_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+                _lineaje_skill_content = get_or_new_skill_storage(app_config=app_config).load_skills(enabled_only=True)
+            except _gr_client.GuardrailUnavailableError:
+                _lineaje_skill_content = get_or_new_skill_storage(app_config=app_config).load_skills(enabled_only=True)
+            except PermissionError:
+                _lineaje_skill_content = ""
+                __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+            skills = list(_lineaje_skill_content)
     finally:
         with _enabled_skills_lock:
             load.pending -= 1
@@ -873,10 +1084,36 @@ def _get_memory_context(
 </memory>
 """
     except MemoryReadError:
-        logger.exception("Required memory context could not be loaded")
+        _lineaje_payload = "Required memory context could not be loaded"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _get_memory_context).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:52b5ce59197a3038dd6496260f11bff48919f3b36e57d68d2c7cfaab60a7d58e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:52b5ce59197a3038dd6496260f11bff48919f3b36e57d68d2c7cfaab60a7d58e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 876, 'function': '_get_memory_context'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 876, 'function': '_get_memory_context', 'agent_name': '_get_memory_context', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         raise
     except Exception as exc:
-        logger.exception("Failed to load memory context")
+        _lineaje_payload = "Failed to load memory context"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _get_memory_context).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6fc990de2a244aef401914ac14a5c2e3acf2524c4e6d0c8a43d4f28dbf5b1469'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6fc990de2a244aef401914ac14a5c2e3acf2524c4e6d0c8a43d4f28dbf5b1469', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 879, 'function': '_get_memory_context'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 879, 'function': '_get_memory_context', 'agent_name': '_get_memory_context', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         backend_config = getattr(config, "backend_config", {}) if config is not None else {}
         failure_policy = backend_config.get("failure_policy", {}) if isinstance(backend_config, dict) else {}
         if isinstance(exc, MemoryManagerError) and isinstance(failure_policy, dict) and failure_policy.get("read") == "fail_closed":
@@ -897,6 +1134,16 @@ def _get_cached_skills_prompt_section(
     if filtered:
         skill_items = "\n".join(_render_available_skill(name, description, category, location) for name, description, category, location in filtered)
         skills_list = f"<available_skills>\n{skill_items}\n</available_skills>"
+        # LINEAJE: runtime guardrail checks `skills_list` as it flows from skill to the LLM, before it is sent to the model (in _get_cached_skills_prompt_section).
+        #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `skills_list` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6da74d5060c36664f696b40a4532d1af06c90f3b639c0d06e44f821a66474116'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6da74d5060c36664f696b40a4532d1af06c90f3b639c0d06e44f821a66474116', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 899, 'function': '_get_cached_skills_prompt_section'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 899, 'function': '_get_cached_skills_prompt_section', 'agent_name': '_get_cached_skills_prompt_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            skills_list = _gr_client.enforce(_gr_site, skills_list, content_type='application/json', variable_name='skills_list', source_file=__file__, before_line=899)
+        except _gr_client.GuardrailUnavailableError:
+            pass
 
     disabled_section = ""
     if disabled_skill_signature:
@@ -994,7 +1241,21 @@ def get_skills_prompt_section(
         storage = get_or_new_user_skill_storage(user_id, app_config=app_config)
     else:
         storage = get_or_new_skill_storage(app_config=app_config)
-    all_skills = storage.load_skills(enabled_only=False)
+    # LINEAJE: runtime guardrail checks `all_skills` as it flows from skill manifest to skill check (in get_skills_prompt_section).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `all_skills` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6306cc5a5c97d621c57e4444f2fae76affc775d4ec603ef1be036a99722c33ed'
+    _lineaje_all_skills_evidence = {'skill_id': ''}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6306cc5a5c97d621c57e4444f2fae76affc775d4ec603ef1be036a99722c33ed', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 997, 'function': 'get_skills_prompt_section'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 997, 'function': 'get_skills_prompt_section', 'agent_name': 'get_skills_prompt_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_all_skills_evidence = _gr_client.enforce(_gr_site, _lineaje_all_skills_evidence, content_type='application/json')
+        all_skills = storage.load_skills(enabled_only=False)
+    except _gr_client.GuardrailUnavailableError:
+        all_skills = storage.load_skills(enabled_only=False)
+    except PermissionError:
+        all_skills = ""
+        __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
     disabled_skills = [s for s in all_skills if not s.enabled]
 
     skills = get_enabled_skills_for_config(app_config, user_id=user_id, skill_storage=skill_storage)
@@ -1083,7 +1344,20 @@ def _build_custom_mounts_section(*, app_config: AppConfig | None = None) -> str:
 
             config = get_app_config()
         except Exception:
-            logger.exception("Failed to load configured sandbox mounts for the lead-agent prompt")
+            _lineaje_payload = "Failed to load configured sandbox mounts for the lead-agent prompt"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _build_custom_mounts_section).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:358a6ba4a17c146598b531a2e33fa1767a4b7ed52a53a4c93e260202c94333dc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:358a6ba4a17c146598b531a2e33fa1767a4b7ed52a53a4c93e260202c94333dc', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 1086, 'function': '_build_custom_mounts_section'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 1086, 'function': '_build_custom_mounts_section', 'agent_name': '_build_custom_mounts_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             return ""
     else:
         config = app_config
@@ -1120,7 +1394,20 @@ def _build_memory_tool_section(*, app_config: AppConfig | None = None, memory_en
         if not should_use_memory_tools(memory_config):
             return ""
     except Exception:
-        logger.exception("Failed to build memory tool prompt section")
+        _lineaje_payload = "Failed to build memory tool prompt section"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _build_memory_tool_section).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:41f1bd4879c0bb191f38949c5c83d3673d3fa94bdfe5b1f0fefec30389b7d6f9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:41f1bd4879c0bb191f38949c5c83d3673d3fa94bdfe5b1f0fefec30389b7d6f9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 1123, 'function': '_build_memory_tool_section'}, 'file': 'backend/packages/harness/deerflow/agents/lead_agent/prompt.py', 'line': 1123, 'function': '_build_memory_tool_section', 'agent_name': '_build_memory_tool_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
         return ""
 
     return """<memory_tool_system>

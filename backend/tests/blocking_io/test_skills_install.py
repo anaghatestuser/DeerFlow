@@ -22,6 +22,43 @@ rather than inheriting the host-scoped one.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import zipfile
@@ -70,6 +107,23 @@ async def test_install_skill_archive_does_not_block_event_loop(tmp_path: Path, m
     # the install pipeline itself on the loop.
     storage = await asyncio.to_thread(LocalSkillStorage, host_path=str(tmp_path / "skills"))
 
+    # LINEAJE: runtime guardrail checks `archive` as it flows from skill manifest to skill check (in test_install_skill_archive_does_not_block_event_loop).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `archive` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:aade05b5bccaf437bf4bba6b64a8611e71b1293121871a057e7d62b239041437'
+    _lineaje_archive_evidence = {'archive': archive, 'skill_id': str(archive)}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aade05b5bccaf437bf4bba6b64a8611e71b1293121871a057e7d62b239041437', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/tests/blocking_io/test_skills_install.py', 'line': 73, 'function': 'test_install_skill_archive_does_not_block_event_loop'}, 'file': 'backend/tests/blocking_io/test_skills_install.py', 'line': 73, 'function': 'test_install_skill_archive_does_not_block_event_loop', 'agent_name': 'test_install_skill_archive_does_not_block_event_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_archive_evidence = await _gr_client.aenforce(_gr_site, _lineaje_archive_evidence, content_type='application/json')
+        archive = _lineaje_archive_evidence.get('archive', archive) if isinstance(_lineaje_archive_evidence, dict) else archive
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
     result = await storage.ainstall_skill_from_archive(archive)
 
     assert result["success"] is True
@@ -105,6 +159,23 @@ async def test_user_scoped_install_skill_archive_does_not_block_event_loop(tmp_p
     # work on the loop is the install pipeline itself.
     storage = await asyncio.to_thread(UserScopedSkillStorage, "anchoruser", host_path=str(tmp_path / "skills"))
 
+    # LINEAJE: runtime guardrail checks `archive` as it flows from skill manifest to skill check (in test_user_scoped_install_skill_archive_does_not_block_event_loop).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `archive` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5723529c9832a026938a9f71b9e50ec0cbd9fc7d079e1bfface76dac4d24f034'
+    _lineaje_archive_evidence = {'archive': archive, 'skill_id': str(archive)}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5723529c9832a026938a9f71b9e50ec0cbd9fc7d079e1bfface76dac4d24f034', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/tests/blocking_io/test_skills_install.py', 'line': 108, 'function': 'test_user_scoped_install_skill_archive_does_not_block_event_loop'}, 'file': 'backend/tests/blocking_io/test_skills_install.py', 'line': 108, 'function': 'test_user_scoped_install_skill_archive_does_not_block_event_loop', 'agent_name': 'test_user_scoped_install_skill_archive_does_not_block_event_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_archive_evidence = await _gr_client.aenforce(_gr_site, _lineaje_archive_evidence, content_type='application/json')
+        archive = _lineaje_archive_evidence.get('archive', archive) if isinstance(_lineaje_archive_evidence, dict) else archive
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
     result = await storage.ainstall_skill_from_archive(archive)
 
     assert result["success"] is True
