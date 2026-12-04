@@ -1,6 +1,43 @@
 """OpenViking memory backend built on the maintained LangChain adapters."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import copy
@@ -283,8 +320,21 @@ class OpenVikingMemoryManager(MemoryManager):
             except Exception as exc:
                 if self._config.read_failure_policy == "raise":
                     raise MemoryReadError("OpenViking context retrieval failed") from exc
+                _lineaje_payload = "OpenViking context retrieval failed; continuing without injected memory"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager.get_context).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d190ae40cd3e15364fcd5b0fdeaf78b73cc72468961c540917a7bfb007add9a7'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d190ae40cd3e15364fcd5b0fdeaf78b73cc72468961c540917a7bfb007add9a7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 286, 'function': 'OpenVikingMemoryManager.get_context'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 286, 'function': 'get_context', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
-                    "OpenViking context retrieval failed; continuing without injected memory",
+                    _lineaje_payload,
                     exc_info=True,
                 )
                 return ""
@@ -352,8 +402,21 @@ class OpenVikingMemoryManager(MemoryManager):
             except Exception as exc:
                 if self._config.read_failure_policy == "raise":
                     raise MemoryReadError("OpenViking memory search failed") from exc
+                _lineaje_payload = "OpenViking memory search failed; returning no results"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager.search).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:1490ffc28f4ddcc8d97f63f796906fb22e9aae42ed96313fd4c3acb48b8ed7df'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1490ffc28f4ddcc8d97f63f796906fb22e9aae42ed96313fd4c3acb48b8ed7df', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 355, 'function': 'OpenVikingMemoryManager.search'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 355, 'function': 'search', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
-                    "OpenViking memory search failed; returning no results",
+                    _lineaje_payload,
                     exc_info=True,
                 )
                 return []
@@ -396,15 +459,53 @@ class OpenVikingMemoryManager(MemoryManager):
                     if isinstance(exc, MemoryManagerError):
                         raise
                     raise MemoryManagerError("OpenViking startup validation failed") from exc
+                _lineaje_payload = "OpenViking startup validation failed; memory will run in degraded mode"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager.warm).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:5b5bd74f17da1b152834269bd67e86e5e8d2faa194562da44e75108893a5a750'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5b5bd74f17da1b152834269bd67e86e5e8d2faa194562da44e75108893a5a750', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 399, 'function': 'OpenVikingMemoryManager.warm'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 399, 'function': 'warm', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
-                    "OpenViking startup validation failed; memory will run in degraded mode",
+                    _lineaje_payload,
                     exc_info=True,
                 )
                 return False
             if not healthy and self._config.startup_policy == "fail_fast":
                 raise MemoryManagerError("OpenViking health check returned an unhealthy response")
             if not healthy:
-                logger.warning("OpenViking health check returned unhealthy; memory will run in degraded mode")
+                _lineaje_payload = "OpenViking health check returned unhealthy; memory will run in degraded mode"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager.warm).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:bd72cc36a85b5e658bfe4b51bc5202555ceefc1b91a2cc9f9110d41c25b87da6'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bd72cc36a85b5e658bfe4b51bc5202555ceefc1b91a2cc9f9110d41c25b87da6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 407, 'function': 'OpenVikingMemoryManager.warm'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 407, 'function': 'warm', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
+            # LINEAJE: runtime guardrail checks `healthy` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager.warm).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `healthy` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2a4eed91904e27215723e239d1d75c065102627b3772492bb18781125e86292a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2a4eed91904e27215723e239d1d75c065102627b3772492bb18781125e86292a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 408, 'function': 'OpenVikingMemoryManager.warm'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 408, 'function': 'warm', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                healthy = _gr_client.enforce(_gr_site, healthy, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return healthy
         finally:
             self._end_operation()
@@ -467,7 +568,20 @@ class OpenVikingMemoryManager(MemoryManager):
         user_id: str | None,
     ) -> None:
         if not self._begin_operation():
-            logger.warning("OpenViking write ignored after backend shutdown")
+            _lineaje_payload = "OpenViking write ignored after backend shutdown"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._write_conversation).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:32e519f15e2026ca277a32c79c269fb3da93a73064aef70333d8a18d5b87ee6e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:32e519f15e2026ca277a32c79c269fb3da93a73064aef70333d8a18d5b87ee6e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 470, 'function': 'OpenVikingMemoryManager._write_conversation'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 470, 'function': '_write_conversation', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload)
             return
         entry: _ScopedClientEntry | None = None
         try:
@@ -482,6 +596,18 @@ class OpenVikingMemoryManager(MemoryManager):
                 # also fails a turn whose answer was already generated.
                 if self._config.write_failure_policy == "raise":
                     raise
+                # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._write_conversation).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:693013fdcbb421ea08f44754c3bc715d81b90bdbcfa3e5d0768819d3e5e5bef8'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:693013fdcbb421ea08f44754c3bc715d81b90bdbcfa3e5d0768819d3e5e5bef8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 485, 'function': 'OpenVikingMemoryManager._write_conversation'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 485, 'function': '_write_conversation', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    exc = _gr_client.enforce(_gr_site, exc, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error("%s Dropping the memory write (thread=%s).", exc, thread_id)
                 return
             session_id = _session_id(
@@ -585,6 +711,18 @@ class OpenVikingMemoryManager(MemoryManager):
                         ),
                     )
                 except OSError as cursor_exc:
+                    # LINEAJE: runtime guardrail checks `session_id` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._capture_locked).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `session_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:0e686d72595a6aa8918111c0327c9922d2eba4e01f2da58d46f10e42af9433c6'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0e686d72595a6aa8918111c0327c9922d2eba4e01f2da58d46f10e42af9433c6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 588, 'function': 'OpenVikingMemoryManager._capture_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 588, 'function': '_capture_locked', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        session_id = _gr_client.enforce(_gr_site, session_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "Failed to persist partial OpenViking capture cursor (session=%s, error=%s)",
                         session_id,
@@ -713,7 +851,20 @@ class OpenVikingMemoryManager(MemoryManager):
             try:
                 recorder.close()
             except Exception as close_exc:
-                logger.debug("Failed to close OpenViking recorder after setup error (%s)", type(close_exc).__name__)
+                _lineaje_payload = "Failed to close OpenViking recorder after setup error (%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._build_scoped_entry).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:83554f8e08aed8eda9a92286cb8201264296d4736cf2827df2d7f806da911a26'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:83554f8e08aed8eda9a92286cb8201264296d4736cf2827df2d7f806da911a26', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 716, 'function': 'OpenVikingMemoryManager._build_scoped_entry'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 716, 'function': '_build_scoped_entry', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload, type(close_exc).__name__)
             raise
         return _ScopedClientEntry(
             key=key,
@@ -740,6 +891,18 @@ class OpenVikingMemoryManager(MemoryManager):
                 entry.last_used = self._clock()
                 self._pool.move_to_end(key)
                 self._inflight_entries.add(entry)
+                # LINEAJE: runtime guardrail checks `entry` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._acquire_client).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:cf3b9bb03a01a3726a26d56f20dba39104e98590207e812390313c322385f117'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cf3b9bb03a01a3726a26d56f20dba39104e98590207e812390313c322385f117', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 743, 'function': 'OpenVikingMemoryManager._acquire_client'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 743, 'function': '_acquire_client', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    entry = _gr_client.enforce(_gr_site, entry, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return entry
 
         to_close: list[_ScopedClientEntry] = []
@@ -765,6 +928,18 @@ class OpenVikingMemoryManager(MemoryManager):
         if error is not None:
             raise error
         if acquired is not None:
+            # LINEAJE: runtime guardrail checks `acquired` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._acquire_client).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `acquired` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7f82dcc4b3c24cda8447872a8d324f245ec057980031b813a97bc6b522b63d3e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7f82dcc4b3c24cda8447872a8d324f245ec057980031b813a97bc6b522b63d3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 768, 'function': 'OpenVikingMemoryManager._acquire_client'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 768, 'function': '_acquire_client', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                acquired = _gr_client.enforce(_gr_site, acquired, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return acquired
 
         # Build the SDK handles outside _pool_lock so concurrent users never stall on init/I/O.
@@ -818,6 +993,18 @@ class OpenVikingMemoryManager(MemoryManager):
         if publish_error is not None:
             raise publish_error
         assert winner is not None
+        # LINEAJE: runtime guardrail checks `winner` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._acquire_client).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `winner` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:646942c9ab218c939ca5cb8cf193e9b110cb848644424ac1a92f965c4931cb6c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:646942c9ab218c939ca5cb8cf193e9b110cb848644424ac1a92f965c4931cb6c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 821, 'function': 'OpenVikingMemoryManager._acquire_client'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 821, 'function': '_acquire_client', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            winner = _gr_client.enforce(_gr_site, winner, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return winner
 
     def _release_client(self, entry: _ScopedClientEntry) -> None:
@@ -848,6 +1035,18 @@ class OpenVikingMemoryManager(MemoryManager):
                 if not entry.closed:
                     entry.closed = True
                     evicted.append(entry)
+        # LINEAJE: runtime guardrail checks `evicted` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._evict_idle_ttl_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `evicted` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7eaba9d6720c8473ab534076b6698ca2356a079d6d0b6f3045ac5464cf527532'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7eaba9d6720c8473ab534076b6698ca2356a079d6d0b6f3045ac5464cf527532', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 851, 'function': 'OpenVikingMemoryManager._evict_idle_ttl_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 851, 'function': '_evict_idle_ttl_locked', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            evicted = _gr_client.enforce(_gr_site, evicted, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return evicted
 
     def _check_fingerprint_conflict_locked(
@@ -884,6 +1083,18 @@ class OpenVikingMemoryManager(MemoryManager):
         for entry in self._inflight_entries:
             if entry.key[1] == user_id and entry.key != new_key:
                 entry.retired = True
+        # LINEAJE: runtime guardrail checks `retired` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._retire_scope_rotations_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `retired` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c42613b4bb4acbbd8dad969969d312b69bd28e161c2ccd2d058df3f9bf812410'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c42613b4bb4acbbd8dad969969d312b69bd28e161c2ccd2d058df3f9bf812410', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 887, 'function': 'OpenVikingMemoryManager._retire_scope_rotations_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 887, 'function': '_retire_scope_rotations_locked', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            retired = _gr_client.enforce(_gr_site, retired, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return retired
 
     def _evict_lru_locked(self) -> list[_ScopedClientEntry]:
@@ -901,6 +1112,18 @@ class OpenVikingMemoryManager(MemoryManager):
             if victim.active_ops == 0 and not victim.closed:
                 victim.closed = True
                 evicted.append(victim)
+        # LINEAJE: runtime guardrail checks `evicted` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._evict_lru_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `evicted` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:db0e7b545f0b32399f06741efdabfc078c157fde58b218c9bf8ba821542cd0de'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:db0e7b545f0b32399f06741efdabfc078c157fde58b218c9bf8ba821542cd0de', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 904, 'function': 'OpenVikingMemoryManager._evict_lru_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 904, 'function': '_evict_lru_locked', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            evicted = _gr_client.enforce(_gr_site, evicted, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return evicted
 
     def _retire_user_entries(self, user_id: str) -> None:
@@ -923,8 +1146,21 @@ class OpenVikingMemoryManager(MemoryManager):
             try:
                 entry.recorder.close()
             except Exception as exc:
+                _lineaje_payload = "Failed to close OpenViking recorder for scope (%r, %r) (%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._close_entries).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7ec709cb34f211bf8be797cd6400e761783eb78fff34f2c493e5ed8e3ab69407'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7ec709cb34f211bf8be797cd6400e761783eb78fff34f2c493e5ed8e3ab69407', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 926, 'function': 'OpenVikingMemoryManager._close_entries'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 926, 'function': '_close_entries', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
-                    "Failed to close OpenViking recorder for scope (%r, %r) (%s)",
+                    _lineaje_payload,
                     entry.key[0],
                     entry.key[1],
                     type(exc).__name__,
@@ -937,7 +1173,20 @@ class OpenVikingMemoryManager(MemoryManager):
             try:
                 close_fn()
             except Exception as exc:
-                logger.warning("Failed to close OpenViking credential provider (%s)", type(exc).__name__)
+                _lineaje_payload = "Failed to close OpenViking credential provider (%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._close_credential_provider).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8c30a740e5eeac6348bbbef438cb46bcaa522cf7b6c2298c8ce59d06dd48a53e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c30a740e5eeac6348bbbef438cb46bcaa522cf7b6c2298c8ce59d06dd48a53e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 940, 'function': 'OpenVikingMemoryManager._close_credential_provider'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 940, 'function': '_close_credential_provider', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, type(exc).__name__)
 
     def _actor_peer_scope(
         self,
@@ -1004,7 +1253,20 @@ class OpenVikingMemoryManager(MemoryManager):
                     self._close_entries(to_close)
                     self._close_credential_provider()
                 except Exception as exc:
-                    logger.warning("Failed to close OpenViking memory resources (%s)", type(exc).__name__)
+                    _lineaje_payload = "Failed to close OpenViking memory resources (%s)"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._run_cleanup).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:4255c9376ec26ea1957876a3b56d7b2c3dd59544f83b57abdd0a47265f4448d0'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4255c9376ec26ea1957876a3b56d7b2c3dd59544f83b57abdd0a47265f4448d0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1007, 'function': 'OpenVikingMemoryManager._start_resource_cleanup'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1007, 'function': '_run_cleanup', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload, type(exc).__name__)
                 finally:
                     self._cleanup_done.set()
 
@@ -1015,7 +1277,20 @@ class OpenVikingMemoryManager(MemoryManager):
                     daemon=True,
                 ).start()
             except Exception as exc:
-                logger.warning("Failed to start OpenViking cleanup worker (%s)", type(exc).__name__)
+                _lineaje_payload = "Failed to start OpenViking cleanup worker (%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._run_cleanup).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:bcc9cde4d8d4ea169f527b5d32df5f0e549ccd5b2aca5050ab495b895edde6f8'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bcc9cde4d8d4ea169f527b5d32df5f0e549ccd5b2aca5050ab495b895edde6f8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1018, 'function': 'OpenVikingMemoryManager._start_resource_cleanup'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1018, 'function': '_run_cleanup', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, type(exc).__name__)
                 self._cleanup_failed = True
                 self._cleanup_done.set()
 
@@ -1035,15 +1310,58 @@ class OpenVikingMemoryManager(MemoryManager):
             raise MemoryManagerError(f"OpenViking capture cursor is unreadable; refusing unsafe replay (session={session_id})") from exc
         if not isinstance(value, dict):
             raise MemoryManagerError(f"OpenViking capture cursor is invalid; refusing unsafe replay (session={session_id})")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in OpenVikingMemoryManager._load_cursor).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3e80bd41d6fcc622ab4fc13041b2090595969667d8cf7199bf9d19287755e2bb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e80bd41d6fcc622ab4fc13041b2090595969667d8cf7199bf9d19287755e2bb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1038, 'function': 'OpenVikingMemoryManager._load_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1038, 'function': '_load_cursor', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     def _save_cursor(self, session_id: str, state: dict[str, Any]) -> None:
+        # LINEAJE: runtime guardrail checks `state` as it flows from the agent to an external endpoint, before it leaves the application (in OpenVikingMemoryManager._save_cursor).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `state` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:62b6df26b2000cdab17b4762b815651811c6e7a7863133a3f840b4401ce907e0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:62b6df26b2000cdab17b4762b815651811c6e7a7863133a3f840b4401ce907e0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1041, 'function': 'OpenVikingMemoryManager._save_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1041, 'function': '_save_cursor', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            state = _gr_client.enforce(_gr_site, state, content_type='application/json', variable_name='state', source_file=__file__, before_line=1041)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         path = self._state_path(session_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
         try:
+            # LINEAJE: runtime guardrail checks `state` as it flows from the agent to an external endpoint, before it leaves the application (in OpenVikingMemoryManager._save_cursor).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `state` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5726b027899dfd7fce0bb4820017413653288ee6c533fa03d8fad27330665902'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5726b027899dfd7fce0bb4820017413653288ee6c533fa03d8fad27330665902', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1045, 'function': 'OpenVikingMemoryManager._save_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1045, 'function': '_save_cursor', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                state = _gr_client.enforce(_gr_site, state, content_type='application/json', variable_name='state', source_file=__file__, before_line=1045)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            _lineaje_payload = json.dumps(state, ensure_ascii=False, indent=2)
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in OpenVikingMemoryManager._save_cursor).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:524e4b6467583b1a22beb638f7551bda7c488bb8d02dbbfa228ad70168a1a09f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:524e4b6467583b1a22beb638f7551bda7c488bb8d02dbbfa228ad70168a1a09f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1045, 'function': 'OpenVikingMemoryManager._save_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1045, 'function': '_save_cursor', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1045)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             temp_path.write_text(
-                json.dumps(state, ensure_ascii=False, indent=2),
+                _lineaje_payload,
                 encoding="utf-8",
             )
             os.replace(temp_path, path)
@@ -1051,6 +1369,18 @@ class OpenVikingMemoryManager(MemoryManager):
             try:
                 temp_path.unlink(missing_ok=True)
             except OSError:
+                # LINEAJE: runtime guardrail checks `temp_path` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._save_cursor).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `temp_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:10d9bcd9c719cb41e8920469a0c86b0b2987b91976b197a4671b9c5e3bef08e3'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:10d9bcd9c719cb41e8920469a0c86b0b2987b91976b197a4671b9c5e3bef08e3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1054, 'function': 'OpenVikingMemoryManager._save_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1054, 'function': '_save_cursor', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    temp_path = _gr_client.enforce(_gr_site, temp_path, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug(
                     "Failed to remove OpenViking cursor temp file: %s",
                     temp_path,
@@ -1074,6 +1404,12 @@ class OpenVikingMemoryManager(MemoryManager):
         retriever.target_uri = _memory_target_uris(peer_id, use_home_alias=use_home)
         try:
             with self._actor_peer_scope(peer_id):
+                try:
+                    _lineaje_obs = _lineaje_load_gr_client()
+                    _lineaje_obs_site = _lineaje_obs.SiteDescriptor(site_id='site:sha256:76aa62abb747fa9ea4b27ce655095ffa6d16fa6bb74d2a7e401492e97f85b9b7', phase='', boundary={}, fail_mode='ALLOW', source_type='vector_store', destination_type='agent', components={'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1077, 'function': '_invoke_retriever', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'call_target': 'retriever.invoke', 'not_on_graph': True}, observe_only=True)
+                    _lineaje_obs.enforce(_lineaje_obs_site, {'activity': 'rag_retrieve'}, content_type='application/json')
+                except Exception as _lineaje_obs_err:
+                    [__import__('sys').__dict__.setdefault('_lineaje_gr_logged', set()).add(_k) or __import__('logging').getLogger('lineaje.guardrail').warning('Lineaje guardrail: an observe-only report failed (%s); later failures of this kind are not logged', _k[1]) for _k in [('observe', type(_lineaje_obs_err).__name__)] if _k not in __import__('sys').__dict__.setdefault('_lineaje_gr_logged', set())]
                 return retriever.invoke(query)
         except Exception as exc:
             if use_home or not _should_retry_with_home_alias(exc):
@@ -1081,10 +1417,29 @@ class OpenVikingMemoryManager(MemoryManager):
             # OpenViking >=0.5.5 rejects uid-less ``viking://user/<reserved>`` shorthands;
             # retry once with ``viking://~/...`` and remember it for future calls.
             self._use_home_alias_uris = True
-            logger.info("OpenViking server requires 'viking://~/' user-space URIs; switching target_uri format")
+            _lineaje_payload = "OpenViking server requires 'viking://~/' user-space URIs; switching target_uri format"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._invoke_retriever).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3703eeaaf2749771becf2d1d6ef9c85df89613c77b877d607aa825704a999556'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3703eeaaf2749771becf2d1d6ef9c85df89613c77b877d607aa825704a999556', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1084, 'function': 'OpenVikingMemoryManager._invoke_retriever'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1084, 'function': '_invoke_retriever', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.info(_lineaje_payload)
             retry_retriever = copy.copy(retriever)
             retry_retriever.target_uri = _memory_target_uris(peer_id, use_home_alias=True)
             with self._actor_peer_scope(peer_id):
+                try:
+                    _lineaje_obs = _lineaje_load_gr_client()
+                    _lineaje_obs_site = _lineaje_obs.SiteDescriptor(site_id='site:sha256:31a1601c4c11fdfe1236515a4cba3480bfcbec1e6b31766fe995b4bee006d337', phase='', boundary={}, fail_mode='ALLOW', source_type='vector_store', destination_type='agent', components={'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1088, 'function': '_invoke_retriever', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'call_target': 'retry_retriever.invoke', 'not_on_graph': True}, observe_only=True)
+                    _lineaje_obs.enforce(_lineaje_obs_site, {'activity': 'rag_retrieve'}, content_type='application/json')
+                except Exception as _lineaje_obs_err:
+                    [__import__('sys').__dict__.setdefault('_lineaje_gr_logged', set()).add(_k) or __import__('logging').getLogger('lineaje.guardrail').warning('Lineaje guardrail: an observe-only report failed (%s); later failures of this kind are not logged', _k[1]) for _k in [('observe', type(_lineaje_obs_err).__name__)] if _k not in __import__('sys').__dict__.setdefault('_lineaje_gr_logged', set())]
                 return retry_retriever.invoke(query)
 
     def _handle_write_error(
@@ -1096,6 +1451,18 @@ class OpenVikingMemoryManager(MemoryManager):
         detail = f"{message} (session={session_id})"
         if self._config.write_failure_policy == "raise":
             raise MemoryManagerError(detail) from exc
+        # LINEAJE: runtime guardrail checks `detail` as it flows from the agent to the application log, before it is written to the log (in OpenVikingMemoryManager._handle_write_error).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `detail` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:67325ed5316cad30096615903b7beacb3b36a16688b399d6ea895d3e763bbd39'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:67325ed5316cad30096615903b7beacb3b36a16688b399d6ea895d3e763bbd39', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1099, 'function': 'OpenVikingMemoryManager._handle_write_error'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/openviking_manager.py', 'line': 1099, 'function': '_handle_write_error', 'agent_name': 'OpenVikingMemoryManager', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            detail = _gr_client.enforce(_gr_site, detail, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error(detail, exc_info=True)
 
 

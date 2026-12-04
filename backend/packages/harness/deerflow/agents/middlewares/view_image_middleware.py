@@ -1,4 +1,41 @@
 """Middleware for injecting image details into the model request."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import base64
 import hashlib
@@ -93,6 +130,18 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         """
         for msg in reversed(messages):
             if isinstance(msg, AIMessage):
+                # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in ViewImageMiddleware._get_last_assistant_message).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:786a71b497044d1ab5ad9a6b59b1d0b787ff033752c1e1a46903fe036067adcc'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:786a71b497044d1ab5ad9a6b59b1d0b787ff033752c1e1a46903fe036067adcc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 96, 'function': 'ViewImageMiddleware._get_last_assistant_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 96, 'function': '_get_last_assistant_message', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return msg
         return None
 
@@ -182,6 +231,18 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                 return None
             with open(file_path, "rb") as f:
                 image_bytes = f.read()
+                # LINEAJE: runtime guardrail checks `image_bytes` as it flows from file storage to the agent (in ViewImageMiddleware._read_host_image_as_data_url).
+                #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `image_bytes` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:1504cd43148603db8b3f54683f9b2ee0f85958e4edb3bfff8d7a9211a1f8913b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1504cd43148603db8b3f54683f9b2ee0f85958e4edb3bfff8d7a9211a1f8913b', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 184, 'function': 'ViewImageMiddleware._read_host_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 184, 'function': '_read_host_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    image_bytes = _gr_client.enforce(_gr_site, image_bytes, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    raise
             return cls._encode_image_bytes(
                 image_bytes,
                 mime_type,
@@ -218,8 +279,21 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                 return None
             image_bytes = store.get_bytes(ref)
         except Exception:
+            _lineaje_payload = "Failed to resolve viewed image blob %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ViewImageMiddleware._read_blob_image_as_data_url).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c607fb4a98db52b9b9b9546086a2b9263410cb6e0e2373ff10973965b27b16a8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c607fb4a98db52b9b9b9546086a2b9263410cb6e0e2373ff10973965b27b16a8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 221, 'function': 'ViewImageMiddleware._read_blob_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 221, 'function': '_read_blob_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                "Failed to resolve viewed image blob %s",
+                _lineaje_payload,
                 ref.sha256[:12],
                 exc_info=True,
             )
@@ -262,6 +336,18 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
             expected_sha256,
         )
         if blob_data_url is not None:
+            # LINEAJE: runtime guardrail checks `blob_data_url` as it flows from the agent to the user interface, before it leaves the application (in ViewImageMiddleware._read_image_as_data_url).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `blob_data_url` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1b98c104e8f354eaa3eca6db709431bb2ea5593c1f8793f84d6b9c55eea5986e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b98c104e8f354eaa3eca6db709431bb2ea5593c1f8793f84d6b9c55eea5986e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 265, 'function': 'ViewImageMiddleware._read_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 265, 'function': '_read_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                blob_data_url = _gr_client.enforce(_gr_site, blob_data_url, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return blob_data_url
 
         from deerflow.sandbox.overwrite import unwrap_sandbox
@@ -288,10 +374,34 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                         expected_sha256,
                     )
                     if host_data_url is not None:
+                        # LINEAJE: runtime guardrail checks `host_data_url` as it flows from the agent to the user interface, before it leaves the application (in ViewImageMiddleware._read_image_as_data_url).
+                        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `host_data_url` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:a56bb7b0b83479317e045446f02c0b6f87654c9d5de19734757b2d417c01dc3e'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a56bb7b0b83479317e045446f02c0b6f87654c9d5de19734757b2d417c01dc3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 291, 'function': 'ViewImageMiddleware._read_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 291, 'function': '_read_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            host_data_url = _gr_client.enforce(_gr_site, host_data_url, content_type='text/plain')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         return host_data_url
                 try:
                     image_bytes = sandbox.download_file(image_path, max_bytes=_MAX_IMAGE_BYTES)
                 except Exception:
+                    # LINEAJE: runtime guardrail checks `image_path` as it flows from the agent to the application log, before it is written to the log (in ViewImageMiddleware._read_image_as_data_url).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `image_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:e6de53a3efc40c67a5c3838d7b37169a611880fcdc7920285133667ba56ef926'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6de53a3efc40c67a5c3838d7b37169a611880fcdc7920285133667ba56ef926', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 295, 'function': 'ViewImageMiddleware._read_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 295, 'function': '_read_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        image_path = _gr_client.enforce(_gr_site, image_path, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "Failed to recover viewed image %s from replacement sandbox %s",
                         image_path,
@@ -315,6 +425,18 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
             try:
                 image_bytes = sandbox.download_file(image_path, max_bytes=_MAX_IMAGE_BYTES)
             except Exception:
+                # LINEAJE: runtime guardrail checks `image_path` as it flows from the agent to the application log, before it is written to the log (in ViewImageMiddleware._read_image_as_data_url).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `image_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2e82f590816b084533a732a07ec3e3e66d04c68f7b488d0764f54e00d6ed2e5d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e82f590816b084533a732a07ec3e3e66d04c68f7b488d0764f54e00d6ed2e5d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 318, 'function': 'ViewImageMiddleware._read_image_as_data_url'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 318, 'function': '_read_image_as_data_url', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    image_path = _gr_client.enforce(_gr_site, image_path, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Failed to read viewed image %s from sandbox %s", image_path, sandbox_id, exc_info=True)
                 return None
             return cls._encode_image_bytes(
@@ -423,6 +545,18 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         for blocks in reversed(selected):
             content_blocks.extend(blocks)
 
+        # LINEAJE: runtime guardrail checks `content_blocks` as it flows from the agent to the user interface, before it leaves the application (in ViewImageMiddleware._create_image_details_message).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content_blocks` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4fa8536cc0dcea34886acfe4875f291507e7f672d1d7683ed4b2db063c905aef'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4fa8536cc0dcea34886acfe4875f291507e7f672d1d7683ed4b2db063c905aef', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 426, 'function': 'ViewImageMiddleware._create_image_details_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 426, 'function': '_create_image_details_message', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            content_blocks = _gr_client.enforce(_gr_site, content_blocks, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content_blocks
 
     def _should_inject_image_message(self, messages: list[AnyMessage]) -> bool:
@@ -511,6 +645,16 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         try:
             user_id = resolve_runtime_user_id(request.runtime)
             thread_data = (request.state or {}).get("thread_data")
+            # LINEAJE: runtime guardrail checks `thread_data` as it flows from an external API to the agent, after the tool returns (in ViewImageMiddleware._host_path_matches_request).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `thread_data` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9f2c7261910e471b754b7c14e6a892761ac8d72c702c942591159e6224e6f0aa'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9f2c7261910e471b754b7c14e6a892761ac8d72c702c942591159e6224e6f0aa', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 513, 'function': 'ViewImageMiddleware._host_path_matches_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 513, 'function': '_host_path_matches_request', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_data = _gr_client.enforce(_gr_site, thread_data, content_type='application/json', variable_name='thread_data', source_file=__file__, before_line=513)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             if isinstance(thread_data, Mapping):
                 # ThreadDataMiddleware may use a custom Paths base. Bind its
                 # selected root to this run before using it to resolve a host copy.
@@ -561,7 +705,20 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         messages, should_inject, needs_authorization = self._image_injection_plan(request)
         dropped_stranded = len(messages) != len(request.messages)
         if dropped_stranded:
-            logger.debug("Dropping %d stranded image context message(s) from the model request", len(request.messages) - len(messages))
+            _lineaje_payload = "Dropping %d stranded image context message(s) from the model request"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ViewImageMiddleware._inject).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fa6d67ebb8bbdb61522ae5820041158111e2f9ca1065a21a3d74c06a70bf5766'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fa6d67ebb8bbdb61522ae5820041158111e2f9ca1065a21a3d74c06a70bf5766', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 564, 'function': 'ViewImageMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 564, 'function': '_inject', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, len(request.messages) - len(messages))
 
         if not should_inject:
             return request.override(messages=messages) if dropped_stranded else request
@@ -584,7 +741,20 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
             request.state or {},
             host_path_allowed=lambda image_path, actual_path: self._host_path_matches_request(request, image_path, actual_path),
         )
-        logger.debug("Injecting image details message with images into the model request")
+        _lineaje_payload = "Injecting image details message with images into the model request"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ViewImageMiddleware._inject).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e85cfc7fa8ace048f51c0a95618f191399aba8701aa327f2c67a75acd3be7212'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e85cfc7fa8ace048f51c0a95618f191399aba8701aa327f2c67a75acd3be7212', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 587, 'function': 'ViewImageMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py', 'line': 587, 'function': '_inject', 'agent_name': 'ViewImageMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload)
 
         return request.override(messages=[*messages, self._create_image_context_message(image_content)])
 

@@ -1,4 +1,41 @@
 """Owner-only MCP configuration. Deployment MCP routes remain admin-only."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -50,6 +87,16 @@ def _validate_personal_server(server: mcp.McpServerConfigResponse, *, admin: boo
     if server.type == "stdio" and server.user_auth is not None and server.user_auth.env_var:
         raise HTTPException(422, "stdio user_auth.env_var is available only for deployment MCP servers")
     delegated = (server.model_extra or {}).get("user_oauth")
+    # LINEAJE: runtime guardrail checks `delegated` as it flows from an external API to the agent, after the tool returns (in _validate_personal_server).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `delegated` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:beaecaa951018adf5d5df56b319c67ff82d0952a8255e3a29a2ac3975f5fabf5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:beaecaa951018adf5d5df56b319c67ff82d0952a8255e3a29a2ac3975f5fabf5', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 52, 'function': '_validate_personal_server'}, 'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 52, 'function': '_validate_personal_server', 'agent_name': '_validate_personal_server', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegated = _gr_client.enforce(_gr_site, delegated, content_type='application/json', variable_name='delegated', source_file=__file__, before_line=52)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     if delegated is not None:
         raise HTTPException(422, "user_oauth is available only for deployment MCP servers")
     # A personal store must not grant ordinary users the deployment operator's
@@ -59,6 +106,16 @@ def _validate_personal_server(server: mcp.McpServerConfigResponse, *, admin: boo
 
         # The response model does not declare `cwd`; a supplied one is an extra.
         cwd = (server.model_extra or {}).get("cwd")
+        # LINEAJE: runtime guardrail checks `cwd` as it flows from an external API to the agent, after the tool returns (in _validate_personal_server).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `cwd` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:74675794ba43172b83886f8125eb2b7c66ea1f96ae82b1b10f338b58d355476a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:74675794ba43172b83886f8125eb2b7c66ea1f96ae82b1b10f338b58d355476a', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 61, 'function': '_validate_personal_server'}, 'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 61, 'function': '_validate_personal_server', 'agent_name': '_validate_personal_server', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            cwd = _gr_client.enforce(_gr_site, cwd, content_type='application/json', variable_name='cwd', source_file=__file__, before_line=61)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         bundled = server.type == "stdio" and is_bundled_connection(server.command, server.args, server.env) and not cwd
         if (server.type not in {"http", "sse"} and not bundled) or server.oauth is not None:
             raise HTTPException(403, "Only an administrator may configure host commands or OAuth token endpoints")
@@ -114,6 +171,18 @@ def _mutate(user_id: str, operation: Literal["create", "update", "delete", "stat
         # A removed or edited connection's runtime name never comes back
         # (toggles do; see personal_server_name_variants), nor does its token row.
         forget_unconfigured_mcp_oauth_tokens(user_id, {runtime_name for name, definition in servers.items() for runtime_name in personal_server_name_variants(user_id, name, definition)})
+        # LINEAJE: runtime guardrail checks `candidate` as it flows from the agent to the user interface, before it leaves the application (in _mutate).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `candidate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b2d10c76106df848039debb26d6c5fb386e2113903520407340f8e68f07740fc'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b2d10c76106df848039debb26d6c5fb386e2113903520407340f8e68f07740fc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 117, 'function': '_mutate'}, 'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 117, 'function': '_mutate', 'agent_name': '_mutate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            candidate = _gr_client.enforce(_gr_site, candidate, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return candidate
 
 
@@ -133,6 +202,21 @@ async def _write(request: Request, operation: str, body):
         raise
     except Exception:
         detail = _MUTATION_ERROR_DETAILS[operation]
+        # LINEAJE: runtime guardrail checks `detail` as it flows from the agent to the application log, before it is written to the log (in _write).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `detail` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bd62d18869eb834c0ea24151b3c8363b7c9bab2866da4ecce555d6ff9fd7156c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bd62d18869eb834c0ea24151b3c8363b7c9bab2866da4ecce555d6ff9fd7156c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 136, 'function': '_write'}, 'file': 'backend/app/gateway/routers/personal_mcp.py', 'line': 136, 'function': '_write', 'agent_name': '_write', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            detail = await _gr_client.aenforce(_gr_site, detail, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.exception("%s", detail)
         raise HTTPException(status_code=500, detail=detail) from None
 

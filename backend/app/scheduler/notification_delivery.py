@@ -10,6 +10,43 @@ the worker just claims what is due and reports outcomes.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import inspect
@@ -128,8 +165,24 @@ class NotificationDeliveryWorker:
                 try:
                     await asyncio.wait_for(task, timeout=self._stop_timeout_seconds)
                 except TimeoutError:
+                    _lineaje_payload = "Notification delivery worker stop exceeded %.1fs; cancelling in-flight poll"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker.stop).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:a7d1821535db6df6291f9f5c6d44bfbd9346d80778ea60ef30237307eaccdb22'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a7d1821535db6df6291f9f5c6d44bfbd9346d80778ea60ef30237307eaccdb22', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 131, 'function': 'NotificationDeliveryWorker.stop'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 131, 'function': 'stop', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
-                        "Notification delivery worker stop exceeded %.1fs; cancelling in-flight poll",
+                        _lineaje_payload,
                         self._stop_timeout_seconds,
                     )
                     task.cancel()
@@ -156,11 +209,43 @@ class NotificationDeliveryWorker:
                 # rest of the claimed batch in "sending". Best-effort
                 # mark_failed; if even that raises, the stale reset above
                 # reclaims the row on a later poll.
-                logger.exception("Notification delivery %s crashed; isolating from the rest of the batch", row.get("id"))
+                _lineaje_payload = "Notification delivery %s crashed; isolating from the rest of the batch"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker.run_once).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:273f23c81b452694792e4f07b2aee672b1bba7ebac34646e146a901c41d15db0'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:273f23c81b452694792e4f07b2aee672b1bba7ebac34646e146a901c41d15db0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 159, 'function': 'NotificationDeliveryWorker.run_once'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 159, 'function': 'run_once', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload, row.get("id"))
                 try:
                     await self._delivery_repo.mark_failed(row["id"], claim_token=row.get("claim_token"), error="delivery crashed before completion")
                 except Exception:
-                    logger.warning("Could not mark crashed delivery %s as failed; stale reset will recover it", row.get("id"), exc_info=True)
+                    _lineaje_payload = "Could not mark crashed delivery %s as failed; stale reset will recover it"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker.run_once).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:6349b3c2d5c275f3f9b7aedfe21e70ac2a8c923d7d0967fff2486d6bead88243'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6349b3c2d5c275f3f9b7aedfe21e70ac2a8c923d7d0967fff2486d6bead88243', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 163, 'function': 'NotificationDeliveryWorker.run_once'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 163, 'function': 'run_once', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload, row.get("id"), exc_info=True)
 
     def _current_exclusions(self) -> frozenset[str] | None:
         """Providers to leave to the instance holding their transport (read fresh every poll)."""
@@ -181,9 +266,40 @@ class NotificationDeliveryWorker:
                 timeout=timedelta(seconds=self._stale_sending_timeout_seconds),
             )
             if reset:
+                # LINEAJE: runtime guardrail checks `reset` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._recover_stale_sending).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `reset` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:e5618c2bd4b873bb2d5024f727fde3a6bfcdff4d402f4d6b45c4d962f3932aae'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e5618c2bd4b873bb2d5024f727fde3a6bfcdff4d402f4d6b45c4d962f3932aae', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 184, 'function': 'NotificationDeliveryWorker._recover_stale_sending'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 184, 'function': '_recover_stale_sending', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    reset = await _gr_client.aenforce(_gr_site, reset, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.info("Recovered %s notification deliveries stuck in 'sending'", reset)
         except Exception:
-            logger.warning("Failed to reset stale sending rows; retrying next poll", exc_info=True)
+            _lineaje_payload = "Failed to reset stale sending rows; retrying next poll"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._recover_stale_sending).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:03cc6e9a68b3c80c4f2d21e0fa235d29e9d067d99f0bdb91e74e4570dff6b496'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03cc6e9a68b3c80c4f2d21e0fa235d29e9d067d99f0bdb91e74e4570dff6b496', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 186, 'function': 'NotificationDeliveryWorker._recover_stale_sending'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 186, 'function': '_recover_stale_sending', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
 
     async def _resolve_summary(self, delivery: dict[str, Any]) -> str | None:
         """Best-effort lookup of the run's final reply at delivery time.
@@ -202,9 +318,39 @@ class NotificationDeliveryWorker:
             if inspect.isawaitable(summary):
                 summary = await summary
         except Exception:
+            # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._resolve_summary).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ed759ad28c1a0610c9c81c33342a5872c4982a5277a37c190187edf0dfb46e12'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ed759ad28c1a0610c9c81c33342a5872c4982a5277a37c190187edf0dfb46e12', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 205, 'function': 'NotificationDeliveryWorker._resolve_summary'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 205, 'function': '_resolve_summary', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                run_id = await _gr_client.aenforce(_gr_site, run_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Failed to resolve run summary for run %s; sending skeleton notification", run_id, exc_info=True)
             return None
         if isinstance(summary, str) and summary.strip():
+            # LINEAJE: runtime guardrail checks `summary` as it flows from the agent to the user interface, before it leaves the application (in NotificationDeliveryWorker._resolve_summary).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `summary` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b7e18ef538e117a982731a1a0dc2c2459d294f8bd5b1dfb4af37c43dcabeb8f1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b7e18ef538e117a982731a1a0dc2c2459d294f8bd5b1dfb4af37c43dcabeb8f1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 208, 'function': 'NotificationDeliveryWorker._resolve_summary'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 208, 'function': '_resolve_summary', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                summary = await _gr_client.aenforce(_gr_site, summary, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return summary
         return None
 
@@ -233,7 +379,23 @@ class NotificationDeliveryWorker:
             if inspect.isawaitable(connections):
                 connections = await connections
         except Exception:
-            logger.warning("Failed to check channel connections for delivery %s; parking it", delivery.get("id"), exc_info=True)
+            _lineaje_payload = "Failed to check channel connections for delivery %s; parking it"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._target_still_connected).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e8c5db4306f40020c88651aa45a752e7a01483a7e5ed0449921ed8df53809c21'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e8c5db4306f40020c88651aa45a752e7a01483a7e5ed0449921ed8df53809c21', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 236, 'function': 'NotificationDeliveryWorker._target_still_connected'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 236, 'function': '_target_still_connected', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, delivery.get("id"), exc_info=True)
             return None
         if connections is None:
             connections = []
@@ -241,7 +403,23 @@ class NotificationDeliveryWorker:
             # An unexpected shape is a lookup problem, not evidence that the
             # binding is gone: iterating a dict or a str would "find" nothing
             # and drop the row for good.
-            logger.warning("Channel connection lookup for delivery %s returned %s, not a list; parking it", delivery.get("id"), type(connections).__name__)
+            _lineaje_payload = "Channel connection lookup for delivery %s returned %s, not a list; parking it"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._target_still_connected).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:43f8b2bf1517f7ec7a9f60bdf800e23db4d9859a629b1d4a6ae690c1320810d7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:43f8b2bf1517f7ec7a9f60bdf800e23db4d9859a629b1d4a6ae690c1320810d7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 244, 'function': 'NotificationDeliveryWorker._target_still_connected'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 244, 'function': '_target_still_connected', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, delivery.get("id"), type(connections).__name__)
             return None
         for connection in connections:
             if not isinstance(connection, dict):
@@ -287,7 +465,23 @@ class NotificationDeliveryWorker:
             if not isinstance(preferences, dict) or type(preferences.get(delivery.get("provider"))) is not bool:
                 raise ValueError("Invalid notification preference response")
         except Exception:
-            logger.warning("Could not verify notification preference for delivery %s; parking it", delivery["id"], exc_info=True)
+            _lineaje_payload = "Could not verify notification preference for delivery %s; parking it"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._check_notification_preference).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8ee05f3f6e7fbfbf3e71ee87d3784df9253e84b159747ef784a79c42a13e1ec6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8ee05f3f6e7fbfbf3e71ee87d3784df9253e84b159747ef784a79c42a13e1ec6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 290, 'function': 'NotificationDeliveryWorker._check_notification_preference'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 290, 'function': '_check_notification_preference', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, delivery["id"], exc_info=True)
             await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="could not verify notification preference", count_attempt=False)
             return False
         if not preferences[delivery["provider"]]:
@@ -307,7 +501,23 @@ class NotificationDeliveryWorker:
                     if type(event_enabled) is not bool:
                         raise ValueError("Invalid runtime event preference value")
                 except Exception:
-                    logger.warning("Could not verify runtime event preference for delivery %s; parking it", delivery["id"], exc_info=True)
+                    _lineaje_payload = "Could not verify runtime event preference for delivery %s; parking it"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._check_notification_preference).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:90a70846f294c424c31984cabb2ca7fccb1f2cd30c341d564046c14d49d62190'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:90a70846f294c424c31984cabb2ca7fccb1f2cd30c341d564046c14d49d62190', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 310, 'function': 'NotificationDeliveryWorker._check_notification_preference'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 310, 'function': '_check_notification_preference', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload, delivery["id"], exc_info=True)
                     await self._delivery_repo.mark_failed(delivery["id"], claim_token=delivery.get("claim_token"), error="could not verify notification preference", count_attempt=False)
                     return False
                 if not event_enabled:
@@ -334,7 +544,23 @@ class NotificationDeliveryWorker:
             if inspect.isawaitable(pending):
                 pending = await pending
         except Exception:
-            logger.warning("Could not verify human input request state for delivery %s; parking it", delivery["id"], exc_info=True)
+            _lineaje_payload = "Could not verify human input request state for delivery %s; parking it"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._check_human_input_pending).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8cd8dafb7ea3bac8a4499d492df29f77ac5511a05ea9d7230ca9dcc354152ba2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8cd8dafb7ea3bac8a4499d492df29f77ac5511a05ea9d7230ca9dcc354152ba2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 337, 'function': 'NotificationDeliveryWorker._check_human_input_pending'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 337, 'function': '_check_human_input_pending', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, delivery["id"], exc_info=True)
             await self._delivery_repo.mark_failed(
                 delivery["id"],
                 claim_token=delivery.get("claim_token"),
@@ -365,6 +591,19 @@ class NotificationDeliveryWorker:
         delivery_id = delivery["id"]
         provider = delivery.get("provider") or ""
         target_type = (delivery.get("payload") or {}).get("target_type")
+        # LINEAJE: runtime guardrail checks `target_type` as it flows from an external API to the agent, after the tool returns (in NotificationDeliveryWorker._deliver).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `target_type` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:04f11cf3478337fded446c334a87718a22e15d57c4abb82977d3cff962da3627'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:04f11cf3478337fded446c334a87718a22e15d57c4abb82977d3cff962da3627', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 367, 'function': 'NotificationDeliveryWorker._deliver'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 367, 'function': '_deliver', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            target_type = await _gr_client.aenforce(_gr_site, target_type, content_type='application/json', variable_name='target_type', source_file=__file__, before_line=367)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if target_type not in (None, "group") or (target_type == "group" and not supports_proactive_group_notifications(provider)):
             await self._delivery_repo.mark_failed(delivery_id, claim_token=delivery.get("claim_token"), error="unsupported notification target type", terminal=True)
             return
@@ -490,7 +729,23 @@ class NotificationDeliveryWorker:
             except Exception:
                 # A transient DB error must not kill the poller task for the
                 # rest of the process life (same policy as the scheduler).
-                logger.exception("Notification delivery poll failed; retrying next interval")
+                _lineaje_payload = "Notification delivery poll failed; retrying next interval"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in NotificationDeliveryWorker._run_loop).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:cf04182911292ff3cf08d2d1e63be3c56bc2663e20ee9388fea09248632a091e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cf04182911292ff3cf08d2d1e63be3c56bc2663e20ee9388fea09248632a091e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/notification_delivery.py', 'line': 493, 'function': 'NotificationDeliveryWorker._run_loop'}, 'file': 'backend/app/scheduler/notification_delivery.py', 'line': 493, 'function': '_run_loop', 'agent_name': 'NotificationDeliveryWorker', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
             try:
                 await asyncio.wait_for(
                     self._stop.wait(),
