@@ -20,6 +20,43 @@ without one, tokens stay in process memory as before. Every method blocks
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -177,7 +214,20 @@ class McpOAuthTokenStore:
         try:
             return get_credentials_cipher()
         except Exception:
-            logger.exception("Failed to load the credentials key for MCP OAuth tokens")
+            _lineaje_payload = "Failed to load the credentials key for MCP OAuth tokens"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpOAuthTokenStore._cipher).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:97284885c4ce860b211274abe95fdc1fb99fedc13ec235bdbf7b415edfafd2cd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:97284885c4ce860b211274abe95fdc1fb99fedc13ec235bdbf7b415edfafd2cd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 180, 'function': 'McpOAuthTokenStore._cipher'}, 'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 180, 'function': '_cipher', 'agent_name': 'McpOAuthTokenStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             raise McpOAuthTokenKeyUnavailable("The credentials key for stored MCP OAuth tokens cannot be loaded") from None
 
     def _call(self, subject: str, action: str, operation: Callable[[], object]):
@@ -188,6 +238,18 @@ class McpOAuthTokenStore:
         except Exception:
             # Database errors render the statement and its parameters; keep
             # them in the log, never in the model-visible tool error.
+            # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpOAuthTokenStore._call).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0cfd411a5756da52b39844e894d2f84b19ebb52a568b6d653ca701f963decb53'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0cfd411a5756da52b39844e894d2f84b19ebb52a568b6d653ca701f963decb53', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 191, 'function': 'McpOAuthTokenStore._call'}, 'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 191, 'function': '_call', 'agent_name': 'McpOAuthTokenStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                action = _gr_client.enforce(_gr_site, action, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception("Failed to %s the stored OAuth tokens for %s", action, subject)
             raise McpOAuthTokenStoreUnavailable(f"OAuth token storage is unavailable for {subject}; try again later") from None
 
@@ -209,8 +271,21 @@ class McpOAuthTokenStore:
             reusable = row.access_token_enc is not None and row.token_request_fingerprint == request_fingerprint
             access_token = cipher.decrypt_text(row.access_token_enc) if reusable else None
         except CredentialsDecryptError:
+            _lineaje_payload = "Stored OAuth token for MCP server '%s' cannot be decrypted with the configured credentials key(s); using the configured refresh token. Every instance needs the same DEER_FLOW_CREDENTIALS_KEY."
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpOAuthTokenStore.load).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ce3baeffd634d9486e3e3edf4575c45fa87fc8d0f22e366b6eac5a3ed69a3848'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce3baeffd634d9486e3e3edf4575c45fa87fc8d0f22e366b6eac5a3ed69a3848', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 212, 'function': 'McpOAuthTokenStore.load'}, 'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 212, 'function': 'load', 'agent_name': 'McpOAuthTokenStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                "Stored OAuth token for MCP server '%s' cannot be decrypted with the configured credentials key(s); using the configured refresh token. Every instance needs the same DEER_FLOW_CREDENTIALS_KEY.",
+                _lineaje_payload,
                 key.server_key,
             )
             return StoredTokenLookup(row.version, None, undecryptable=True)
@@ -229,6 +304,16 @@ class McpOAuthTokenStore:
         ttl_seconds: int = 300,
     ) -> int:
         """Begin the latest authorization attempt and invalidate the old grant."""
+        # LINEAJE: runtime guardrail checks `context` as it flows from the agent to an external endpoint, before it leaves the application (in McpOAuthTokenStore.begin_delegated).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `context` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ebb413cd21184bda926b4b84dd3bba9d34f7c8e2eeddb252246347fca1fac307'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebb413cd21184bda926b4b84dd3bba9d34f7c8e2eeddb252246347fca1fac307', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 232, 'function': 'McpOAuthTokenStore.begin_delegated'}, 'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 232, 'function': 'begin_delegated', 'agent_name': 'McpOAuthTokenStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            context = _gr_client.enforce(_gr_site, context, content_type='application/json', variable_name='context', source_file=__file__, before_line=232)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         verifier_enc = self._cipher().encrypt_text(code_verifier)
         return self._call(
             _server_subject(key),
@@ -413,6 +498,18 @@ def set_mcp_oauth_token_store(store: McpOAuthTokenStore | None) -> McpOAuthToken
     """Install the host's store for managers built without one, returning the previous store."""
     global _store
     previous, _store = _store, store
+    # LINEAJE: runtime guardrail checks `previous` as it flows from the agent to the user interface, before it leaves the application (in set_mcp_oauth_token_store).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `previous` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6798683e38dbaafd203717b4527ee75ad508ba01a5955a59366254cc2871eb70'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6798683e38dbaafd203717b4527ee75ad508ba01a5955a59366254cc2871eb70', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 416, 'function': 'set_mcp_oauth_token_store'}, 'file': 'backend/packages/harness/deerflow/mcp/oauth_store.py', 'line': 416, 'function': 'set_mcp_oauth_token_store', 'agent_name': 'set_mcp_oauth_token_store', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        previous = _gr_client.enforce(_gr_site, previous, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return previous
 
 

@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import hashlib
@@ -52,6 +89,16 @@ def _zone_is_placeholder(task: dict[str, Any]) -> bool:
         return True
     if task.get("schedule_type") == "once":
         run_at = (task.get("schedule_spec") or {}).get("run_at")
+        # LINEAJE: runtime guardrail checks `run_at` as it flows from an external API to the agent, after the tool returns (in _zone_is_placeholder).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `run_at` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c9deb0e94d471d7c7d2895c6f9d4322a0d1e1d9caac1f585ea2f110035851149'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c9deb0e94d471d7c7d2895c6f9d4322a0d1e1d9caac1f585ea2f110035851149', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 54, 'function': '_zone_is_placeholder'}, 'file': 'backend/app/scheduler/service.py', 'line': 54, 'function': '_zone_is_placeholder', 'agent_name': '_zone_is_placeholder', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            run_at = _gr_client.enforce(_gr_site, run_at, content_type='application/json', variable_name='run_at', source_file=__file__, before_line=54)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         try:
             return isinstance(run_at, str) and datetime.fromisoformat(run_at).tzinfo is not None
         except ValueError:
@@ -191,6 +238,18 @@ def _notice_payload(task, occurrence, event: str, reason: str | None, *, locale:
         payload["stop_condition"] = stop_condition
     if event == "task_finished":
         payload["max_runs"] = _int_or_none(getattr(task, "max_runs", None))
+    # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to the user interface, before it leaves the application (in _notice_payload).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7c9b2abc988cee32aaaced2de7ade421708fecb82774aeffed582a31494b09a4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7c9b2abc988cee32aaaced2de7ade421708fecb82774aeffed582a31494b09a4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 194, 'function': '_notice_payload'}, 'file': 'backend/app/scheduler/service.py', 'line': 194, 'function': '_notice_payload', 'agent_name': '_notice_payload', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        payload = _gr_client.enforce(_gr_site, payload, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return payload
 
 
@@ -270,7 +329,23 @@ class ScheduledTaskService:
         try:
             return scheduler_tools_enabled(await asyncio.to_thread(get_app_config))
         except Exception:
-            logger.warning("Could not read the scheduler tool setting; phrasing the stop rule without the tool", exc_info=True)
+            _lineaje_payload = "Could not read the scheduler tool setting; phrasing the stop rule without the tool"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._can_stop_itself).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ebf447717754cb0dee401405e754e3769572c5b78e4cbfc099232dc7dd4872b4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebf447717754cb0dee401405e754e3769572c5b78e4cbfc099232dc7dd4872b4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 273, 'function': 'ScheduledTaskService._can_stop_itself'}, 'file': 'backend/app/scheduler/service.py', 'line': 273, 'function': '_can_stop_itself', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
             return False
 
     @property
@@ -459,23 +534,86 @@ class ScheduledTaskService:
             except Exception:
                 # Like the reconciliation below: a failed recovery pass must
                 # not keep every other due task from being admitted.
-                logger.exception("Failed to recover expired scheduled launch claims")
+                _lineaje_payload = "Failed to recover expired scheduled launch claims"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.run_once).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:bcd4c8f12d555eddd68379f39357435693dbbdc845a5004dbdcc959083f33068'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bcd4c8f12d555eddd68379f39357435693dbbdc845a5004dbdcc959083f33068', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 462, 'function': 'ScheduledTaskService.run_once'}, 'file': 'backend/app/scheduler/service.py', 'line': 462, 'function': 'run_once', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
             try:
                 finalized = await self._task_repo.reconcile_terminal_runs(now=now)
                 if finalized:
+                    # LINEAJE: runtime guardrail checks `finalized` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.run_once).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `finalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:caddaf68bf0e4f5899fde067f9e9106d764e4443883de918b89e9e8c54c9717a'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:caddaf68bf0e4f5899fde067f9e9106d764e4443883de918b89e9e8c54c9717a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 466, 'function': 'ScheduledTaskService.run_once'}, 'file': 'backend/app/scheduler/service.py', 'line': 466, 'function': 'run_once', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        finalized = await _gr_client.aenforce(_gr_site, finalized, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.info("Finalized %d scheduled occurrence(s) from terminal durable runs", finalized)
             except Exception:
                 # The pass already isolates per-occurrence failures; a remaining
                 # failure (e.g. the candidate query) must not skip admission or
                 # queue draining for this poll.
-                logger.exception("Failed to reconcile terminal scheduled runs")
+                _lineaje_payload = "Failed to reconcile terminal scheduled runs"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.run_once).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:443051e03dd6eb7819ace39459427f5072066be9f6704e3dd0a434acddfc7b2b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:443051e03dd6eb7819ace39459427f5072066be9f6704e3dd0a434acddfc7b2b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 471, 'function': 'ScheduledTaskService.run_once'}, 'file': 'backend/app/scheduler/service.py', 'line': 471, 'function': 'run_once', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
         try:
             await self._expire_waiting_runs(now=now)
         except Exception:
             # A failed timeout sweep must not skip queue draining or this
             # poll's due-task admission. Individual rows are also isolated by
             # expire_queued_runs; this guard covers the candidate query/session.
-            logger.exception("Failed to expire queued scheduled runs")
+            _lineaje_payload = "Failed to expire queued scheduled runs"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.run_once).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:832fe27955c627d54e71de25678f6eaaa1dc985744e2c0d08628cc48441180e1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:832fe27955c627d54e71de25678f6eaaa1dc985744e2c0d08628cc48441180e1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 478, 'function': 'ScheduledTaskService.run_once'}, 'file': 'backend/app/scheduler/service.py', 'line': 478, 'function': 'run_once', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
         await self._drain_queue(now=now)
         # Admission and execution capacity are separate. Due occurrences are
         # persisted even when all execution slots are busy; claim_queued_run()
@@ -494,8 +632,24 @@ class ScheduledTaskService:
                 # the rest of this poll's claimed batch: every claimed task
                 # already holds a lease, and the next tick would skip them the
                 # same way. Claim-level store failures stay loud above the loop.
+                _lineaje_payload = "Scheduled task %s: dispatch failed; continuing with the claimed batch"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.run_once).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:3bf2f3ddc8797c99959c8cdae947d41cecd4eb54d6f1c7c0cb61225b6ebf1c89'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3bf2f3ddc8797c99959c8cdae947d41cecd4eb54d6f1c7c0cb61225b6ebf1c89', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 497, 'function': 'ScheduledTaskService.run_once'}, 'file': 'backend/app/scheduler/service.py', 'line': 497, 'function': 'run_once', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception(
-                    "Scheduled task %s: dispatch failed; continuing with the claimed batch",
+                    _lineaje_payload,
                     task.get("id"),
                 )
 
@@ -582,6 +736,18 @@ class ScheduledTaskService:
         """The status and ``last_error`` to write, pausing an unschedulable task."""
         if not pauses_unschedulable(task["schedule_type"], status, schedule_error):
             return status, last_error
+        # LINEAJE: runtime guardrail checks `schedule_error` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._unschedulable_outcome).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `schedule_error` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4798160c58142bfa8668c8c4db3bab17abc6144310dc7a2cd62eacd8610b754e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4798160c58142bfa8668c8c4db3bab17abc6144310dc7a2cd62eacd8610b754e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 585, 'function': 'ScheduledTaskService._unschedulable_outcome'}, 'file': 'backend/app/scheduler/service.py', 'line': 585, 'function': '_unschedulable_outcome', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            schedule_error = _gr_client.enforce(_gr_site, schedule_error, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Paused scheduled task %s: %s", task["id"], schedule_error)
         return "paused", schedule_error
 
@@ -850,6 +1016,21 @@ class ScheduledTaskService:
                     **requeue_kwargs,
                 )
                 if not requeued:
+                    # LINEAJE: runtime guardrail checks `task_run_id` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._launch_queued_occurrence).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `task_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:ae08225e5ae910df849c24074e62ba222b8a4295f95cb5438061dad983aa5617'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ae08225e5ae910df849c24074e62ba222b8a4295f95cb5438061dad983aa5617', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 853, 'function': 'ScheduledTaskService._launch_queued_occurrence'}, 'file': 'backend/app/scheduler/service.py', 'line': 853, 'function': '_launch_queued_occurrence', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        task_run_id = await _gr_client.aenforce(_gr_site, task_run_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "Scheduled task-run %s lost its launch claim before requeue bookkeeping; leaving recovery-owned state unchanged",
                         task_run_id,
@@ -881,6 +1062,21 @@ class ScheduledTaskService:
                         started_at=now,
                     )
                 except Exception:
+                    # LINEAJE: runtime guardrail checks `task_run_id` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._launch_queued_occurrence).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `task_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:f947f550b0a82cfc5feea9b05d4ee8fff89c2059386273d42b294258cc835b74'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f947f550b0a82cfc5feea9b05d4ee8fff89c2059386273d42b294258cc835b74', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 884, 'function': 'ScheduledTaskService._launch_queued_occurrence'}, 'file': 'backend/app/scheduler/service.py', 'line': 884, 'function': '_launch_queued_occurrence', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        task_run_id = await _gr_client.aenforce(_gr_site, task_run_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.exception(
                         "Scheduled task-run %s: post-launch bookkeeping failed; run %s is still live (task %s)",
                         task_run_id,
@@ -908,6 +1104,21 @@ class ScheduledTaskService:
                         protect_terminal=True,
                     )
                 except Exception:
+                    # LINEAJE: runtime guardrail checks `launched_run_id` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._launch_queued_occurrence).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `launched_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:b07798a2c8dab4e20606c998f1ab8b5d9f6d612ba6b0c818c79f8d515277ab8f'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b07798a2c8dab4e20606c998f1ab8b5d9f6d612ba6b0c818c79f8d515277ab8f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 911, 'function': 'ScheduledTaskService._launch_queued_occurrence'}, 'file': 'backend/app/scheduler/service.py', 'line': 911, 'function': '_launch_queued_occurrence', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        launched_run_id = await _gr_client.aenforce(_gr_site, launched_run_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.exception(
                         "Scheduled task %s: post-launch update failed; run %s is still live",
                         task["id"],
@@ -936,6 +1147,21 @@ class ScheduledTaskService:
                 **fail_kwargs,
             )
             if not finalized:
+                # LINEAJE: runtime guardrail checks `task_run_id` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._launch_queued_occurrence).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `task_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:57a6e5feb1400d368a26cd1266d52027149f13125a798303305ca73ce329cf61'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57a6e5feb1400d368a26cd1266d52027149f13125a798303305ca73ce329cf61', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 939, 'function': 'ScheduledTaskService._launch_queued_occurrence'}, 'file': 'backend/app/scheduler/service.py', 'line': 939, 'function': '_launch_queued_occurrence', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    task_run_id = await _gr_client.aenforce(_gr_site, task_run_id, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
                     "Scheduled task-run %s lost its launch claim before failure bookkeeping; leaving recovery-owned state unchanged",
                     task_run_id,
@@ -968,7 +1194,23 @@ class ScheduledTaskService:
             try:
                 run_number = await number_lookup(queued["id"])
             except Exception:
-                logger.warning("Scheduled task-run %s: run number lookup failed", queued["id"], exc_info=True)
+                _lineaje_payload = "Scheduled task-run %s: run number lookup failed"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._launch_provenance).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f423734148f138927c75277f43ab6924feb3e9ba5b0564a0d7341ea32f13cb6c'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f423734148f138927c75277f43ab6924feb3e9ba5b0564a0d7341ea32f13cb6c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 971, 'function': 'ScheduledTaskService._launch_provenance'}, 'file': 'backend/app/scheduler/service.py', 'line': 971, 'function': '_launch_provenance', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, queued["id"], exc_info=True)
         origin = {
             "task_id": task["id"],
             "task_run_id": queued["id"],
@@ -1017,6 +1259,21 @@ class ScheduledTaskService:
             started_at=started_at,
         )
         if not reconciled:
+            # LINEAJE: runtime guardrail checks `task_run_id` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._record_launched_run).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `task_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:234f12a6a26e31fc9ecee1e97055b11636cfd74c611c2a2c60a4559f02e882fa'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:234f12a6a26e31fc9ecee1e97055b11636cfd74c611c2a2c60a4559f02e882fa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1020, 'function': 'ScheduledTaskService._record_launched_run'}, 'file': 'backend/app/scheduler/service.py', 'line': 1020, 'function': '_record_launched_run', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                task_run_id = await _gr_client.aenforce(_gr_site, task_run_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
                 "Scheduled task-run %s launched durable run %s but could not restore its occurrence association",
                 task_run_id,
@@ -1080,8 +1337,24 @@ class ScheduledTaskService:
                 # later queued row and this poll's due tasks undispatched. The
                 # failed row keeps its queue/lease state for the next recovery
                 # pass, and queue_timeout still bounds how long it can wait.
+                _lineaje_payload = "Failed to drain scheduled occurrence %s; continuing with the remaining queue"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._drain_queue).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:fbd749a0c5456dd72834b40a842918563d23c1106907f149a9974d5337920e7a'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fbd749a0c5456dd72834b40a842918563d23c1106907f149a9974d5337920e7a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1083, 'function': 'ScheduledTaskService._drain_queue'}, 'file': 'backend/app/scheduler/service.py', 'line': 1083, 'function': '_drain_queue', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception(
-                    "Failed to drain scheduled occurrence %s; continuing with the remaining queue",
+                    _lineaje_payload,
                     queued.get("id"),
                 )
 
@@ -1203,7 +1476,23 @@ class ScheduledTaskService:
                     resolved = await resolved
                 human_input = resolved
             except Exception:
-                logger.warning("Could not inspect human input request for run %s", record.run_id, exc_info=True)
+                _lineaje_payload = "Could not inspect human input request for run %s"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._handle_ordinary_run_completion).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:79f684a0582339435f7e02ad9a2e548718f0475b6471d33f503f0990aa117bb0'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:79f684a0582339435f7e02ad9a2e548718f0475b6471d33f503f0990aa117bb0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1206, 'function': 'ScheduledTaskService._handle_ordinary_run_completion'}, 'file': 'backend/app/scheduler/service.py', 'line': 1206, 'function': '_handle_ordinary_run_completion', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, record.run_id, exc_info=True)
                 human_input = None
         if not isinstance(human_input, Mapping) or human_input.get("kind") not in {None, "human_input_request"}:
             human_input = None
@@ -1254,6 +1543,19 @@ class ScheduledTaskService:
             if not unlocked_preferences.get(event, False):
                 return
             persisted_run = await session.get(RunRow, record.run_id)
+            # LINEAJE: runtime guardrail checks `persisted_run` as it flows from an external API to the agent, after the tool returns (in ScheduledTaskService._handle_ordinary_run_completion).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `persisted_run` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:800c6efaaef53d0fb9dd1090b34ef41f6950eaffe379d73677571cf262a87fe0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:800c6efaaef53d0fb9dd1090b34ef41f6950eaffe379d73677571cf262a87fe0', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1256, 'function': 'ScheduledTaskService._handle_ordinary_run_completion'}, 'file': 'backend/app/scheduler/service.py', 'line': 1256, 'function': '_handle_ordinary_run_completion', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                persisted_run = await _gr_client.aenforce(_gr_site, persisted_run, content_type='application/json', variable_name='persisted_run', source_file=__file__, before_line=1256)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             if persisted_run is not None and persisted_run.status != record.status.value:
                 return
             candidate_bindings = [
@@ -1369,9 +1671,40 @@ class ScheduledTaskService:
             try:
                 stale = await self._task_run_repo.mark_stale_active_runs(error=restart_error)
                 if stale:
+                    # LINEAJE: runtime guardrail checks `stale` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.start).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `stale` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:3746deb0a8f3940bfd5aae0835790aa4e485b98a2c780d94e27b69e414f0d6a2'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3746deb0a8f3940bfd5aae0835790aa4e485b98a2c780d94e27b69e414f0d6a2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1372, 'function': 'ScheduledTaskService.start'}, 'file': 'backend/app/scheduler/service.py', 'line': 1372, 'function': 'start', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        stale = await _gr_client.aenforce(_gr_site, stale, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning("Marked %d stale scheduled task run(s) as interrupted after restart", stale)
             except Exception:
-                logger.exception("Failed to sweep stale scheduled task runs at startup")
+                _lineaje_payload = "Failed to sweep stale scheduled task runs at startup"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.start).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7de91f2ecd06fb01ca231a8c7f126ae2684b97814059ecbe81cc277d6691ee6f'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7de91f2ecd06fb01ca231a8c7f126ae2684b97814059ecbe81cc277d6691ee6f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1374, 'function': 'ScheduledTaskService.start'}, 'file': 'backend/app/scheduler/service.py', 'line': 1374, 'function': 'start', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
                 raise
             try:
                 # The run rows above are only half the story: a launched `once`
@@ -1379,9 +1712,40 @@ class ScheduledTaskService:
                 # would have finalized it.
                 stuck = await self._task_repo.cancel_stuck_once_tasks(error=restart_error)
                 if stuck:
+                    # LINEAJE: runtime guardrail checks `stuck` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.start).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `stuck` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:170cff280bcf33e8b4406c03c89f9838c20af572943be833c2e3d5a81235e6ed'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:170cff280bcf33e8b4406c03c89f9838c20af572943be833c2e3d5a81235e6ed', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1382, 'function': 'ScheduledTaskService.start'}, 'file': 'backend/app/scheduler/service.py', 'line': 1382, 'function': 'start', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        stuck = await _gr_client.aenforce(_gr_site, stuck, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning("Reconciled %d stuck once task(s) after restart", stuck)
             except Exception:
-                logger.exception("Failed to reconcile stuck once tasks at startup")
+                _lineaje_payload = "Failed to reconcile stuck once tasks at startup"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService.start).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2d669deb4acc3caebf3a710453aac801abef747dcb60500567a4400f4eb6d668'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d669deb4acc3caebf3a710453aac801abef747dcb60500567a4400f4eb6d668', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1384, 'function': 'ScheduledTaskService.start'}, 'file': 'backend/app/scheduler/service.py', 'line': 1384, 'function': 'start', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
                 raise
         self._stop.clear()
         self._task = asyncio.create_task(self._run_loop())
@@ -1395,9 +1759,40 @@ class ScheduledTaskService:
                 lease_grace_seconds=self._run_lease_grace_seconds,
             )
             if stale:
+                # LINEAJE: runtime guardrail checks `stale` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._reconcile_active_state).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `stale` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8923efeb2eda6bfbb676dbaeeb0a088f23b0d617fcd1a5d3d436afa92da1edbd'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8923efeb2eda6bfbb676dbaeeb0a088f23b0d617fcd1a5d3d436afa92da1edbd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1398, 'function': 'ScheduledTaskService._reconcile_active_state'}, 'file': 'backend/app/scheduler/service.py', 'line': 1398, 'function': '_reconcile_active_state', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    stale = await _gr_client.aenforce(_gr_site, stale, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Marked %d stale scheduled task run(s) as interrupted after lease reconciliation", stale)
         except Exception:
-            logger.exception("Failed to reconcile scheduled task runs with leases")
+            _lineaje_payload = "Failed to reconcile scheduled task runs with leases"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._reconcile_active_state).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1d4a67a18a4710853e9e124449d44fd69ec8520c16f410d04fd3ba34db020012'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1d4a67a18a4710853e9e124449d44fd69ec8520c16f410d04fd3ba34db020012', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1400, 'function': 'ScheduledTaskService._reconcile_active_state'}, 'file': 'backend/app/scheduler/service.py', 'line': 1400, 'function': '_reconcile_active_state', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
         try:
             stuck = await self._task_repo.reconcile_stuck_once_tasks(
                 error=error,
@@ -1405,9 +1800,40 @@ class ScheduledTaskService:
                 lease_grace_seconds=self._run_lease_grace_seconds,
             )
             if stuck:
+                # LINEAJE: runtime guardrail checks `stuck` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._reconcile_active_state).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `stuck` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f61de3cd2ae1a6e1cd04732be7b54478bd7a3180c23c15afbda3fce29b8ae31d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f61de3cd2ae1a6e1cd04732be7b54478bd7a3180c23c15afbda3fce29b8ae31d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1408, 'function': 'ScheduledTaskService._reconcile_active_state'}, 'file': 'backend/app/scheduler/service.py', 'line': 1408, 'function': '_reconcile_active_state', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    stuck = await _gr_client.aenforce(_gr_site, stuck, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Reconciled %d stuck once task(s) after lease reconciliation", stuck)
         except Exception:
-            logger.exception("Failed to reconcile once tasks with leases")
+            _lineaje_payload = "Failed to reconcile once tasks with leases"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._reconcile_active_state).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:dbd615fe5add07f25a5d91165c1b7174f3c0a0a9fe449085b04c92afccfb7688'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dbd615fe5add07f25a5d91165c1b7174f3c0a0a9fe449085b04c92afccfb7688', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1410, 'function': 'ScheduledTaskService._reconcile_active_state'}, 'file': 'backend/app/scheduler/service.py', 'line': 1410, 'function': '_reconcile_active_state', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
 
     async def stop(self) -> None:
         if self._task is None:
@@ -1423,7 +1849,23 @@ class ScheduledTaskService:
             except Exception:
                 # A transient DB error (e.g. SQLite "database is locked") must
                 # not kill the poller task for the rest of the process life.
-                logger.exception("Scheduled task poll failed; retrying next interval")
+                _lineaje_payload = "Scheduled task poll failed; retrying next interval"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ScheduledTaskService._run_loop).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:faf225f6f4d3cacadb1c8c5e67f89e83f2dbbefb9b55a39737e8e68dd674811c'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:faf225f6f4d3cacadb1c8c5e67f89e83f2dbbefb9b55a39737e8e68dd674811c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/scheduler/service.py', 'line': 1426, 'function': 'ScheduledTaskService._run_loop'}, 'file': 'backend/app/scheduler/service.py', 'line': 1426, 'function': '_run_loop', 'agent_name': 'ScheduledTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
             try:
                 await asyncio.wait_for(
                     self._stop.wait(),

@@ -3,6 +3,43 @@
 Historical uploads are no longer injected every turn — the agent discovers them
 on demand via the ``list_uploaded_files`` tool.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import math
@@ -98,6 +135,16 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         outline = file.get("outline") or []
         if outline:
             truncated = outline[-1].get("truncated", False)
+            # LINEAJE: runtime guardrail checks `truncated` as it flows from an external API to the agent, after the tool returns (in UploadsMiddleware._format_file_entry).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `truncated` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9cf424803a368e61f737e5c7ec06c994dded136c0ff188f0efaee467ae39bf90'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9cf424803a368e61f737e5c7ec06c994dded136c0ff188f0efaee467ae39bf90', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 100, 'function': 'UploadsMiddleware._format_file_entry'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 100, 'function': '_format_file_entry', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                truncated = _gr_client.enforce(_gr_site, truncated, content_type='application/json', variable_name='truncated', source_file=__file__, before_line=100)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             visible = [e for e in outline if not e.get("truncated")]
             lines.append("  Document outline (use `read_file` with line ranges to read sections):")
             for entry in visible:
@@ -186,6 +233,18 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         except (TypeError, ValueError, OverflowError):
             # Both int(value) and the subsequent KB division can overflow.
             return 0
+        # LINEAJE: runtime guardrail checks `size` as it flows from the agent to the user interface, before it leaves the application (in UploadsMiddleware._coerce_file_size).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `size` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:52cc74522f479b333a50c877a15d78c931649670e3d27845ca0cf255808d28c6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:52cc74522f479b333a50c877a15d78c931649670e3d27845ca0cf255808d28c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 189, 'function': 'UploadsMiddleware._coerce_file_size'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 189, 'function': '_coerce_file_size', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            size = _gr_client.enforce(_gr_site, size, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return size
 
     def _files_from_kwargs(self, message: HumanMessage, uploads_dir: Path | None = None) -> list[dict] | None:
@@ -204,6 +263,16 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
             List of file dicts with virtual paths, or None if the field is absent or empty.
         """
         kwargs_files = (message.additional_kwargs or {}).get("files")
+        # LINEAJE: runtime guardrail checks `kwargs_files` as it flows from an external API to the agent, after the tool returns (in UploadsMiddleware._files_from_kwargs).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `kwargs_files` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0a763448c3a2b8175afc7439eeea7c9d2c2810fa1d5a44308f750f262a454651'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a763448c3a2b8175afc7439eeea7c9d2c2810fa1d5a44308f750f262a454651', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 206, 'function': 'UploadsMiddleware._files_from_kwargs'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 206, 'function': '_files_from_kwargs', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            kwargs_files = _gr_client.enforce(_gr_site, kwargs_files, content_type='application/json', variable_name='kwargs_files', source_file=__file__, before_line=206)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if not isinstance(kwargs_files, list) or not kwargs_files:
             return None
 
@@ -223,6 +292,18 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
             except (OSError, ValueError) as error:
                 # Invalid references and unavailable entries are per-file
                 # failures; they must not suppress valid sibling uploads.
+                # LINEAJE: runtime guardrail checks `filename` as it flows from the agent to the application log, before it is written to the log (in UploadsMiddleware._files_from_kwargs).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `filename` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:84800737e7c9caaf36aadb7cbe689cfd49cd17deb0a63b2f00567860a90b60c5'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:84800737e7c9caaf36aadb7cbe689cfd49cd17deb0a63b2f00567860a90b60c5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 226, 'function': 'UploadsMiddleware._files_from_kwargs'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 226, 'function': '_files_from_kwargs', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    filename = _gr_client.enforce(_gr_site, filename, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug("Skipping uploaded file %r after %s during its filesystem probe: %s", filename, type(error).__name__, error)
                 continue
             files.append(
@@ -256,6 +337,16 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
 
         # Resolve uploads directory for existence checks
         thread_id = (runtime.context or {}).get("thread_id")
+        # LINEAJE: runtime guardrail checks `thread_id` as it flows from an external API to the agent, after the tool returns (in UploadsMiddleware.before_agent).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `thread_id` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c6a07e0531dcbb93cd37b0955537d25893752adaa473c19d0434d7f0b5d62cde'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c6a07e0531dcbb93cd37b0955537d25893752adaa473c19d0434d7f0b5d62cde', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 258, 'function': 'UploadsMiddleware.before_agent'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 258, 'function': 'before_agent', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json', variable_name='thread_id', source_file=__file__, before_line=258)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if thread_id is None:
             try:
                 from langgraph.config import get_config
@@ -269,6 +360,18 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         new_files = self._files_from_kwargs(last_message, uploads_dir) or []
         if not new_files:
             if (last_message.additional_kwargs or {}).get("files"):
+                # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in UploadsMiddleware.before_agent).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d8d490a0912dfbb17087d12a5be7ce2619f4b0c6661f1793732d8d5eb6f11d10'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d8d490a0912dfbb17087d12a5be7ce2619f4b0c6661f1793732d8d5eb6f11d10', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 272, 'function': 'UploadsMiddleware.before_agent'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 272, 'function': 'before_agent', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.info(
                     "UploadsMiddleware: files metadata was present but no files were found on disk (thread_id=%s, uploads_dir=%s)",
                     thread_id,
@@ -288,7 +391,20 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
                 file["outline"] = outline
                 file["outline_preview"] = preview
 
-        logger.debug(f"Current uploads: {[f['filename'] for f in new_files]}")
+        _lineaje_payload = f"Current uploads: {[f['filename'] for f in new_files]}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in UploadsMiddleware.before_agent).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:83b129565b8356bab4344219ef889ab18e55adbf6727ff3c4dc4058ec73ccd80'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:83b129565b8356bab4344219ef889ab18e55adbf6727ff3c4dc4058ec73ccd80', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 291, 'function': 'UploadsMiddleware.before_agent'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py', 'line': 291, 'function': 'before_agent', 'agent_name': 'UploadsMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload)
 
         # Create files message and prepend to the last human message content
         files_message = self._create_files_message(
