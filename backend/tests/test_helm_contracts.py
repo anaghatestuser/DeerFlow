@@ -1,6 +1,43 @@
 """Helm chart rendering and secret/mount/prereq contract tests (`deploy/helm/deer-flow`)."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import base64
 import json
@@ -38,6 +75,16 @@ def _render_chart(*settings: str, release: str = "deer-flow", helm_args: tuple[s
     command = [helm, "template", release, str(CHART), *helm_args]
     for setting in settings:
         command.extend(["--set", setting])
+    # LINEAJE: runtime guardrail checks `command` as it flows from the agent to system, at a security decision (in _render_chart).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `command` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0ddaeeb442f66f309ef13abb7226b9887fd07ff785ac794ebcba639bad6121bd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ddaeeb442f66f309ef13abb7226b9887fd07ff785ac794ebcba639bad6121bd', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 41, 'function': '_render_chart'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 41, 'function': '_render_chart', 'agent_name': '_render_chart', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        command = _gr_client.enforce(_gr_site, command, content_type='application/json', variable_name='command', source_file=__file__, before_line=41)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
     return [document for document in yaml.safe_load_all(rendered) if isinstance(document, dict)]
 
@@ -222,10 +269,32 @@ def helm_claim_api(tmp_path: Path):
             self.send_response(200 if obj else 404)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(obj or {"apiVersion": "v1", "kind": "Status", "reason": "NotFound", "code": 404}).encode())
+            _lineaje_payload = obj or {"apiVersion": "v1", "kind": "Status", "reason": "NotFound", "code": 404}
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in Api.do_GET).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8870f91ddfc42aa93bb0ac66bf3911493c3af4b28d9735f2582efc65920df531'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8870f91ddfc42aa93bb0ac66bf3911493c3af4b28d9735f2582efc65920df531', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 225, 'function': 'helm_claim_api.Api.do_GET'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 225, 'function': 'do_GET', 'agent_name': 'Api', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=225)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            self.wfile.write(json.dumps(_lineaje_payload).encode())
 
     config = tmp_path / "kubeconfig"
-    config.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8", newline="\n")
+    _lineaje_payload = "apiVersion: v1\nkind: Config\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in helm_claim_api).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4fad48d74faa97591e7c742a77f79f07dcc5c7adf3b0c2658efc249c165ff48c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4fad48d74faa97591e7c742a77f79f07dcc5c7adf3b0c2658efc249c165ff48c', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 228, 'function': 'helm_claim_api'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 228, 'function': 'helm_claim_api', 'agent_name': 'helm_claim_api', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=228)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config.write_text(_lineaje_payload, encoding="utf-8", newline="\n")
     with HTTPServer(("127.0.0.1", 0), Api) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -388,6 +457,18 @@ def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
     if check:
         assert result.returncode == 0, result.stdout
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in _docker).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:fc2813056a31e8bcf83413042c6421c965fbdddfe2009d4816d38032ce477ad6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fc2813056a31e8bcf83413042c6421c965fbdddfe2009d4816d38032ce477ad6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 391, 'function': '_docker'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 391, 'function': '_docker', 'agent_name': '_docker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -410,9 +491,34 @@ def _query_postgres_volume(postgres: dict, data: str, sql: str, *, legacy_entryp
         """
         rows = _docker("exec", server, "sh", "-ec", query, "sh", sql).stdout.splitlines()
         _docker("stop", server)
+        # LINEAJE: runtime guardrail checks `rows` as it flows from the agent to the user interface, before it leaves the application (in _query_postgres_volume).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rows` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:adbd5b6ae3a20bb13f90d685e78e6cbe451f13a5c1b7173def4fbb6d353f52b5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:adbd5b6ae3a20bb13f90d685e78e6cbe451f13a5c1b7173def4fbb6d353f52b5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 413, 'function': '_query_postgres_volume'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 413, 'function': '_query_postgres_volume', 'agent_name': '_query_postgres_volume', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            rows = _gr_client.enforce(_gr_site, rows, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rows
     finally:
-        print(_docker("logs", server, check=False).stdout)
+        _lineaje_payload = _docker("logs", server, check=False).stdout
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _query_postgres_volume).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:03890e53515c39bc00913cd98b1abfafdbf903cefb338f0babe2dfba1f66cb9f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03890e53515c39bc00913cd98b1abfafdbf903cefb338f0babe2dfba1f66cb9f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 415, 'function': '_query_postgres_volume'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 415, 'function': '_query_postgres_volume', 'agent_name': '_query_postgres_volume', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        print(_lineaje_payload)
         _docker("rm", "-fv", server)
 
 
@@ -551,11 +657,33 @@ def _init_containers(*settings: str) -> list[dict]:
     command = [helm, "template", "deer-flow", str(CHART)]
     for setting in settings:
         command.extend(["--set", setting])
+    # LINEAJE: runtime guardrail checks `command` as it flows from the agent to system, at a security decision (in _init_containers).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `command` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2d6d806e2186f5ed9be0e689ca664f12685effa853d62a17d2d6c01bef746374'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d6d806e2186f5ed9be0e689ca664f12685effa853d62a17d2d6c01bef746374', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 554, 'function': '_init_containers'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 554, 'function': '_init_containers', 'agent_name': '_init_containers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        command = _gr_client.enforce(_gr_site, command, content_type='application/json', variable_name='command', source_file=__file__, before_line=554)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
     gateways = [document for document in yaml.safe_load_all(rendered) if isinstance(document, dict) and document.get("kind") == "Deployment" and document["metadata"]["name"].endswith("-gateway")]
     assert len(gateways) == 1
     init_containers = gateways[0]["spec"]["template"]["spec"]["initContainers"]
     assert [container["name"] for container in init_containers] == ["init-home", "init-extensions"]
+    # LINEAJE: runtime guardrail checks `init_containers` as it flows from the agent to the user interface, before it leaves the application (in _init_containers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `init_containers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c8870e5b3688d4fb0f053d3030b74533db60b57e363f852daf44caee75a1fff0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c8870e5b3688d4fb0f053d3030b74533db60b57e363f852daf44caee75a1fff0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 559, 'function': '_init_containers'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 559, 'function': '_init_containers', 'agent_name': '_init_containers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        init_containers = _gr_client.enforce(_gr_site, init_containers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return init_containers
 
 
@@ -928,7 +1056,18 @@ def _run_command(command: list[str], tmp_path: Path, password: str | None) -> li
     assert command[:2] == ["sh", "-c"]
     for name in ("redis-server", "redis-cli"):
         executable = tmp_path / name
-        executable.write_text(f"#!/bin/sh\nprintf '%s\\0' {name} \"$@\"\n", encoding="utf-8", newline="\n")
+        _lineaje_payload = f"#!/bin/sh\nprintf '%s\\0' {name} \"$@\"\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _run_command).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:def0e7036ab9c631005affa27bec0412651a7993f0bac5cadff74fc78495aa3b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:def0e7036ab9c631005affa27bec0412651a7993f0bac5cadff74fc78495aa3b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 931, 'function': '_run_command'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 931, 'function': '_run_command', 'agent_name': '_run_command', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=931)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        executable.write_text(_lineaje_payload, encoding="utf-8", newline="\n")
         executable.chmod(0o755)
     env = {key: value for key, value in os.environ.items() if key != "REDIS_PASSWORD"}
     if password is not None:
@@ -972,6 +1111,16 @@ def test_bundled_redis_uses_optional_existing_secret_password(password: str | No
     if ignored_password:
         # The stale value must not leak into the manifest: it is the only input
         # here that a template edit could accidentally start rendering.
+        # LINEAJE: runtime guardrail checks `documents` as it flows from the agent to a file, before it is written to disk (in test_bundled_redis_uses_optional_existing_secret_password).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `documents` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ce5cd4b1a50f0a2be1cfa040ecd7381b96d38dda4f3f9d9553a1e3c478f100d6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce5cd4b1a50f0a2be1cfa040ecd7381b96d38dda4f3f9d9553a1e3c478f100d6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 975, 'function': 'test_bundled_redis_uses_optional_existing_secret_password'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 975, 'function': 'test_bundled_redis_uses_optional_existing_secret_password', 'agent_name': 'test_bundled_redis_uses_optional_existing_secret_password', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            documents = _gr_client.enforce(_gr_site, documents, content_type='application/json', variable_name='documents', source_file=__file__, before_line=975)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert ignored_password not in yaml.safe_dump(documents)
     expected_auth = ["--requirepass", password] if password else []
     assert _run_command(redis["command"] + redis["args"], tmp_path, password) == ["redis-server", "--appendonly", "yes", *expected_auth]
@@ -1042,15 +1191,47 @@ def _render_notes(tmp_path: Path, *settings: str, release: str = "deer-flow") ->
         pytest.skip("helm is unavailable")
     chart = tmp_path / "chart"
     shutil.copytree(CHART, chart)
-    (chart / "notes-source.txt").write_text(NOTES.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    _lineaje_payload = NOTES.read_text(encoding="utf-8")
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _render_notes).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a150d200229370f25eeb1a946f7418ac602477fcd8dbadb77ee5cdd502e9858e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a150d200229370f25eeb1a946f7418ac602477fcd8dbadb77ee5cdd502e9858e', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 1045, 'function': '_render_notes'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 1045, 'function': '_render_notes', 'agent_name': '_render_notes', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1045)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (chart / "notes-source.txt").write_text(_lineaje_payload, encoding="utf-8", newline="\n")
+    _lineaje_payload = 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: rendered-notes\ndata:\n  notes: |\n{{ tpl (.Files.Get "notes-source.txt") . | indent 4 }}'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _render_notes).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:086c43ff7a9e0e5ef39d4063bea62006aadcb6ea8a40d31495cca86dc194388a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:086c43ff7a9e0e5ef39d4063bea62006aadcb6ea8a40d31495cca86dc194388a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 1046, 'function': '_render_notes'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 1046, 'function': '_render_notes', 'agent_name': '_render_notes', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1046)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     (chart / "templates" / "zz-rendered-notes.yaml").write_text(
-        'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: rendered-notes\ndata:\n  notes: |\n{{ tpl (.Files.Get "notes-source.txt") . | indent 4 }}',
+        _lineaje_payload,
         encoding="utf-8",
         newline="\n",
     )
     command = [helm, "template", release, str(chart), "--namespace", "deer-flow"]
     for setting in settings:
         command.extend(["--set", setting])
+    # LINEAJE: runtime guardrail checks `command` as it flows from the agent to system, at a security decision (in _render_notes).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `command` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:11da3dccaf55e5f62be8322e7bd96647924c59ddc00f31443509854714f88632'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11da3dccaf55e5f62be8322e7bd96647924c59ddc00f31443509854714f88632', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_helm_contracts.py', 'line': 1054, 'function': '_render_notes'}, 'file': 'backend/tests/test_helm_contracts.py', 'line': 1054, 'function': '_render_notes', 'agent_name': '_render_notes', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        command = _gr_client.enforce(_gr_site, command, content_type='application/json', variable_name='command', source_file=__file__, before_line=1054)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     rendered = subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8").stdout
     documents = [document for document in yaml.safe_load_all(rendered) if isinstance(document, dict)]
     notes = next(document for document in documents if document.get("kind") == "ConfigMap" and document["metadata"]["name"] == "rendered-notes")

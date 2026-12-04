@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import ipaddress
@@ -93,7 +130,18 @@ def test_local_use_nat64_prefix_rejected_independent_of_interpreter_flags(monkey
 def test_policy_denial_and_temporary_or_sandbox_grants(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "policy.sqlite3")
     monkeypatch.setenv("DEERFLOW_NETWORK_MODE", "allowlist")
-    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(["pypi.org"]))
+    _lineaje_payload = ["pypi.org"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_policy_denial_and_temporary_or_sandbox_grants).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:95f1abc9590910a5834e5cce4738425c7aa2d2ed1a75160397a19815b80a5b99'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:95f1abc9590910a5834e5cce4738425c7aa2d2ed1a75160397a19815b80a5b99', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 96, 'function': 'test_policy_denial_and_temporary_or_sandbox_grants'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 96, 'function': 'test_policy_denial_and_temporary_or_sandbox_grants', 'agent_name': 'test_policy_denial_and_temporary_or_sandbox_grants', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=96)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(_lineaje_payload))
 
     assert network_proxy.policy_allows("pypi.org", 443, now=100)
     assert not network_proxy.policy_allows("example.com", 443, now=100)
@@ -245,7 +293,21 @@ async def test_resolve_public_returns_every_validated_answer_and_open_retries(mo
 async def test_denied_destination_is_rejected_without_dns_resolution(tmp_path, monkeypatch, mode: str) -> None:
     monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "policy.sqlite3")
     monkeypatch.setenv("DEERFLOW_NETWORK_MODE", mode)
-    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(["allowed.example"]))
+    _lineaje_payload = ["allowed.example"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_denied_destination_is_rejected_without_dns_resolution).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3d7dab724585d0c0cf4a9d36faabbd10afa17758f86a4dbc1363c5b6f796c759'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3d7dab724585d0c0cf4a9d36faabbd10afa17758f86a4dbc1363c5b6f796c759', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 248, 'function': 'test_denied_destination_is_rejected_without_dns_resolution'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 248, 'function': 'test_denied_destination_is_rejected_without_dns_resolution', 'agent_name': 'test_denied_destination_is_rejected_without_dns_resolution', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=248)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(_lineaje_payload))
     monkeypatch.delenv("DEERFLOW_RECORD_DENIALS", raising=False)
     resolutions: list[tuple[str, int]] = []
 
@@ -473,7 +535,21 @@ async def test_denied_destination_still_gets_403_when_the_policy_database_fails(
     """
     monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "policy.sqlite3")
     monkeypatch.setenv("DEERFLOW_NETWORK_MODE", "allowlist")
-    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(["allowed.example"]))
+    _lineaje_payload = ["allowed.example"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_denied_destination_still_gets_403_when_the_policy_database_fails).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:33f0d1a048945f846b3141d2d7ae02acd10cae8572cb538226c55006737914f6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:33f0d1a048945f846b3141d2d7ae02acd10cae8572cb538226c55006737914f6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 476, 'function': 'test_denied_destination_still_gets_403_when_the_policy_database_fails'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 476, 'function': 'test_denied_destination_still_gets_403_when_the_policy_database_fails', 'agent_name': 'test_denied_destination_still_gets_403_when_the_policy_database_fails', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=476)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(_lineaje_payload))
     monkeypatch.setenv("DEERFLOW_RECORD_DENIALS", "1")
 
     def full_database() -> None:
@@ -560,6 +636,16 @@ def test_pruning_never_removes_a_card_a_user_is_currently_viewing(tmp_path, monk
 
     with network_proxy._connect_db() as db:
         row = db.execute("SELECT surfaced, decision FROM events WHERE request_id = ?", (surfaced,)).fetchone()
+        # LINEAJE: runtime guardrail checks `row` as it flows from a database to the agent, after the tool returns (in test_pruning_never_removes_a_card_a_user_is_currently_viewing).
+        #   Detected: this statement moves data from a database to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `row` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:264c135f17dca4d684f1e96f9c4e89aa9395a936d4c7ebfd4a372ea22e47a513'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:264c135f17dca4d684f1e96f9c4e89aa9395a936d4c7ebfd4a372ea22e47a513', phase='post_tool', boundary={'source': 'database', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='database', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 562, 'function': 'test_pruning_never_removes_a_card_a_user_is_currently_viewing'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 562, 'function': 'test_pruning_never_removes_a_card_a_user_is_currently_viewing', 'agent_name': 'test_pruning_never_removes_a_card_a_user_is_currently_viewing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            row = _gr_client.enforce(_gr_site, row, content_type='application/json', variable_name='row', source_file=__file__, before_line=562)
+        except _gr_client.GuardrailUnavailableError:
+            pass
 
     assert row == (1, None)
     assert network_proxy.decide(surfaced, "allow_temporary", ttl=60)
@@ -600,7 +686,21 @@ async def test_oversized_method_is_truncated_in_storage_and_denials_stay_bounded
     db_path = tmp_path / "policy.sqlite3"
     monkeypatch.setattr(network_proxy, "POLICY_DB", db_path)
     monkeypatch.setenv("DEERFLOW_NETWORK_MODE", "allowlist")
-    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(["allowed.example"]))
+    _lineaje_payload = ["allowed.example"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_oversized_method_is_truncated_in_storage_and_denials_stay_bounded).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bb3e1509695ab8c5c5635bc41b870b79149ff95eef158b71208b1ac0062f02c5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bb3e1509695ab8c5c5635bc41b870b79149ff95eef158b71208b1ac0062f02c5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 603, 'function': 'test_oversized_method_is_truncated_in_storage_and_denials_stay_bounded'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 603, 'function': 'test_oversized_method_is_truncated_in_storage_and_denials_stay_bounded', 'agent_name': 'test_oversized_method_is_truncated_in_storage_and_denials_stay_bounded', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=603)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(_lineaje_payload))
     monkeypatch.setenv("DEERFLOW_RECORD_DENIALS", "1")
 
     oversized_method = b"X" * 60_000
@@ -690,6 +790,16 @@ def test_full_history_trims_itself_instead_of_evicting_pending_denials(tmp_path,
     assert [event["request_id"] for event in network_proxy.pending_events()] == [first]
     with network_proxy._connect_db() as db:
         row = db.execute("SELECT decision FROM events WHERE request_id = ?", (second,)).fetchone()
+        # LINEAJE: runtime guardrail checks `row` as it flows from a database to the agent, after the tool returns (in test_full_history_trims_itself_instead_of_evicting_pending_denials).
+        #   Detected: this statement moves data from a database to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `row` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ba6c1fab230a58556fcfb738e9d2325f398e1b05a8363a064f6abeb9edd1edef'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ba6c1fab230a58556fcfb738e9d2325f398e1b05a8363a064f6abeb9edd1edef', phase='post_tool', boundary={'source': 'database', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='database', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 692, 'function': 'test_full_history_trims_itself_instead_of_evicting_pending_denials'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 692, 'function': 'test_full_history_trims_itself_instead_of_evicting_pending_denials', 'agent_name': 'test_full_history_trims_itself_instead_of_evicting_pending_denials', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            row = _gr_client.enforce(_gr_site, row, content_type='application/json', variable_name='row', source_file=__file__, before_line=692)
+        except _gr_client.GuardrailUnavailableError:
+            pass
     assert row == ("superseded",)
 
 
@@ -716,6 +826,16 @@ def test_pre_decided_at_database_migrates_and_keeps_old_decisions(tmp_path, monk
     with network_proxy._connect_db() as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(events)")}
         row = db.execute("SELECT decision, decided_at FROM events WHERE request_id = 'r1'").fetchone()
+        # LINEAJE: runtime guardrail checks `row` as it flows from a database to the agent, after the tool returns (in test_pre_decided_at_database_migrates_and_keeps_old_decisions).
+        #   Detected: this statement moves data from a database to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `row` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:625908123ef7e3f8f3327d8037e087db92108578d2ed60db0dd461d22d785176'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:625908123ef7e3f8f3327d8037e087db92108578d2ed60db0dd461d22d785176', phase='post_tool', boundary={'source': 'database', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='database', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 718, 'function': 'test_pre_decided_at_database_migrates_and_keeps_old_decisions'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 718, 'function': 'test_pre_decided_at_database_migrates_and_keeps_old_decisions', 'agent_name': 'test_pre_decided_at_database_migrates_and_keeps_old_decisions', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            row = _gr_client.enforce(_gr_site, row, content_type='application/json', variable_name='row', source_file=__file__, before_line=718)
+        except _gr_client.GuardrailUnavailableError:
+            pass
     assert "decided_at" in columns
     assert row == ("allow_temporary", None)
     assert network_proxy.decide("r1", "allow_temporary", ttl=60)
@@ -732,7 +852,21 @@ async def test_lookup_failure_does_not_create_an_approval_card(tmp_path, monkeyp
     """
     monkeypatch.setattr(network_proxy, "POLICY_DB", tmp_path / "policy.sqlite3")
     monkeypatch.setenv("DEERFLOW_NETWORK_MODE", "allowlist")
-    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps([]))
+    _lineaje_payload = []
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_lookup_failure_does_not_create_an_approval_card).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:21b50c01091b15c1f28469202fe4e15a5267f0adf157a9ace3b0d054c27a7553'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:21b50c01091b15c1f28469202fe4e15a5267f0adf157a9ace3b0d054c27a7553', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 735, 'function': 'test_lookup_failure_does_not_create_an_approval_card'}, 'file': 'backend/tests/test_aio_sandbox_network_proxy.py', 'line': 735, 'function': 'test_lookup_failure_does_not_create_an_approval_card', 'agent_name': 'test_lookup_failure_does_not_create_an_approval_card', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=735)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    monkeypatch.setenv("DEERFLOW_ALLOW_DOMAINS_JSON", json.dumps(_lineaje_payload))
     monkeypatch.setenv("DEERFLOW_RECORD_DENIALS", "1")
 
     def failing_lookup(host: str, port: int) -> bool:

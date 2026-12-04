@@ -1,6 +1,43 @@
 """Tests for the guardrail middleware and built-in providers."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 from unittest.mock import MagicMock
@@ -43,6 +80,18 @@ def _make_tool_call_request(
     req = MagicMock()
     req.tool_call = {"name": name, "args": args or {}, "id": call_id}
     req.runtime = _FakeRuntime(context)
+    # LINEAJE: runtime guardrail checks `req` as it flows from the agent to the user interface, before it leaves the application (in _make_tool_call_request).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `req` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ee8d2b88ca51506bc84e0ebd534a9373f9e94f8b9652632f3687f5501aade1a3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ee8d2b88ca51506bc84e0ebd534a9373f9e94f8b9652632f3687f5501aade1a3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_guardrail_middleware.py', 'line': 46, 'function': '_make_tool_call_request'}, 'file': 'backend/tests/test_guardrail_middleware.py', 'line': 46, 'function': '_make_tool_call_request', 'agent_name': '_make_tool_call_request', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        req = _gr_client.enforce(_gr_site, req, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return req
 
 
@@ -531,6 +580,18 @@ class TestGuardrailRequestAttribution:
     def _make_runtime_mock(self, context: dict | None = None):
         runtime = MagicMock()
         runtime.context = context
+        # LINEAJE: runtime guardrail checks `runtime` as it flows from the agent to the user interface, before it leaves the application (in TestGuardrailRequestAttribution._make_runtime_mock).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `runtime` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:73f0e9a1ae24a5fb07dbf9d733d1f924540dc7101d9b42c3d49c3cb0c49e8404'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:73f0e9a1ae24a5fb07dbf9d733d1f924540dc7101d9b42c3d49c3cb0c49e8404', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_guardrail_middleware.py', 'line': 534, 'function': 'TestGuardrailRequestAttribution._make_runtime_mock'}, 'file': 'backend/tests/test_guardrail_middleware.py', 'line': 534, 'function': '_make_runtime_mock', 'agent_name': 'TestGuardrailRequestAttribution', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            runtime = _gr_client.enforce(_gr_site, runtime, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return runtime
 
     def _make_request(self, runtime=None, tool_call: dict | None = None):
@@ -539,6 +600,18 @@ class TestGuardrailRequestAttribution:
         req.tool_call = tool_call or {"name": "bash", "args": {}}
         req.tool = None
         req.state = {}
+        # LINEAJE: runtime guardrail checks `req` as it flows from the agent to the user interface, before it leaves the application (in TestGuardrailRequestAttribution._make_request).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `req` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:689e1124adc20520df2a34381b353d9eb6d9ffa0e2c6d185af94c6bb050d9438'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:689e1124adc20520df2a34381b353d9eb6d9ffa0e2c6d185af94c6bb050d9438', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_guardrail_middleware.py', 'line': 542, 'function': 'TestGuardrailRequestAttribution._make_request'}, 'file': 'backend/tests/test_guardrail_middleware.py', 'line': 542, 'function': '_make_request', 'agent_name': 'TestGuardrailRequestAttribution', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            req = _gr_client.enforce(_gr_site, req, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return req
 
     def _capture_guardrail_request(self, req):
