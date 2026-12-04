@@ -25,6 +25,43 @@ opt out of this wrapper explicitly.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import re
@@ -76,6 +113,18 @@ def _make_sync_wrap_delegate(hook: str):
     def delegate(self: IsolatedMiddleware, request: Any, handler: Callable[[Any], Any]) -> Any:
         return self._invoke_sync(hook, getattr(self._inner, hook), request, handler)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from the agent to the user interface, before it leaves the application (in _make_sync_wrap_delegate).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b6ecd28f5c436fc49a2b75907782a51bf5c097e25a95cf010832af619514bdc1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b6ecd28f5c436fc49a2b75907782a51bf5c097e25a95cf010832af619514bdc1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 79, 'function': '_make_sync_wrap_delegate'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 79, 'function': '_make_sync_wrap_delegate', 'agent_name': '_make_sync_wrap_delegate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -83,6 +132,18 @@ def _make_async_wrap_delegate(hook: str):
     async def delegate(self: IsolatedMiddleware, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         return await self._invoke_async(hook, getattr(self._inner, hook), request, handler)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from the agent to the user interface, before it leaves the application (in _make_async_wrap_delegate).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e174f85793776dee472a583e7fa293f04a754b5b9e7e9539f9db5a1101ac1acd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e174f85793776dee472a583e7fa293f04a754b5b9e7e9539f9db5a1101ac1acd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 86, 'function': '_make_async_wrap_delegate'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 86, 'function': '_make_async_wrap_delegate', 'agent_name': '_make_async_wrap_delegate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -90,6 +151,18 @@ def _make_sync_wrap_passthrough():
     def delegate(self: IsolatedMiddleware, request: Any, handler: Callable[[Any], Any]) -> Any:
         return handler(request)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from a tool to the user interface, before it leaves the application (in _make_sync_wrap_passthrough).
+    #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7acf8e65d410003af0f2e072559082f9b20edbee53f5a3e30e48173dff58cba2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7acf8e65d410003af0f2e072559082f9b20edbee53f5a3e30e48173dff58cba2', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 93, 'function': '_make_sync_wrap_passthrough'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 93, 'function': '_make_sync_wrap_passthrough', 'agent_name': '_make_sync_wrap_passthrough', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -97,6 +170,18 @@ def _make_async_wrap_passthrough():
     async def delegate(self: IsolatedMiddleware, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         return await handler(request)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from a tool to the user interface, before it leaves the application (in _make_async_wrap_passthrough).
+    #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b308e8436e4553f8ac050fe695ec3d3cfa8e328131f9ebcc9e2b59ba3dc8a188'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b308e8436e4553f8ac050fe695ec3d3cfa8e328131f9ebcc9e2b59ba3dc8a188', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 100, 'function': '_make_async_wrap_passthrough'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 100, 'function': '_make_async_wrap_passthrough', 'agent_name': '_make_async_wrap_passthrough', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -104,6 +189,18 @@ def _make_sync_lifecycle_delegate(hook: str):
     def delegate(self: IsolatedMiddleware, state: Any, runtime: Any) -> Any:
         return self._invoke_lifecycle_sync(hook, state, runtime)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from the agent to the user interface, before it leaves the application (in _make_sync_lifecycle_delegate).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e562a3cf24c27f366d48a51b1b68326db364831afacd13a94ffbdd02bb869a50'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e562a3cf24c27f366d48a51b1b68326db364831afacd13a94ffbdd02bb869a50', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 107, 'function': '_make_sync_lifecycle_delegate'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 107, 'function': '_make_sync_lifecycle_delegate', 'agent_name': '_make_sync_lifecycle_delegate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -111,6 +208,18 @@ def _make_async_lifecycle_delegate(hook: str):
     async def delegate(self: IsolatedMiddleware, state: Any, runtime: Any) -> Any:
         return await self._invoke_lifecycle_async(hook, state, runtime)
 
+    # LINEAJE: runtime guardrail checks `delegate` as it flows from the agent to the user interface, before it leaves the application (in _make_async_lifecycle_delegate).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b8a71481652b8448ace2afef1f413e23e86a70c6dda489126ce9e9a00218c6ac'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b8a71481652b8448ace2afef1f413e23e86a70c6dda489126ce9e9a00218c6ac', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 114, 'function': '_make_async_lifecycle_delegate'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 114, 'function': '_make_async_lifecycle_delegate', 'agent_name': '_make_async_lifecycle_delegate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        delegate = _gr_client.enforce(_gr_site, delegate, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return delegate
 
 
@@ -147,6 +256,18 @@ def _wrapper_subclass(hooks: frozenset[str]) -> type[IsolatedMiddleware]:
                     namespace[sync_hook] = _make_sync_wrap_passthrough()
             subclass = type(IsolatedMiddleware.__name__, (IsolatedMiddleware,), namespace)
             _subclass_cache[hooks] = subclass
+        # LINEAJE: runtime guardrail checks `subclass` as it flows from the agent to the user interface, before it leaves the application (in _wrapper_subclass).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `subclass` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:53aa3d547bfbbc43c15961e6c8ac7466f938a53063eee0378463f26feaf68b64'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:53aa3d547bfbbc43c15961e6c8ac7466f938a53063eee0378463f26feaf68b64', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 150, 'function': '_wrapper_subclass'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 150, 'function': '_wrapper_subclass', 'agent_name': '_wrapper_subclass', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            subclass = _gr_client.enforce(_gr_site, subclass, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return subclass
 
 
@@ -202,6 +323,18 @@ class IsolatedMiddleware(AgentMiddleware):
         """
         clone = object.__new__(type(self))
         clone.__dict__.update(self.__dict__)
+        # LINEAJE: runtime guardrail checks `clone` as it flows from the agent to the user interface, before it leaves the application (in IsolatedMiddleware.__copy__).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `clone` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:af80b2ef5c2cbb39ce8da3bc3b4fc5bc295671ec7cc46023998227822e88d709'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:af80b2ef5c2cbb39ce8da3bc3b4fc5bc295671ec7cc46023998227822e88d709', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 205, 'function': 'IsolatedMiddleware.__copy__'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 205, 'function': '__copy__', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            clone = _gr_client.enforce(_gr_site, clone, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return clone
 
     @property
@@ -221,11 +354,36 @@ class IsolatedMiddleware(AgentMiddleware):
 
     def _report(self, hook: str, exc: Exception) -> None:
         message = f"{type(self._inner).__name__}.{hook} failed and was skipped: {exc}"
+        # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the application log, before it is written to the log (in IsolatedMiddleware._report).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:14902c8709ce1aaf577e3169003afce28de9391ef5229206237d551fb9e0c314'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:14902c8709ce1aaf577e3169003afce28de9391ef5229206237d551fb9e0c314', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 224, 'function': 'IsolatedMiddleware._report'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 224, 'function': '_report', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            message = _gr_client.enforce(_gr_site, message, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.exception("Extension %s: %s", self._source, message)
         try:
             self._on_error(Diagnostic.error(self._source, message))
         except Exception:  # pragma: no cover - reporting must never raise
-            logger.exception("Extension %s: diagnostic reporting failed", self._source)
+            _lineaje_payload = "Extension %s: diagnostic reporting failed"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in IsolatedMiddleware._report).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6c2f0b7a3d253db0efe6c9b383e1ffd649ec5c13fb582bd280823027ad8dcf12'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6c2f0b7a3d253db0efe6c9b383e1ffd649ec5c13fb582bd280823027ad8dcf12', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 228, 'function': 'IsolatedMiddleware._report'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 228, 'function': '_report', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, self._source)
 
     def _invoke_sync(
         self,
@@ -273,6 +431,18 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise duplicate_call_error
             if not handler_called:
                 raise RuntimeError(f"{type(self._inner).__name__}.{hook} did not call the downstream handler")
+            # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+            #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0b28709e38009c88391149df78e7b22c1822aaabd033a4e3422a0bc22ccb15cd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0b28709e38009c88391149df78e7b22c1822aaabd033a4e3422a0bc22ccb15cd', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 276, 'function': 'IsolatedMiddleware._invoke_sync'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 276, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                handler_result = _gr_client.enforce(_gr_site, handler_result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return handler_result
         except GraphBubbleUp as exc:
             if handler_error is not None:
@@ -281,6 +451,18 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise handler_error.with_traceback(handler_error_traceback) from None
             if handler_succeeded:
                 self._report(hook, duplicate_call_error or exc)
+                # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+                #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:734e46ed6f7cca1c5a423ccd95981c1f820160eabe8791e3a28c8949c6eac740'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:734e46ed6f7cca1c5a423ccd95981c1f820160eabe8791e3a28c8949c6eac740', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 284, 'function': 'IsolatedMiddleware._invoke_sync'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 284, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    handler_result = _gr_client.enforce(_gr_site, handler_result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return handler_result
             raise
         except Exception as exc:
@@ -290,6 +472,18 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise handler_error.with_traceback(handler_error_traceback) from None
             self._report(hook, exc)
             if handler_succeeded:
+                # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+                #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:95b76ba2ea57c94d0d6ac9b70861ed366defb6137c7bbb685910703a72cf4f3f'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:95b76ba2ea57c94d0d6ac9b70861ed366defb6137c7bbb685910703a72cf4f3f', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 293, 'function': 'IsolatedMiddleware._invoke_sync'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 293, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    handler_result = _gr_client.enforce(_gr_site, handler_result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return handler_result
             return handler(request)
 
@@ -339,6 +533,21 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise duplicate_call_error
             if not handler_called:
                 raise RuntimeError(f"{type(self._inner).__name__}.{hook} did not call the downstream handler")
+            # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+            #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5db40b5f3f057588ca160f3d7e4e07606b867c72f1e4001370678216eaa5659c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5db40b5f3f057588ca160f3d7e4e07606b867c72f1e4001370678216eaa5659c', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 342, 'function': 'IsolatedMiddleware._invoke_async'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 342, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                handler_result = await _gr_client.aenforce(_gr_site, handler_result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return handler_result
         except GraphBubbleUp as exc:
             if handler_error is not None:
@@ -347,6 +556,21 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise handler_error.with_traceback(handler_error_traceback) from None
             if handler_succeeded:
                 self._report(hook, duplicate_call_error or exc)
+                # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+                #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:474387e0ab77f0509a1ed172ecb136e4702b8750e8493a14e3dc6c2ffc8f214d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:474387e0ab77f0509a1ed172ecb136e4702b8750e8493a14e3dc6c2ffc8f214d', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 350, 'function': 'IsolatedMiddleware._invoke_async'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 350, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    handler_result = await _gr_client.aenforce(_gr_site, handler_result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return handler_result
             raise
         except Exception as exc:
@@ -356,6 +580,21 @@ class IsolatedMiddleware(AgentMiddleware):
                 raise handler_error.with_traceback(handler_error_traceback) from None
             self._report(hook, exc)
             if handler_succeeded:
+                # LINEAJE: runtime guardrail checks `handler_result` as it flows from a tool to the user interface, before it leaves the application (in IsolatedMiddleware.tracked_handler).
+                #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c9f6a605d174e470fcddbdd768c7bbd619a5dd2827a09a14800485ec9de8abd8'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c9f6a605d174e470fcddbdd768c7bbd619a5dd2827a09a14800485ec9de8abd8', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 359, 'function': 'IsolatedMiddleware._invoke_async'}, 'file': 'backend/packages/harness/deerflow/extensions/isolation.py', 'line': 359, 'function': 'tracked_handler', 'agent_name': 'IsolatedMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    handler_result = await _gr_client.aenforce(_gr_site, handler_result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return handler_result
             return await handler(request)
 

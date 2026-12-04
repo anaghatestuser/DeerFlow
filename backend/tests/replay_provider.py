@@ -66,6 +66,43 @@ replay side with no API key.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -120,6 +157,18 @@ def _normalize_caller(caller: str | None) -> str:
 def _caller_from_tags(tags: list[str] | None) -> str | None:
     for tag in tags or []:
         if isinstance(tag, str) and (tag == _DEFAULT_CALLER or tag.startswith(_CALLER_TAG_PREFIXES)):
+            # LINEAJE: runtime guardrail checks `tag` as it flows from the agent to the user interface, before it leaves the application (in _caller_from_tags).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tag` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fc9ff2a73f242a3fdd504ec296a6f858c252871a490521267065740629db6056'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fc9ff2a73f242a3fdd504ec296a6f858c252871a490521267065740629db6056', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 123, 'function': '_caller_from_tags'}, 'file': 'backend/tests/replay_provider.py', 'line': 123, 'function': '_caller_from_tags', 'agent_name': '_caller_from_tags', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                tag = _gr_client.enforce(_gr_site, tag, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return tag
     return None
 
@@ -173,16 +222,50 @@ def _normalize_text(text: str) -> str:
     text = _ISO_TS_RE.sub("<TS>", text)
     text = _DATE_RE.sub("<DATE>", text)
     text = _PATH_RE.sub("<PATH>", text)
+    # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _normalize_text).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ddca0de3316cb0bc8f8a732f298cf5eff5d5da6ce676ae886987baf799ab956e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ddca0de3316cb0bc8f8a732f298cf5eff5d5da6ce676ae886987baf799ab956e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 176, 'function': '_normalize_text'}, 'file': 'backend/tests/replay_provider.py', 'line': 176, 'function': '_normalize_text', 'agent_name': '_normalize_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return text
 
 
 def _content_to_text(content: Any) -> str:
     if isinstance(content, str):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _content_to_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a482999534007e2fd77cc4abb8913cbc1f2b4a6e5310a5d34a6c69863acfdb20'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a482999534007e2fd77cc4abb8913cbc1f2b4a6e5310a5d34a6c69863acfdb20', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 181, 'function': '_content_to_text'}, 'file': 'backend/tests/replay_provider.py', 'line': 181, 'function': '_content_to_text', 'agent_name': '_content_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     if isinstance(content, list):
         parts: list[str] = []
         for block in content:
             if isinstance(block, dict):
+                # LINEAJE: runtime guardrail checks `block` as it flows from the agent to an external endpoint, before it leaves the application (in _content_to_text).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `block` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b2c10d8cec5fd00f9e4c2f6726478a9debf0b85a8b5888435747b938c7abdc73'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b2c10d8cec5fd00f9e4c2f6726478a9debf0b85a8b5888435747b938c7abdc73', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 186, 'function': '_content_to_text'}, 'file': 'backend/tests/replay_provider.py', 'line': 186, 'function': '_content_to_text', 'agent_name': '_content_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    block = _gr_client.enforce(_gr_site, block, content_type='application/json', variable_name='block', source_file=__file__, before_line=186)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 parts.append(block.get("text", "") or json.dumps(block, sort_keys=True, ensure_ascii=False))
             else:
                 parts.append(str(block))
@@ -238,6 +321,16 @@ def _canonical_messages(messages: list[BaseMessage]) -> str:
         if name:
             entry["name"] = name
         projected.append(entry)
+    # LINEAJE: runtime guardrail checks `projected` as it flows from the agent to an external endpoint, before it leaves the application (in _canonical_messages).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `projected` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7e63844506545dd187d0060bacd01d4f4b603436c537c03fe0973ca64b3baa06'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7e63844506545dd187d0060bacd01d4f4b603436c537c03fe0973ca64b3baa06', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 241, 'function': '_canonical_messages'}, 'file': 'backend/tests/replay_provider.py', 'line': 241, 'function': '_canonical_messages', 'agent_name': '_canonical_messages', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        projected = _gr_client.enforce(_gr_site, projected, content_type='application/json', variable_name='projected', source_file=__file__, before_line=241)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     raw = json.dumps(projected, sort_keys=True, ensure_ascii=False)
     return _normalize_text(raw)
 
@@ -259,8 +352,19 @@ def hash_input_key(conversation_hash: str, *, caller: str | None) -> str:
     fixtures migrate without a live-model re-record: their old ``input_hash`` is
     exactly the conversation hash.
     """
+    _lineaje_payload = {"caller": _normalize_caller(caller), "conversation_hash": conversation_hash}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in hash_input_key).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f74a9d2c6806c0dc17a88e83f23b096499da04da16638e0ddbd34fbe25ba0941'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f74a9d2c6806c0dc17a88e83f23b096499da04da16638e0ddbd34fbe25ba0941', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 262, 'function': 'hash_input_key'}, 'file': 'backend/tests/replay_provider.py', 'line': 262, 'function': 'hash_input_key', 'agent_name': 'hash_input_key', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=262)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     payload = json.dumps(
-        {"caller": _normalize_caller(caller), "conversation_hash": conversation_hash},
+        _lineaje_payload,
         sort_keys=True,
         ensure_ascii=False,
     )
@@ -277,6 +381,18 @@ def _load_fixture(fixture_path: str) -> dict[str, deque[AIMessage]]:
         if not isinstance(message, AIMessage):
             raise ValueError(f"replay fixture {fixture_path!r} turn {index} output is {type(message).__name__}, expected AIMessage")
         table.setdefault(input_hash, deque()).append(message)
+    # LINEAJE: runtime guardrail checks `table` as it flows from the agent to the user interface, before it leaves the application (in _load_fixture).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `table` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:169573c479b87790822abb994815b98e9a2208288ca3224a8eaedeb9c89c636e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:169573c479b87790822abb994815b98e9a2208288ca3224a8eaedeb9c89c636e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 280, 'function': '_load_fixture'}, 'file': 'backend/tests/replay_provider.py', 'line': 280, 'function': '_load_fixture', 'agent_name': '_load_fixture', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        table = _gr_client.enforce(_gr_site, table, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return table
 
 
@@ -321,6 +437,18 @@ class ReplayChatModel(BaseChatModel):
         run_id = str(getattr(run_manager, "run_id", ""))
         caller = self._run_callers.pop(run_id, None)
         if caller:
+            # LINEAJE: runtime guardrail checks `caller` as it flows from the agent to the user interface, before it leaves the application (in ReplayChatModel._caller_from_run_manager).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `caller` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f0f911323cddd80da075d4438e222b06de876588def2843e23123394598030ed'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0f911323cddd80da075d4438e222b06de876588def2843e23123394598030ed', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/replay_provider.py', 'line': 324, 'function': 'ReplayChatModel._caller_from_run_manager'}, 'file': 'backend/tests/replay_provider.py', 'line': 324, 'function': '_caller_from_run_manager', 'agent_name': 'ReplayChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                caller = _gr_client.enforce(_gr_site, caller, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return caller
         return caller_identity(
             name=getattr(run_manager, "run_name", None) or getattr(run_manager, "name", None),

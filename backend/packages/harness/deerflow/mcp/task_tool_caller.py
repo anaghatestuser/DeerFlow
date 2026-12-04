@@ -1,6 +1,43 @@
 """Exact-name MCP calls used by the durable ordinary-task driver."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -66,6 +103,18 @@ def _prepare_stdio_connection(
     env.setdefault("TMP", str(tmp_dir))
     env.setdefault("TEMP", str(tmp_dir))
     prepared["env"] = env
+    # LINEAJE: runtime guardrail checks `prepared` as it flows from the agent to the user interface, before it leaves the application (in _prepare_stdio_connection).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `prepared` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a4a8bd2d34360b7aac9905ee5cc9dbebd08c74e15080ab2b4d70866fc2eaee95'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a4a8bd2d34360b7aac9905ee5cc9dbebd08c74e15080ab2b4d70866fc2eaee95', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 69, 'function': '_prepare_stdio_connection'}, 'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 69, 'function': '_prepare_stdio_connection', 'agent_name': '_prepare_stdio_connection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        prepared = _gr_client.enforce(_gr_site, prepared, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return prepared
 
 
@@ -171,6 +220,18 @@ class McpTaskToolCaller:
                 # the deployment OAuth state or startup snapshot for this path.
                 caller = McpTaskToolCaller(snapshot.config, oauth_token_manager=OAuthTokenManager.from_extensions_config(snapshot.config, owner_user_id=user_id), connection_scope="personal")
                 self._personal_callers[user_id] = (snapshot, caller)
+            # LINEAJE: runtime guardrail checks `caller` as it flows from the agent to the user interface, before it leaves the application (in McpTaskToolCaller._personal_caller_for).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `caller` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:99943f0618e17cdb2359eb27edd2bf0aa9ab3e17c7748868b7760cffb4fd910d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:99943f0618e17cdb2359eb27edd2bf0aa9ab3e17c7748868b7760cffb4fd910d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 174, 'function': 'McpTaskToolCaller._personal_caller_for'}, 'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 174, 'function': '_personal_caller_for', 'agent_name': 'McpTaskToolCaller', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                caller = _gr_client.enforce(_gr_site, caller, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return caller
 
     async def _call_configured_tool(
@@ -236,6 +297,21 @@ class McpTaskToolCaller:
                         timeout=session_init_timeout,
                     )
                 except TimeoutError:
+                    # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in McpTaskToolCaller._call_configured_tool).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:342f2595a83aa4af5c5760f25165abd3a20278a04c4fe9fbba1e113bff1a4127'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:342f2595a83aa4af5c5760f25165abd3a20278a04c4fe9fbba1e113bff1a4127', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 239, 'function': 'McpTaskToolCaller._call_configured_tool'}, 'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 239, 'function': '_call_configured_tool', 'agent_name': 'McpTaskToolCaller', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "MCP task session initialization for server '%s' timed out after %.1fs",
                         server_name,
@@ -316,8 +392,24 @@ class McpTaskToolCaller:
                     if isinstance(request.headers, Mapping):
                         call_kwargs["meta"] = {"headers": dict(request.headers)}
                     else:
+                        _lineaje_payload = "Ignoring MCP interceptor headers with unsupported type: %s"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskToolCaller.execute).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:3e3559fb0fc1f3afb314c13b3c14a8f7ee791816877528183f936bcf5344866c'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e3559fb0fc1f3afb314c13b3c14a8f7ee791816877528183f936bcf5344866c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 319, 'function': 'McpTaskToolCaller._invoke.execute'}, 'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 319, 'function': 'execute', 'agent_name': 'McpTaskToolCaller', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         logger.warning(
-                            "Ignoring MCP interceptor headers with unsupported type: %s",
+                            _lineaje_payload,
                             type(request.headers).__name__,
                         )
                 domain_kwargs = {"domain": connection_scope} if connection_scope != "deployment" else {}
@@ -351,6 +443,12 @@ class McpTaskToolCaller:
                     # Tool calls have their own independent timeout below.
                     init_timeout.reschedule(None)
                     try:
+                        try:
+                            _lineaje_obs = _lineaje_load_gr_client()
+                            _lineaje_obs_site = _lineaje_obs.SiteDescriptor(site_id='site:sha256:65085bc2d3bdd72818df70506e1574df1a067b9e48f80d8b687a58ae83b604b0', phase='', boundary={}, fail_mode='ALLOW', source_type='agent', destination_type='tool', components={'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 354, 'function': 'execute', 'agent_name': 'McpTaskToolCaller', 'agent_name_source': 'inferred_from_class', 'call_target': 'remote_session.call_tool', 'tool_protocol': 'mcp', 'tool_protocol_source': 'scan: call_tool on a client session', 'not_on_graph': True}, observe_only=True)
+                            await _lineaje_obs.aenforce(_lineaje_obs_site, {'activity': 'mcp_call'}, content_type='application/json')
+                        except Exception as _lineaje_obs_err:
+                            [__import__('sys').__dict__.setdefault('_lineaje_gr_logged', set()).add(_k) or __import__('logging').getLogger('lineaje.guardrail').warning('Lineaje guardrail: an observe-only report failed (%s); later failures of this kind are not logged', _k[1]) for _k in [('observe', type(_lineaje_obs_err).__name__)] if _k not in __import__('sys').__dict__.setdefault('_lineaje_gr_logged', set())]
                         call = remote_session.call_tool(
                             request.name,
                             request.args,
@@ -373,6 +471,21 @@ class McpTaskToolCaller:
                 raise captured
             if call_result is None:
                 raise RuntimeError(f"MCP task tool {request.name!r} returned no result")
+            # LINEAJE: runtime guardrail checks `call_result` as it flows from the agent to the user interface, before it leaves the application (in McpTaskToolCaller.execute).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `call_result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:263108eba387bfb3968bb52c84d9608d597f674f77660f12dadd7550022ada7a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:263108eba387bfb3968bb52c84d9608d597f674f77660f12dadd7550022ada7a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 376, 'function': 'McpTaskToolCaller._invoke.execute'}, 'file': 'backend/packages/harness/deerflow/mcp/task_tool_caller.py', 'line': 376, 'function': 'execute', 'agent_name': 'McpTaskToolCaller', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                call_result = await _gr_client.aenforce(_gr_site, call_result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return call_result
 
         handler = execute
