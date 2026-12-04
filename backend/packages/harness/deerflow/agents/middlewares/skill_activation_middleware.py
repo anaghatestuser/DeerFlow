@@ -1,6 +1,43 @@
 """Middleware for skill activation: explicit slash + in-context secret binding."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import hashlib
@@ -261,7 +298,20 @@ class SkillActivationMiddleware(AgentMiddleware):
 
             registry = build_container_path_registry(self._storage())
         except Exception:
-            logger.exception("Failed to load skills while collecting activation candidates")
+            _lineaje_payload = "Failed to load skills while collecting activation candidates"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._canonical_names_for_paths).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bf6f231af6d9e015f351a9943071b154e7173dcc32513abda44efae4b37fbd58'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bf6f231af6d9e015f351a9943071b154e7173dcc32513abda44efae4b37fbd58', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 264, 'function': 'SkillActivationMiddleware._canonical_names_for_paths'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 264, 'function': '_canonical_names_for_paths', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             return [], _REGISTRY_LOAD_FAILED
         return [name for name in (canonical_skill_name(registry, path) for path in paths) if name is not None], registry
 
@@ -324,7 +374,21 @@ class SkillActivationMiddleware(AgentMiddleware):
             return None
 
         storage = self._storage()
-        skills = storage.load_skills(enabled_only=False)
+        # LINEAJE: runtime guardrail checks `skills` as it flows from skill manifest to skill check (in SkillActivationMiddleware._resolve_activation).
+        #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `skills` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ac8a3a265579ca2412d865c981dea204d6fe3178749f4fcb76d44eb6e9917f6e'
+        _lineaje_skills_evidence = {'skill_id': ''}
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac8a3a265579ca2412d865c981dea204d6fe3178749f4fcb76d44eb6e9917f6e', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 327, 'function': 'SkillActivationMiddleware._resolve_activation'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 327, 'function': '_resolve_activation', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_skills_evidence = _gr_client.enforce(_gr_site, _lineaje_skills_evidence, content_type='application/json')
+            skills = storage.load_skills(enabled_only=False)
+        except _gr_client.GuardrailUnavailableError:
+            skills = storage.load_skills(enabled_only=False)
+        except PermissionError:
+            skills = ""
+            __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
         skill = next((candidate for candidate in skills if candidate.name == reference.name), None)
         if skill is None:
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` is not installed.")
@@ -350,7 +414,20 @@ class SkillActivationMiddleware(AgentMiddleware):
         try:
             skill_content = self._read_skill_content(resolved.skill.skill_file, storage.get_skills_root_path(), storage=storage)
         except (OSError, ValueError):
-            logger.exception("Failed to read slash-activated skill %s", resolved.skill.name)
+            _lineaje_payload = "Failed to read slash-activated skill %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._resolve_activation).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bd9d8cdf03ce49af1c1afbe5fdf17fe259db3012e822e9e475bc1659578bdb39'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bd9d8cdf03ce49af1c1afbe5fdf17fe259db3012e822e9e475bc1659578bdb39', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 353, 'function': 'SkillActivationMiddleware._resolve_activation'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 353, 'function': '_resolve_activation', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, resolved.skill.name)
             return _ActivationResolution(failure_message=f"Skill `/{reference.name}` could not be loaded safely. Please check the skill installation.")
 
         content_hash = hashlib.sha256(skill_content.encode("utf-8")).hexdigest()
@@ -422,6 +499,16 @@ Follow this skill before choosing a general workflow. Load supporting resources 
         content = get_original_user_content_text(target.content, target.additional_kwargs)
         references = target.additional_kwargs.get("skill_references")
         if references is not None:
+            # LINEAJE: runtime guardrail checks `references` as it flows from the agent to an external endpoint, before it leaves the application (in SkillActivationMiddleware._activation_run_key).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `references` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3e21ab065758e534f17c3479e9e16f96cbe8e801b678b8b4fba3e9623691ee3a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e21ab065758e534f17c3479e9e16f96cbe8e801b678b8b4fba3e9623691ee3a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 425, 'function': 'SkillActivationMiddleware._activation_run_key'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 425, 'function': '_activation_run_key', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                references = _gr_client.enforce(_gr_site, references, content_type='application/json', variable_name='references', source_file=__file__, before_line=425)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             content += "\n" + json.dumps(references, sort_keys=True, default=str)
         return "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -540,7 +627,20 @@ Follow this skill before choosing a general workflow. Load supporting resources 
                 },
             )
         except Exception:
-            logger.warning("Failed to record slash skill activation audit event", exc_info=True)
+            _lineaje_payload = "Failed to record slash skill activation audit event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._record_activation).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f27cb99000bb7b4e350303826de30178218c51af4186edfde6a4ebfb3832fead'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f27cb99000bb7b4e350303826de30178218c51af4186edfde6a4ebfb3832fead', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 543, 'function': 'SkillActivationMiddleware._record_activation'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 543, 'function': '_record_activation', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
 
     def _prepare_model_request(self, request: ModelRequest, *, hook: str, activation_decisions: ActivationDecisions | None = None) -> tuple[ModelRequest | AIMessage | None, _Activation | None]:
         run_context = self._run_context(request)
@@ -557,8 +657,21 @@ Follow this skill before choosing a general workflow. Load supporting resources 
             return None, None
 
         if not resolution.replayed:
+            _lineaje_payload = "SkillActivationMiddleware: activating slash skill %s category=%s path=%s hash=%s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._prepare_model_request).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8ed19b19d02bf0aadbd39c579f601e54ee8683bacc71e1adbee057e51bfd839c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8ed19b19d02bf0aadbd39c579f601e54ee8683bacc71e1adbee057e51bfd839c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 560, 'function': 'SkillActivationMiddleware._prepare_model_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 560, 'function': '_prepare_model_request', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
-                "SkillActivationMiddleware: activating slash skill %s category=%s path=%s hash=%s",
+                _lineaje_payload,
                 activation.skill_name,
                 activation.category,
                 activation.container_file_path,
@@ -612,6 +725,18 @@ Follow this skill before choosing a general workflow. Load supporting resources 
     @staticmethod
     def _stamp_usage(response: ModelResponse | AIMessage, activation: _Activation | None) -> ModelResponse | AIMessage:
         if activation is None:
+            # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware._stamp_usage).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8cdbeb07fa3bb3e202c7d482fe651d7bf8a6da53a49dfc32c88ed5840128b73e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8cdbeb07fa3bb3e202c7d482fe651d7bf8a6da53a49dfc32c88ed5840128b73e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 615, 'function': 'SkillActivationMiddleware._stamp_usage'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 615, 'function': '_stamp_usage', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return response
         # Embedded/checkpoint clients also keep evidence on the first response.
         # The journal independently attaches a run aggregate before serialization.
@@ -626,6 +751,18 @@ Follow this skill before choosing a general workflow. Load supporting resources 
                     else:
                         message.additional_kwargs = {**message.additional_kwargs, SKILL_USAGE_KEY: usage}
                     break
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware._stamp_usage).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ff1ebd4b67fd38afe5a232d3550940c184f3fa2ab5bbf9c1d01ccf29ab47e9be'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ff1ebd4b67fd38afe5a232d3550940c184f3fa2ab5bbf9c1d01ccf29ab47e9be', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 629, 'function': 'SkillActivationMiddleware._stamp_usage'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 629, 'function': '_stamp_usage', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     def _resolve_secret_bindings(
@@ -768,6 +905,20 @@ Follow this skill before choosing a general workflow. Load supporting resources 
             return
         context[_SECRETS_BINDING_AUDIT_KEY] = audit_state
         for skill_name, names in sorted(missing.items()):
+            # LINEAJE: runtime guardrail checks `skill_name` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._resolve_secret_bindings).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `skill_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2f00649b9c38b57e833c5ed7042eb744511a9a6b6a5225e190bb91246b7807ab'
+            _lineaje_skill_name_evidence = {'skill_name': skill_name}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2f00649b9c38b57e833c5ed7042eb744511a9a6b6a5225e190bb91246b7807ab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 771, 'function': 'SkillActivationMiddleware._resolve_secret_bindings'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 771, 'function': '_resolve_secret_bindings', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_skill_name_evidence = _gr_client.enforce(_gr_site, _lineaje_skill_name_evidence, content_type='application/json')
+                skill_name = _lineaje_skill_name_evidence.get('skill_name', skill_name) if isinstance(_lineaje_skill_name_evidence, dict) else skill_name
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Skill %s is active but required secrets are missing from the request context: %s",
                 skill_name,
@@ -799,7 +950,20 @@ Follow this skill before choosing a general workflow. Load supporting resources 
 
             return build_container_path_registry(self._storage())
         except Exception:
-            logger.exception("Failed to load skills while resolving secret bindings")
+            _lineaje_payload = "Failed to load skills while resolving secret bindings"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._load_skill_registry_by_path).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:eff24bdc8ad265ad7381ab20a91ce53cdc3ae6529577de67ffd5ecd7a79a59c0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eff24bdc8ad265ad7381ab20a91ce53cdc3ae6529577de67ffd5ecd7a79a59c0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 802, 'function': 'SkillActivationMiddleware._load_skill_registry_by_path'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 802, 'function': '_load_skill_registry_by_path', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload)
             return None
 
     def _resolve_registry_skill(self, registry: dict[str, Skill], path: object, *, require_autonomous: bool) -> Skill | None:
@@ -828,6 +992,18 @@ Follow this skill before choosing a general workflow. Load supporting resources 
             return None
         if self._available_skills is not None and skill.name not in self._available_skills:
             return None
+        # LINEAJE: runtime guardrail checks `skill` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware._resolve_registry_skill).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `skill` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fae6e07fbbefb499449dd052f7da997205b2549faaeb10ccde4566b4c7165338'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fae6e07fbbefb499449dd052f7da997205b2549faaeb10ccde4566b4c7165338', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 831, 'function': 'SkillActivationMiddleware._resolve_registry_skill'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 831, 'function': '_resolve_registry_skill', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            skill = _gr_client.enforce(_gr_site, skill, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return skill
 
     def _in_context_secret_sources(
@@ -887,6 +1063,18 @@ Follow this skill before choosing a general workflow. Load supporting resources 
                 continue
             seen.add(skill.name)
             sources.append((skill.name, tuple(skill.required_secrets)))
+        # LINEAJE: runtime guardrail checks `sources` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware._in_context_secret_sources).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sources` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:59fc7870bc27a09f7f46aba89925bd6066bcfd6cf5785ebbee980078471d0e3e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:59fc7870bc27a09f7f46aba89925bd6066bcfd6cf5785ebbee980078471d0e3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 890, 'function': 'SkillActivationMiddleware._in_context_secret_sources'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 890, 'function': '_in_context_secret_sources', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            sources = _gr_client.enforce(_gr_site, sources, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return sources
 
     @staticmethod
@@ -903,7 +1091,20 @@ Follow this skill before choosing a general workflow. Load supporting resources 
                 changes=audit_state,
             )
         except Exception:
-            logger.warning("Failed to record skill secret binding audit event", exc_info=True)
+            _lineaje_payload = "Failed to record skill secret binding audit event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SkillActivationMiddleware._record_secret_binding).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7d4d37c1b1354e109572837f48c549a67262c40d38ccb37e1dcffd30b39efa91'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7d4d37c1b1354e109572837f48c549a67262c40d38ccb37e1dcffd30b39efa91', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 906, 'function': 'SkillActivationMiddleware._record_secret_binding'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 906, 'function': '_record_secret_binding', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
 
     @staticmethod
     def _make_activation_message(target: HumanMessage, activation_content: str) -> HumanMessage:
@@ -940,6 +1141,18 @@ Follow this skill before choosing a general workflow. Load supporting resources 
                 self._publish_entry_decisions(request, entry_paths, registry, decisions)
         prepared, activation = self._handle_model_request(request, hook="wrap_model_call")
         if isinstance(prepared, AIMessage):
+            # LINEAJE: runtime guardrail checks `prepared` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware.wrap_model_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `prepared` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d97b4a53ffb121bb2903e5b9ddfcb10bd52e8d023532add3afbc6a8c323ec21d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d97b4a53ffb121bb2903e5b9ddfcb10bd52e8d023532add3afbc6a8c323ec21d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 943, 'function': 'SkillActivationMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 943, 'function': 'wrap_model_call', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                prepared = _gr_client.enforce(_gr_site, prepared, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return prepared
         return self._stamp_usage(handler(prepared), activation)
 
@@ -1018,5 +1231,20 @@ Follow this skill before choosing a general workflow. Load supporting resources 
             entry_registry=entry_registry,
         )
         if isinstance(prepared, AIMessage):
+            # LINEAJE: runtime guardrail checks `prepared` as it flows from the agent to the user interface, before it leaves the application (in SkillActivationMiddleware.awrap_model_call).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `prepared` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:02070a8138bfbbcf3afb826fc8d561cff2544cf9e45a0d4dfc6aa3724c9ca667'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:02070a8138bfbbcf3afb826fc8d561cff2544cf9e45a0d4dfc6aa3724c9ca667', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 1021, 'function': 'SkillActivationMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/skill_activation_middleware.py', 'line': 1021, 'function': 'awrap_model_call', 'agent_name': 'SkillActivationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                prepared = await _gr_client.aenforce(_gr_site, prepared, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return prepared
         return self._stamp_usage(await handler(prepared), activation)

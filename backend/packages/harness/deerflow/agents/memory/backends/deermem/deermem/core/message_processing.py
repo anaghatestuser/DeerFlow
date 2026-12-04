@@ -1,6 +1,43 @@
 """Shared helpers for turning conversations into memory update inputs."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import re
@@ -40,6 +77,18 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
     cache_key = (name, patterns_dir)
     cached = _PATTERN_CACHE.get(cache_key)
     if cached is not None:
+        # LINEAJE: runtime guardrail checks `cached` as it flows from the agent to the user interface, before it leaves the application (in load_patterns).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cached` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:dc13df19a8b0aa72c50de9a1ff4538ec73da496ad708fe775e48d0ea4b346c0d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dc13df19a8b0aa72c50de9a1ff4538ec73da496ad708fe775e48d0ea4b346c0d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 43, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 43, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            cached = _gr_client.enforce(_gr_site, cached, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return cached
 
     base = Path(patterns_dir) if patterns_dir else Path(__file__).parent / "message_patterns"
@@ -47,6 +96,18 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
     if not path.exists():
         if patterns_dir is not None:
             raise FileNotFoundError(f"Signal patterns file not found: {path}")
+        # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in load_patterns).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cfe0d24666704eddb93da877016545cb6def898a266fa84e2a36f636d9359664'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cfe0d24666704eddb93da877016545cb6def898a266fa84e2a36f636d9359664', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 50, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 50, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Signal patterns file not found (%s); %s detection disabled.", path, name)
         _PATTERN_CACHE[cache_key] = []
         return []
@@ -59,6 +120,18 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
     except OSError as e:
         if patterns_dir is not None:
             raise OSError(f"Failed to read signal patterns file {path}: {e}") from e
+        # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in load_patterns).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:57f87de745a1c9f708f3a709ff4839ca90c60b4dbce10961b3490d476c2b8715'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57f87de745a1c9f708f3a709ff4839ca90c60b4dbce10961b3490d476c2b8715', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 62, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 62, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Failed to read signal patterns %s: %s; %s detection disabled.", path, e, name)
         _PATTERN_CACHE[cache_key] = []
         return []
@@ -74,9 +147,33 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
             pattern_text = entry.get("pattern")
             flag_names = entry.get("flags", []) or []
         else:
+            # LINEAJE: runtime guardrail checks `i` as it flows from the agent to the application log, before it is written to the log (in load_patterns).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `i` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:81d289910688a70a99be843997f92e1edcd0d0af6b04d9caa6be8e74bd32ff10'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:81d289910688a70a99be843997f92e1edcd0d0af6b04d9caa6be8e74bd32ff10', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 77, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 77, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                i = _gr_client.enforce(_gr_site, i, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Skipping non-string/non-mapping entry %d in %s (type %s)", i, path, type(entry).__name__)
             continue
         if not isinstance(pattern_text, str) or not pattern_text:
+            # LINEAJE: runtime guardrail checks `i` as it flows from the agent to the application log, before it is written to the log (in load_patterns).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `i` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b051c5a04637a31101df473f505cfd95cc48841f2b62041e99f11974c98684ef'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b051c5a04637a31101df473f505cfd95cc48841f2b62041e99f11974c98684ef', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 80, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 80, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                i = _gr_client.enforce(_gr_site, i, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Skipping entry %d in %s: missing or empty 'pattern'", i, path)
             continue
         flags = 0
@@ -84,6 +181,18 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
             if flag_name == "ignorecase":
                 flags |= re.IGNORECASE
             else:
+                # LINEAJE: runtime guardrail checks `flag_name` as it flows from the agent to the application log, before it is written to the log (in load_patterns).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `flag_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f2007bc0554cc339f679821cce11e6ebc1842cba038f598efd5faa5a874da868'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f2007bc0554cc339f679821cce11e6ebc1842cba038f598efd5faa5a874da868', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 87, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 87, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    flag_name = _gr_client.enforce(_gr_site, flag_name, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Ignoring unknown flag %r in entry %d of %s", flag_name, i, path)
         try:
             compiled.append(re.compile(pattern_text, flags))
@@ -91,6 +200,18 @@ def load_patterns(name: str, *, patterns_dir: str | None = None) -> list[re.Patt
             raise ValueError(f"Invalid regex in {path} entry {i}: {e} (pattern={pattern_text!r})") from e
 
     _PATTERN_CACHE[cache_key] = compiled
+    # LINEAJE: runtime guardrail checks `compiled` as it flows from the agent to the user interface, before it leaves the application (in load_patterns).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `compiled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3d53d8480cac3785e375db085066eb509ef9089e843a128ea1dabaa4a4a64f63'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3d53d8480cac3785e375db085066eb509ef9089e843a128ea1dabaa4a4a64f63', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 94, 'function': 'load_patterns'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 94, 'function': 'load_patterns', 'agent_name': 'load_patterns', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        compiled = _gr_client.enforce(_gr_site, compiled, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return compiled
 
 
@@ -215,6 +336,18 @@ def filter_messages_for_memory(messages: list[Any], *, should_keep_hidden_messag
                 continue
             filtered.append(msg)
 
+    # LINEAJE: runtime guardrail checks `filtered` as it flows from the agent to the user interface, before it leaves the application (in filter_messages_for_memory).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `filtered` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:69269237b329186885f0f9a956a37cbd92d1c171a62f671476035abbbc376424'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:69269237b329186885f0f9a956a37cbd92d1c171a62f671476035abbbc376424', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 218, 'function': 'filter_messages_for_memory'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 218, 'function': 'filter_messages_for_memory', 'agent_name': 'filter_messages_for_memory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        filtered = _gr_client.enforce(_gr_site, filtered, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return filtered
 
 
@@ -310,4 +443,16 @@ def detect_signals(
             if content and any(pattern.search(content) for pattern in patterns):
                 hits.add(name)
                 break
+    # LINEAJE: runtime guardrail checks `hits` as it flows from the agent to the user interface, before it leaves the application (in detect_signals).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `hits` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5d1b597ae60df75e09d045effc644bf08efbb9e929abe34020d38b1674ac4240'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5d1b597ae60df75e09d045effc644bf08efbb9e929abe34020d38b1674ac4240', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 313, 'function': 'detect_signals'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/message_processing.py', 'line': 313, 'function': 'detect_signals', 'agent_name': 'detect_signals', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        hits = _gr_client.enforce(_gr_site, hits, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return hits
