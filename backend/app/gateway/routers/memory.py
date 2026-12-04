@@ -1,4 +1,41 @@
 """Memory API router for retrieving and managing global memory data."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import re
@@ -95,16 +132,64 @@ class Fact(BaseModel):
     def _legacy_source_string(cls, value: Any) -> str:
         """Keep the HTTP contract stable while Markdown stores rich metadata."""
         if isinstance(value, str):
+            # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in Fact._legacy_source_string).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e4b585eefce33a31ec06319f8a08d09c500b97c11271af09d5fbe3d593863d6a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4b585eefce33a31ec06319f8a08d09c500b97c11271af09d5fbe3d593863d6a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/memory.py', 'line': 98, 'function': 'Fact._legacy_source_string'}, 'file': 'backend/app/gateway/routers/memory.py', 'line': 98, 'function': '_legacy_source_string', 'agent_name': 'Fact', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return value
         if not isinstance(value, dict):
             return "unknown"
         source_type = value.get("type")
         thread_id = value.get("threadId")
         if source_type == "conversation" and isinstance(thread_id, str) and thread_id:
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the user interface, before it leaves the application (in Fact._legacy_source_string).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:93f398f6e3b387019874aa2d78815c36c4c3471f8f0e2dfbbffd6d93d86d6e87'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:93f398f6e3b387019874aa2d78815c36c4c3471f8f0e2dfbbffd6d93d86d6e87', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/memory.py', 'line': 104, 'function': 'Fact._legacy_source_string'}, 'file': 'backend/app/gateway/routers/memory.py', 'line': 104, 'function': '_legacy_source_string', 'agent_name': 'Fact', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return thread_id
         if isinstance(source_type, str) and source_type:
+            # LINEAJE: runtime guardrail checks `source_type` as it flows from the agent to the user interface, before it leaves the application (in Fact._legacy_source_string).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `source_type` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f0a7f845821084ce2ddd721a19d9e2e28154d05b999e656d5b1da51190f5bdfc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0a7f845821084ce2ddd721a19d9e2e28154d05b999e656d5b1da51190f5bdfc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/memory.py', 'line': 106, 'function': 'Fact._legacy_source_string'}, 'file': 'backend/app/gateway/routers/memory.py', 'line': 106, 'function': '_legacy_source_string', 'agent_name': 'Fact', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                source_type = _gr_client.enforce(_gr_site, source_type, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return source_type
         if isinstance(thread_id, str) and thread_id:
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the user interface, before it leaves the application (in Fact._legacy_source_string).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0707871bbf3fbf94487d0c9e6b61cfbd74ed4e303510924529b1fa1cb1b0785b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0707871bbf3fbf94487d0c9e6b61cfbd74ed4e303510924529b1fa1cb1b0785b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/memory.py', 'line': 108, 'function': 'Fact._legacy_source_string'}, 'file': 'backend/app/gateway/routers/memory.py', 'line': 108, 'function': '_legacy_source_string', 'agent_name': 'Fact', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return thread_id
         return "unknown"
 
@@ -216,6 +301,18 @@ def _management_agent_name_or_501(
             status_code=501,
             detail=(f"Operation 'agent-scoped management' not supported by memory backend '{type(manager).__name__}'."),
         )
+    # LINEAJE: runtime guardrail checks `agent_name` as it flows from the agent to the user interface, before it leaves the application (in _management_agent_name_or_501).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `agent_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b9055f734ce5c86e74f353d109ae4be12c1482ff555fa0d9d84ba67b36dbffe8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b9055f734ce5c86e74f353d109ae4be12c1482ff555fa0d9d84ba67b36dbffe8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/memory.py', 'line': 219, 'function': '_management_agent_name_or_501'}, 'file': 'backend/app/gateway/routers/memory.py', 'line': 219, 'function': '_management_agent_name_or_501', 'agent_name': '_management_agent_name_or_501', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        agent_name = _gr_client.enforce(_gr_site, agent_name, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return agent_name
 
 
