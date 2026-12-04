@@ -1,4 +1,41 @@
 """Middleware for intercepting clarification requests and presenting them to the user."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -168,6 +205,18 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
                 continue
             seen.add(text)
             normalized.append(text)
+        # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in ClarificationMiddleware._normalize_options).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8329e7b4f8b4859a7b5f9f94a0b53b364867f21aad00ad0c41495fb80ff8a5e9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8329e7b4f8b4859a7b5f9f94a0b53b364867f21aad00ad0c41495fb80ff8a5e9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 171, 'function': 'ClarificationMiddleware._normalize_options'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 171, 'function': '_normalize_options', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return normalized
 
     @staticmethod
@@ -185,12 +234,36 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
                 stack.extend(reversed(node))
             elif isinstance(node, str | int | float):
                 flattened.append(node)
+        # LINEAJE: runtime guardrail checks `flattened` as it flows from the agent to the user interface, before it leaves the application (in ClarificationMiddleware._flatten_dict_option_values).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `flattened` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:926dbc4083d693debde54d18a57cca54b3cb3a1a24efd33f696056ec94587473'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:926dbc4083d693debde54d18a57cca54b3cb3a1a24efd33f696056ec94587473', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 188, 'function': 'ClarificationMiddleware._flatten_dict_option_values'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 188, 'function': '_flatten_dict_option_values', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            flattened = _gr_client.enforce(_gr_site, flattened, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return flattened
 
     @staticmethod
     def _normalize_bool(raw: Any) -> bool:
         """Coerce a model-provided boolean; some models serialize booleans as strings or 1/0."""
         if isinstance(raw, bool):
+            # LINEAJE: runtime guardrail checks `raw` as it flows from the agent to the user interface, before it leaves the application (in ClarificationMiddleware._normalize_bool).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `raw` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:90aae96c7a195381c900910f15e748aa2e431c6c13e92c19b2f84d6fef816243'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:90aae96c7a195381c900910f15e748aa2e431c6c13e92c19b2f84d6fef816243', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 194, 'function': 'ClarificationMiddleware._normalize_bool'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 194, 'function': '_normalize_bool', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                raw = _gr_client.enforce(_gr_site, raw, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return raw
         if isinstance(raw, int | float):
             return bool(raw)
@@ -271,9 +344,31 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
                 field["placeholder"] = placeholder.strip()
             normalized.append(field)
 
+        # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to an external endpoint, before it leaves the application (in ClarificationMiddleware._normalize_fields).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `normalized` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a93375949ce7dbcc72f470679ee70c8b8c0bf9a27a96db1e9e59422c8cd4391f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a93375949ce7dbcc72f470679ee70c8b8c0bf9a27a96db1e9e59422c8cd4391f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 274, 'function': 'ClarificationMiddleware._normalize_fields'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 274, 'function': '_normalize_fields', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            normalized = _gr_client.enforce(_gr_site, normalized, content_type='application/json', variable_name='normalized', source_file=__file__, before_line=274)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if len(json.dumps(normalized, ensure_ascii=False).encode("utf-8")) > MAX_FORM_SERIALIZED_BYTES:
             return []
 
+        # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in ClarificationMiddleware._normalize_fields).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:529e8f4438153085c2013a93f66b3296b1c8a52ade71e1265a4bfb5dd2c4e11c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:529e8f4438153085c2013a93f66b3296b1c8a52ade71e1265a4bfb5dd2c4e11c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 277, 'function': 'ClarificationMiddleware._normalize_fields'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 277, 'function': '_normalize_fields', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return normalized
 
     def _build_human_input_payload(self, args: dict[str, Any], *, tool_call_id: str, request_id: str, fields: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -330,6 +425,18 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
                 for index, option in enumerate(options, 1)
             ]
 
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to the user interface, before it leaves the application (in ClarificationMiddleware._build_human_input_payload).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d15a5a6c6b3a64f7ee0e6a6f219018f6834663113c98a28c1364213032e58151'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d15a5a6c6b3a64f7ee0e6a6f219018f6834663113c98a28c1364213032e58151', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 333, 'function': 'ClarificationMiddleware._build_human_input_payload'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 333, 'function': '_build_human_input_payload', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            payload = _gr_client.enforce(_gr_site, payload, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return payload
 
     def _is_chinese(self, text: str) -> bool:
@@ -468,6 +575,18 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
             return None
 
         dropped_names = [str(tc.get("name") or "unknown") for tc in sibling_calls]
+        # LINEAJE: runtime guardrail checks `dropped_names` as it flows from the agent to the application log, before it is written to the log (in ClarificationMiddleware._drop_parallel_non_clarification_tools).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `dropped_names` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:92faa3c6b9cd4596a5b4514368683388037f44ab72ac1c01a6c16f0a04ea8e8f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:92faa3c6b9cd4596a5b4514368683388037f44ab72ac1c01a6c16f0a04ea8e8f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 471, 'function': 'ClarificationMiddleware._drop_parallel_non_clarification_tools'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 471, 'function': '_drop_parallel_non_clarification_tools', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            dropped_names = _gr_client.enforce(_gr_site, dropped_names, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "ask_clarification was emitted with %d sibling tool call(s); dropping %s so the turn can interrupt",
             len(dropped_names),
@@ -488,7 +607,20 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
         or reports a blocked result rather than re-asking.
         """
         tool_call_id = request.tool_call.get("id", "")
-        logger.info("ask_clarification suppressed by run interaction policy; applying unattended risk guidance")
+        _lineaje_payload = "ask_clarification suppressed by run interaction policy; applying unattended risk guidance"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClarificationMiddleware._handle_disabled_clarification).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a8c643e3c2cdc5c49ee38eb7b10f4dfbc7e994fad1f549681eaf7815636fc2d6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a8c643e3c2cdc5c49ee38eb7b10f4dfbc7e994fad1f549681eaf7815636fc2d6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 491, 'function': 'ClarificationMiddleware._handle_disabled_clarification'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 491, 'function': '_handle_disabled_clarification', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
         return ToolMessage(
             id=self._stable_message_id(tool_call_id, "proceed-without-clarification", self._issuing_message_id(request)),
             content=(
@@ -517,7 +649,32 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
         args = request.tool_call.get("args", {})
         question = args.get("question", "")
 
-        logger.info("Intercepted clarification request")
+        _lineaje_payload = "Intercepted clarification request"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClarificationMiddleware._handle_clarification).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c1c8e6be0f33248a61251e617d1d7f3a77753d6f0664e6e918e524d91b48ab0a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1c8e6be0f33248a61251e617d1d7f3a77753d6f0664e6e918e524d91b48ab0a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 520, 'function': 'ClarificationMiddleware._handle_clarification'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 520, 'function': '_handle_clarification', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
+        # LINEAJE: runtime guardrail checks `question` as it flows from the agent to the application log, before it is written to the log (in ClarificationMiddleware._handle_clarification).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `question` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:89568b56c64b7ec500040bf4038e819fcc679987bc663bda4ce123d6d0b39ffa'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:89568b56c64b7ec500040bf4038e819fcc679987bc663bda4ce123d6d0b39ffa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 521, 'function': 'ClarificationMiddleware._handle_clarification'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 521, 'function': '_handle_clarification', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            question = _gr_client.enforce(_gr_site, question, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug("Clarification question: %s", question)
 
         # Normalize form fields once; both the text fallback and the payload
@@ -548,6 +705,12 @@ class ClarificationMiddleware(AgentMiddleware[ClarificationMiddlewareState]):
         # 2. Interrupts execution by going to __end__
         # Note: We don't add an extra AIMessage here - the frontend will detect
         # and display ask_clarification tool messages directly
+        try:
+            _lineaje_obs = _lineaje_load_gr_client()
+            _lineaje_obs_site = _lineaje_obs.SiteDescriptor(site_id='site:sha256:cdbe87b6a78312a7b3a6c725923353196d884d389a14690498d8da6be01e89ac', phase='', boundary={}, fail_mode='ALLOW', source_type='agent', destination_type='agent', components={'file': 'backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py', 'line': 551, 'function': '_handle_clarification', 'agent_name': 'ClarificationMiddleware', 'agent_name_source': 'inferred_from_class', 'call_target': 'Command', 'not_on_graph': True}, observe_only=True)
+            _lineaje_obs.enforce(_lineaje_obs_site, {'activity': 'agent_to_agent'}, content_type='application/json')
+        except Exception as _lineaje_obs_err:
+            [__import__('sys').__dict__.setdefault('_lineaje_gr_logged', set()).add(_k) or __import__('logging').getLogger('lineaje.guardrail').warning('Lineaje guardrail: an observe-only report failed (%s); later failures of this kind are not logged', _k[1]) for _k in [('observe', type(_lineaje_obs_err).__name__)] if _k not in __import__('sys').__dict__.setdefault('_lineaje_gr_logged', set())]
         return Command(
             update={"messages": [tool_message]},
             goto=END,

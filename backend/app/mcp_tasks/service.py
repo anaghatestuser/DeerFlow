@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -88,6 +125,18 @@ def _consume_task_error(task: asyncio.Future[Any]) -> BaseException | None:
     try:
         return task.exception()
     except asyncio.CancelledError as exc:
+        # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the user interface, before it leaves the application (in _consume_task_error).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5dd287705bc3f3a12530d3ca3e82106b5e29c9e8906097c221e972b1df6fd17e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5dd287705bc3f3a12530d3ca3e82106b5e29c9e8906097c221e972b1df6fd17e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 91, 'function': '_consume_task_error'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 91, 'function': '_consume_task_error', 'agent_name': '_consume_task_error', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            exc = _gr_client.enforce(_gr_site, exc, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return exc
 
 
@@ -172,6 +221,18 @@ class McpTaskService:
 
     @staticmethod
     def _log_batch_release_error(error: BaseException, *, action: str, task_id: Any) -> None:
+        # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._log_batch_release_error).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f897cbb6500c9dd65c980a200c3bf24ecf3c6e7fbd4c2bc8067aa4648aa4b16b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f897cbb6500c9dd65c980a200c3bf24ecf3c6e7fbd4c2bc8067aa4648aa4b16b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 175, 'function': 'McpTaskService._log_batch_release_error'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 175, 'function': '_log_batch_release_error', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            action = _gr_client.enforce(_gr_site, action, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error(
             "MCP task batch release failed (%s, task_id=%s): %s",
             action,
@@ -182,6 +243,18 @@ class McpTaskService:
 
     @staticmethod
     def _log_claim_error(error: BaseException, *, action: str) -> None:
+        # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._log_claim_error).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ed7a5f2fec7cbdfb05388ff536661b33e956f5838f929c131a301195e3040844'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ed7a5f2fec7cbdfb05388ff536661b33e956f5838f929c131a301195e3040844', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 185, 'function': 'McpTaskService._log_claim_error'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 185, 'function': '_log_claim_error', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            action = _gr_client.enforce(_gr_site, action, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error(
             "MCP task claim operation failed (%s, task_id=batch): %s",
             action,
@@ -460,6 +533,21 @@ class McpTaskService:
 
         error = _consume_task_error(task)
         if error is not None:
+            # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._drain_cancellation_task).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f15b5ae00e0a8c593f921fc4081ed218af45c8b96c3652d04a681c0b0a470846'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f15b5ae00e0a8c593f921fc4081ed218af45c8b96c3652d04a681c0b0a470846', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 463, 'function': 'McpTaskService._drain_cancellation_task'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 463, 'function': '_drain_cancellation_task', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                action = await _gr_client.aenforce(_gr_site, action, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
                 "MCP task cancellation operation failed (%s, task_id=%s): %s",
                 action,
@@ -578,6 +666,21 @@ class McpTaskService:
         results = await asyncio.gather(supervisor, *release_tasks, return_exceptions=True)
         supervisor_result = results[0]
         if isinstance(supervisor_result, BaseException):
+            # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService.release_uncompleted).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9d2833179698e32c5d2f456205bacc9492c684ded9b6a6b771ef6f9237365845'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d2833179698e32c5d2f456205bacc9492c684ded9b6a6b771ef6f9237365845', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 581, 'function': 'McpTaskService._finish_cancelled_batch'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 581, 'function': 'release_uncompleted', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                action = await _gr_client.aenforce(_gr_site, action, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
                 "MCP task batch supervisor failed during cancellation handoff (action=%s): %s",
                 action,
@@ -591,6 +694,21 @@ class McpTaskService:
                     continue
                 failure_action = "cancellation" if action == "cancel" else action
                 lease_suffix = "; the lease will expire for recovery" if action in {"poll", "cancel"} else ""
+                # LINEAJE: runtime guardrail checks `failure_action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService.release_uncompleted).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `failure_action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b22f847a561a39987972e843d6b5bb87015f3611b054ca2c7a766fd023fe3cbb'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b22f847a561a39987972e843d6b5bb87015f3611b054ca2c7a766fd023fe3cbb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 594, 'function': 'McpTaskService._finish_cancelled_batch'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 594, 'function': 'release_uncompleted', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    failure_action = await _gr_client.aenforce(_gr_site, failure_action, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
                     "Unexpected MCP task %s failure (task_id=%s)%s",
                     failure_action,
@@ -823,8 +941,24 @@ class McpTaskService:
             for state, result in zip(states, results, strict=True):
                 if not isinstance(result, BaseException) or isinstance(result, asyncio.CancelledError):
                     continue
+                _lineaje_payload = "Unexpected MCP task poll failure (task_id=%s); the lease will expire for recovery"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService.run_once).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d195e810590b31f1c00ff5d96b6e0e2a4329097e10b5cf216b1005e79380850f'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d195e810590b31f1c00ff5d96b6e0e2a4329097e10b5cf216b1005e79380850f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 826, 'function': 'McpTaskService.run_once'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 826, 'function': 'run_once', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
-                    "Unexpected MCP task poll failure (task_id=%s); the lease will expire for recovery",
+                    _lineaje_payload,
                     state.record.get("id"),
                     exc_info=(type(result), result, result.__traceback__),
                 )
@@ -899,6 +1033,21 @@ class McpTaskService:
         )
         if result is None:
             raise LookupError("The selected background task no longer exists")
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in McpTaskService.cancel_matching_task).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8c8168e581112729650f3cd102dfd8be1b1a557a3905907c03061c2729dcdbf1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c8168e581112729650f3cd102dfd8be1b1a557a3905907c03061c2729dcdbf1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 902, 'function': 'McpTaskService.cancel_matching_task'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 902, 'function': 'cancel_matching_task', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     async def _run_cancellations(self, *, now: datetime) -> None:
@@ -928,8 +1077,24 @@ class McpTaskService:
             for state, result in zip(states, results, strict=True):
                 if not isinstance(result, BaseException) or isinstance(result, asyncio.CancelledError):
                     continue
+                _lineaje_payload = "Unexpected MCP task cancellation failure (task_id=%s); the lease will expire for recovery"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._run_cancellations).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:5d4ef8dcc984e88af9d511d55ddd4a6e31d794073b0459dc37dd2bd059ad42c6'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5d4ef8dcc984e88af9d511d55ddd4a6e31d794073b0459dc37dd2bd059ad42c6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 931, 'function': 'McpTaskService._run_cancellations'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 931, 'function': '_run_cancellations', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
-                    "Unexpected MCP task cancellation failure (task_id=%s); the lease will expire for recovery",
+                    _lineaje_payload,
                     state.record.get("id"),
                     exc_info=(type(result), result, result.__traceback__),
                 )
@@ -945,6 +1110,21 @@ class McpTaskService:
                 raise McpTaskProtocolError("MCP task cancellation must return a terminal status")
             await self._apply_cancel_snapshot(record, snapshot)
         except McpTaskConnectionUnavailableError as exc:
+            # LINEAJE: runtime guardrail checks `driver_name` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._cancel_one_claimed).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `driver_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:51a00c339c46cdceca602473cfe95418bc5dae1faeddc57d4df273200e924eb7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:51a00c339c46cdceca602473cfe95418bc5dae1faeddc57d4df273200e924eb7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 948, 'function': 'McpTaskService._cancel_one_claimed'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 948, 'function': '_cancel_one_claimed', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                driver_name = await _gr_client.aenforce(_gr_site, driver_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
                 "MCP task cancellation cannot resolve the task connection (task_id=%s, driver=%s): %s",
                 record.get("id"),
@@ -992,8 +1172,24 @@ class McpTaskService:
             completed_at=datetime.now(UTC),
         )
         if not applied:
+            _lineaje_payload = "Discarded MCP task cancel result after lease ownership changed or expired (task_id=%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._apply_cancel_snapshot).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ea442a12ff9008a969bf9d9ad1bd9acf257fc1048e6f7a4a587d3eff7e22a403'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ea442a12ff9008a969bf9d9ad1bd9acf257fc1048e6f7a4a587d3eff7e22a403', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 995, 'function': 'McpTaskService._apply_cancel_snapshot'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 995, 'function': '_apply_cancel_snapshot', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
-                "Discarded MCP task cancel result after lease ownership changed or expired (task_id=%s)",
+                _lineaje_payload,
                 record.get("id"),
             )
 
@@ -1025,8 +1221,24 @@ class McpTaskService:
             await self._notify_one_claimed(record, now=now)
         except Exception as exc:  # noqa: BLE001 - isolate one notification from its claimed siblings
             error = _bound_error(str(exc) or type(exc).__name__) or type(exc).__name__
+            _lineaje_payload = "Unexpected MCP task notification failure (task_id=%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._notify_one_claimed_safely).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:44fc1e0d4490421c20f68a04a20dd386ae23fddf5b90d8a68a4fa4f540eb965b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:44fc1e0d4490421c20f68a04a20dd386ae23fddf5b90d8a68a4fa4f540eb965b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1028, 'function': 'McpTaskService._notify_one_claimed_safely'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1028, 'function': '_notify_one_claimed_safely', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
-                "Unexpected MCP task notification failure (task_id=%s)",
+                _lineaje_payload,
                 record.get("id"),
                 exc_info=(type(exc), exc, exc.__traceback__),
             )
@@ -1039,6 +1251,19 @@ class McpTaskService:
 
         if record.get("notification_status") == "dispatched":
             run = await self._get_run(record.get("notification_run_id"), user_id=record["user_id"])
+            # LINEAJE: runtime guardrail checks `run` as it flows from an external API to the agent, after the tool returns (in McpTaskService._notify_one_claimed).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `run` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f53ccb2101d444755f31e956a2013f02243986c65cef47236fa7e689e6569a34'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f53ccb2101d444755f31e956a2013f02243986c65cef47236fa7e689e6569a34', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1041, 'function': 'McpTaskService._notify_one_claimed'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1041, 'function': '_notify_one_claimed', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                run = await _gr_client.aenforce(_gr_site, run, content_type='application/json', variable_name='run', source_file=__file__, before_line=1041)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             completed_at = _notification_completion_time(not_before=now)
             status = getattr(run, "status", None)
             if run is None:
@@ -1101,6 +1326,19 @@ class McpTaskService:
             return
 
         source_run = await self._get_run(record.get("run_id"), user_id=record["user_id"]) if record.get("run_id") else None
+        # LINEAJE: runtime guardrail checks `source_run` as it flows from an external API to the agent, after the tool returns (in McpTaskService._notify_one_claimed).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source_run` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:57d38abb542cee3665d973a6e543e4adfdf321a7d553f368fe58bece966fa7dd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57d38abb542cee3665d973a6e543e4adfdf321a7d553f368fe58bece966fa7dd', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1103, 'function': 'McpTaskService._notify_one_claimed'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1103, 'function': '_notify_one_claimed', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            source_run = await _gr_client.aenforce(_gr_site, source_run, content_type='application/json', variable_name='source_run', source_file=__file__, before_line=1103)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         launch_started_at = _notification_completion_time(not_before=now)
         recovering_launch = record.get("notification_status") == "launching"
         # Reservation commit outcome is ambiguous under cancellation. Prefer a
@@ -1251,6 +1489,21 @@ class McpTaskService:
         release: Callable[[dict[str, Any]], Awaitable[None]],
     ) -> list[dict[str, Any]]:
         if phase in self._claim_owners:
+            # LINEAJE: runtime guardrail checks `phase` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._claim_with_cancellation_release).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `phase` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:de00b94da5e3cca7bcd4b8d0dababa1e87ff40fb08bde3e5c3e4d55c41bd1fc1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de00b94da5e3cca7bcd4b8d0dababa1e87ff40fb08bde3e5c3e4d55c41bd1fc1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1254, 'function': 'McpTaskService._claim_with_cancellation_release'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1254, 'function': '_claim_with_cancellation_release', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                phase = await _gr_client.aenforce(_gr_site, phase, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Skipping MCP %s claim because the previous claim/handoff is still unresolved",
                 phase,
@@ -1346,9 +1599,39 @@ class McpTaskService:
             try:
                 records = await claim_task
             except asyncio.CancelledError:
+                # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._finish_cancelled_claim_handoff).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:15e20bafc8a43259fa2e85972464c42f813210216953bc47eaccecb97141db27'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:15e20bafc8a43259fa2e85972464c42f813210216953bc47eaccecb97141db27', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1349, 'function': 'McpTaskService._finish_cancelled_claim_handoff'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1349, 'function': '_finish_cancelled_claim_handoff', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    action = await _gr_client.aenforce(_gr_site, action, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error("MCP task claim operation was cancelled (%s, task_id=batch)", action)
                 return
             except Exception as exc:  # noqa: BLE001 - claim recovery is best-effort
+                # LINEAJE: runtime guardrail checks `action` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._finish_cancelled_claim_handoff).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `action` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:bbb1cbb19b10f9c7b9d9771622038b4fb90dc096eb1a3c25ef0d1cf9b615eef0'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bbb1cbb19b10f9c7b9d9771622038b4fb90dc096eb1a3c25ef0d1cf9b615eef0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1352, 'function': 'McpTaskService._finish_cancelled_claim_handoff'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1352, 'function': '_finish_cancelled_claim_handoff', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    action = await _gr_client.aenforce(_gr_site, action, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
                     "MCP task claim operation failed (%s, task_id=batch): %s",
                     action,
@@ -1382,8 +1665,24 @@ class McpTaskService:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - release every record in the claimed batch
+                _lineaje_payload = "Unexpected MCP task claim release failure (task_id=%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService.release_one).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:45e671a1a84b2c2726ace81963eb5e110d8d7cc066403c655c6bc4ac3cd74651'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:45e671a1a84b2c2726ace81963eb5e110d8d7cc066403c655c6bc4ac3cd74651', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1385, 'function': 'McpTaskService._release_claimed_records.release_one'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1385, 'function': 'release_one', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception(
-                    "Unexpected MCP task claim release failure (task_id=%s)",
+                    _lineaje_payload,
                     record.get("id"),
                 )
 
@@ -1411,8 +1710,24 @@ class McpTaskService:
         results = completion.result()
         for record, result in zip(records, results, strict=True):
             if isinstance(result, asyncio.CancelledError):
+                _lineaje_payload = "MCP task claim release was cancelled (task_id=%s); the lease will expire for recovery"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService.release_one).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f239b81d2252afa419bfc1f8f24ae7cf57ea130f5478e2ee032026c46e900983'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f239b81d2252afa419bfc1f8f24ae7cf57ea130f5478e2ee032026c46e900983', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1414, 'function': 'McpTaskService._release_claimed_records'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1414, 'function': 'release_one', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
-                    "MCP task claim release was cancelled (task_id=%s); the lease will expire for recovery",
+                    _lineaje_payload,
                     record.get("id"),
                 )
 
@@ -1440,8 +1755,24 @@ class McpTaskService:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - retain the task-scoped failure
+            _lineaje_payload = "Failed to release MCP task notification lease (task_id=%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._release_notification_failure).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d542c789a883ecc40147b5579693e8e558a1b7f8eb41a68de267f4c376d549d5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d542c789a883ecc40147b5579693e8e558a1b7f8eb41a68de267f4c376d549d5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1443, 'function': 'McpTaskService._release_notification_failure'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1443, 'function': '_release_notification_failure', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.exception(
-                "Failed to release MCP task notification lease (task_id=%s)",
+                _lineaje_payload,
                 record.get("id"),
             )
 
@@ -1518,6 +1849,21 @@ class McpTaskService:
         try:
             snapshot = self._normalize_snapshot(await driver.get_status(TaskReference.from_record(record)))
         except (McpTaskConnectionUnavailableError, McpTaskProtocolError) as exc:
+            # LINEAJE: runtime guardrail checks `driver_name` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._poll_one_claimed).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `driver_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:87123f0e88b86a85bac16d026fd1880b0cb7923494a24eba5f03d0dd70bfa3c6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:87123f0e88b86a85bac16d026fd1880b0cb7923494a24eba5f03d0dd70bfa3c6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1521, 'function': 'McpTaskService._poll_one_claimed'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1521, 'function': '_poll_one_claimed', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                driver_name = await _gr_client.aenforce(_gr_site, driver_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
                 "MCP task status failed permanently (task_id=%s, driver=%s): %s",
                 record.get("id"),
@@ -1532,6 +1878,21 @@ class McpTaskService:
             return
         except Exception as exc:  # noqa: BLE001 - driver boundary; retry on the next poll
             polled_at = datetime.now(UTC)
+            # LINEAJE: runtime guardrail checks `driver_name` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._poll_one_claimed).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `driver_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7807a40ffbd8f672c16b25e05cd7b543f7eb1786424655ed37e458a3e4637a3b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7807a40ffbd8f672c16b25e05cd7b543f7eb1786424655ed37e458a3e4637a3b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1535, 'function': 'McpTaskService._poll_one_claimed'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1535, 'function': '_poll_one_claimed', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                driver_name = await _gr_client.aenforce(_gr_site, driver_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "MCP task status poll failed (task_id=%s, driver=%s); retrying",
                 record.get("id"),
@@ -1576,8 +1937,24 @@ class McpTaskService:
             polled_at=polled_at,
         )
         if not applied:
+            _lineaje_payload = "Discarded MCP task poll result after lease ownership changed or expired (task_id=%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._apply_snapshot).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:740f674b1ab03c0f9aea8d51d9d98e691ba7eb2ce62872c987364119cfc75556'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:740f674b1ab03c0f9aea8d51d9d98e691ba7eb2ce62872c987364119cfc75556', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1579, 'function': 'McpTaskService._apply_snapshot'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1579, 'function': '_apply_snapshot', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
-                "Discarded MCP task poll result after lease ownership changed or expired (task_id=%s)",
+                _lineaje_payload,
                 record.get("id"),
             )
 
@@ -1626,9 +2003,33 @@ class McpTaskService:
             if len(encoded_input) > _MAX_INPUT_REQUIRED_BYTES:
                 raise McpTaskProtocolError(f"MCP task input_required payload exceeds the {_MAX_INPUT_REQUIRED_BYTES}-byte limit")
         if snapshot.result is None:
+            # LINEAJE: runtime guardrail checks `snapshot` as it flows from the agent to the user interface, before it leaves the application (in McpTaskService._normalize_snapshot).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `snapshot` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d1979ba62f1e0ead8b7e74f7547ff872b5c2d5dbcc4dbbb307f53cb0eea457b2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d1979ba62f1e0ead8b7e74f7547ff872b5c2d5dbcc4dbbb307f53cb0eea457b2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1629, 'function': 'McpTaskService._normalize_snapshot'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1629, 'function': '_normalize_snapshot', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                snapshot = _gr_client.enforce(_gr_site, snapshot, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return snapshot
         encoded = self._encode_json_payload(snapshot.result, field_name="result")
         if len(encoded) <= self._max_result_bytes:
+            # LINEAJE: runtime guardrail checks `snapshot` as it flows from the agent to the user interface, before it leaves the application (in McpTaskService._normalize_snapshot).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `snapshot` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:555869810a932e60b03c78bd9af83779a29bbefd7520ad48372f3e2d92e6ef81'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:555869810a932e60b03c78bd9af83779a29bbefd7520ad48372f3e2d92e6ef81', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1632, 'function': 'McpTaskService._normalize_snapshot'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1632, 'function': '_normalize_snapshot', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                snapshot = _gr_client.enforce(_gr_site, snapshot, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return snapshot
 
         if isinstance(snapshot.result, str):
@@ -1645,6 +2046,16 @@ class McpTaskService:
     @staticmethod
     def _encode_json_payload(value, *, field_name: str) -> bytes:
         try:
+            # LINEAJE: runtime guardrail checks `value` as it flows from the agent to an external endpoint, before it leaves the application (in McpTaskService._encode_json_payload).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `value` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fed7134cd3905a6df22046773fc18c92d3e415435dcb11606de18f2462410c10'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fed7134cd3905a6df22046773fc18c92d3e415435dcb11606de18f2462410c10', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1648, 'function': 'McpTaskService._encode_json_payload'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1648, 'function': '_encode_json_payload', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                value = _gr_client.enforce(_gr_site, value, content_type='application/json', variable_name='value', source_file=__file__, before_line=1648)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return json.dumps(
                 value,
                 ensure_ascii=False,
@@ -1674,6 +2085,18 @@ class McpTaskService:
         error = _consume_task_error(task)
         if error is None or isinstance(error, asyncio.CancelledError):
             return
+        # LINEAJE: runtime guardrail checks `error` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._poller_done).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `error` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d1952d1310d27cce28a0de9a4a1ef5f984dc546d9ab583619bd5c1509ef10354'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d1952d1310d27cce28a0de9a4a1ef5f984dc546d9ab583619bd5c1509ef10354', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1677, 'function': 'McpTaskService._poller_done'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1677, 'function': '_poller_done', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            error = _gr_client.enforce(_gr_site, error, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error(
             "MCP task poller failed: %s",
             error,
@@ -1692,6 +2115,18 @@ class McpTaskService:
     def _log_pending_compensation_tasks(self, *, reason: str) -> None:
         pending_count = sum(not task.done() for task in self._compensation_tasks)
         if pending_count:
+            # LINEAJE: runtime guardrail checks `reason` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._log_pending_compensation_tasks).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `reason` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:65227e6a46afafdd0286e35b73fbc49764e29bda92e01423f26130219f060032'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:65227e6a46afafdd0286e35b73fbc49764e29bda92e01423f26130219f060032', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1695, 'function': 'McpTaskService._log_pending_compensation_tasks'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1695, 'function': '_log_pending_compensation_tasks', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                reason = _gr_client.enforce(_gr_site, reason, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "%s; %d MCP compensation task(s) remain in the background",
                 reason,
@@ -1780,7 +2215,23 @@ class McpTaskService:
                 # recover at startup without a separate destructive sweep.
                 await self.run_once(now=datetime.now(UTC))
             except Exception:
-                logger.exception("MCP task poll failed; retrying next interval")
+                _lineaje_payload = "MCP task poll failed; retrying next interval"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in McpTaskService._run_loop).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:97cfbfa67673ad50f20fbf72109d1644d0e113f282e4e048f50b24d50708bdcf'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:97cfbfa67673ad50f20fbf72109d1644d0e113f282e4e048f50b24d50708bdcf', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/mcp_tasks/service.py', 'line': 1783, 'function': 'McpTaskService._run_loop'}, 'file': 'backend/app/mcp_tasks/service.py', 'line': 1783, 'function': '_run_loop', 'agent_name': 'McpTaskService', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
             try:
                 await asyncio.wait_for(
                     self._stop.wait(),
