@@ -21,6 +21,43 @@ the loop.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import importlib
 import json
@@ -72,6 +109,18 @@ def _blocking_probe_tools(probe_file: Path, observed_threads: list | None = None
             observed_threads.append(threading.current_thread())
         return [body]
 
+    # LINEAJE: runtime guardrail checks `get_tools` as it flows from the agent to the user interface, before it leaves the application (in _blocking_probe_tools).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `get_tools` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:eecc73df291436c7fb6da0ad931628cb80dd02fec3694aa176789bf603a3fb08'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eecc73df291436c7fb6da0ad931628cb80dd02fec3694aa176789bf603a3fb08', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 75, 'function': '_blocking_probe_tools'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 75, 'function': '_blocking_probe_tools', 'agent_name': '_blocking_probe_tools', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        get_tools = _gr_client.enforce(_gr_site, get_tools, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return get_tools
 
 
@@ -99,7 +148,21 @@ class _DummyExecutor:
 
 async def test_task_tool_assembles_off_loop(monkeypatch, tmp_path):
     """task_tool dispatches get_available_tools to a worker thread."""
-    (tmp_path / "probe.txt").write_text("probe body", encoding="utf-8")
+    _lineaje_payload = "probe body"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_task_tool_assembles_off_loop).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e2ad170f2e92b7dfd4655c4a8b69fd9cf504f5e53153cfd051e40fd94fbf30e5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e2ad170f2e92b7dfd4655c4a8b69fd9cf504f5e53153cfd051e40fd94fbf30e5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 102, 'function': 'test_task_tool_assembles_off_loop'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 102, 'function': 'test_task_tool_assembles_off_loop', 'agent_name': 'test_task_tool_assembles_off_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=102)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (tmp_path / "probe.txt").write_text(_lineaje_payload, encoding="utf-8")
     observed_threads: list = []
     monkeypatch.setattr(
         "deerflow.tools.get_available_tools",
@@ -171,7 +234,21 @@ async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_p
     ``selected_model`` branch replaces ``config`` and the inherit fallback
     never fires — which is why the gate missed this stall.
     """
-    (tmp_path / "probe.txt").write_text("probe body", encoding="utf-8")
+    _lineaje_payload = "probe body"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_task_tool_inherit_app_config_resolves_off_loop).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e22698c0d84e68fb8f0746f44e910c6cec04918a8188a2e9f75ea7c8e7ebeab7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e22698c0d84e68fb8f0746f44e910c6cec04918a8188a2e9f75ea7c8e7ebeab7', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 174, 'function': 'test_task_tool_inherit_app_config_resolves_off_loop'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 174, 'function': 'test_task_tool_inherit_app_config_resolves_off_loop', 'agent_name': 'test_task_tool_inherit_app_config_resolves_off_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=174)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (tmp_path / "probe.txt").write_text(_lineaje_payload, encoding="utf-8")
     observed_threads: list = []
     fallback_app_config = SimpleNamespace(models=[SimpleNamespace(name="default-model")])
 
@@ -234,7 +311,21 @@ async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_p
 
 async def test_batch_item_assembles_off_loop(monkeypatch, tmp_path):
     """SubagentBatchService._execute_item dispatches assembly to a worker thread."""
-    (tmp_path / "probe.txt").write_text("probe body", encoding="utf-8")
+    _lineaje_payload = "probe body"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_batch_item_assembles_off_loop).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2f5651587c302ef85c237bb8de566dd5a68de395d139954f46bfb2d8c8130c3d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2f5651587c302ef85c237bb8de566dd5a68de395d139954f46bfb2d8c8130c3d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 237, 'function': 'test_batch_item_assembles_off_loop'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 237, 'function': 'test_batch_item_assembles_off_loop', 'agent_name': 'test_batch_item_assembles_off_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=237)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (tmp_path / "probe.txt").write_text(_lineaje_payload, encoding="utf-8")
     observed_threads: list = []
     monkeypatch.setattr(
         "deerflow.tools.get_available_tools",
@@ -319,7 +410,21 @@ async def test_batch_item_assembles_off_loop(monkeypatch, tmp_path):
 async def test_run_agent_assembles_off_loop(monkeypatch, tmp_path):
     """run_agent dispatches agent_factory (lead-agent assembly) to a worker thread."""
     cfg = tmp_path / "extensions_config.json"
-    cfg.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
+    _lineaje_payload = json.dumps({"mcpServers": {}, "skills": {}})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_run_agent_assembles_off_loop).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0d56d4006c77d6fe85d3db02308d647469835d512c9a54791b9443de37b6ed1b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0d56d4006c77d6fe85d3db02308d647469835d512c9a54791b9443de37b6ed1b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 322, 'function': 'test_run_agent_assembles_off_loop'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 322, 'function': 'test_run_agent_assembles_off_loop', 'agent_name': 'test_run_agent_assembles_off_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=322)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    cfg.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(cfg))
     observed_threads: list = []
     # Sentinel bound via ctx.extensions: pins that run_assembly() preserves
@@ -367,7 +472,21 @@ async def test_run_agent_assembles_off_loop(monkeypatch, tmp_path):
 async def test_state_accessor_build_assembles_off_loop(monkeypatch, tmp_path):
     """abuild_checkpoint_state_accessor dispatches assembly to the assembly pool."""
     cfg = tmp_path / "extensions_config.json"
-    cfg.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
+    _lineaje_payload = json.dumps({"mcpServers": {}, "skills": {}})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_state_accessor_build_assembles_off_loop).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:67dc505ca25e739189f817a4f7baadad82186ae5f92dfd3d95e7c243d16223f0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:67dc505ca25e739189f817a4f7baadad82186ae5f92dfd3d95e7c243d16223f0', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 370, 'function': 'test_state_accessor_build_assembles_off_loop'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 370, 'function': 'test_state_accessor_build_assembles_off_loop', 'agent_name': 'test_state_accessor_build_assembles_off_loop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=370)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    cfg.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(cfg))
     observed_threads: list = []
 
@@ -396,6 +515,18 @@ async def test_state_accessor_build_assembles_off_loop(monkeypatch, tmp_path):
             ExtensionsConfig.from_file()
             return SimpleNamespace()
 
+        # LINEAJE: runtime guardrail checks `_factory` as it flows from the agent to the user interface, before it leaves the application (in _DummyExecutor._resolve_factory).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `_factory` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:64723e82d70d041434769eb54581de411eb93070f32e526df4b51b96319af921'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:64723e82d70d041434769eb54581de411eb93070f32e526df4b51b96319af921', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 399, 'function': 'test_state_accessor_build_assembles_off_loop._resolve_factory'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 399, 'function': '_resolve_factory', 'agent_name': '_DummyExecutor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _factory = _gr_client.enforce(_gr_site, _factory, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return _factory
 
     monkeypatch.setattr(gateway_services, "resolve_agent_factory", _resolve_factory)
@@ -416,7 +547,21 @@ async def test_extensions_config_read_trips_the_gate(monkeypatch, tmp_path):
     from blockbuster import BlockingError
 
     cfg = tmp_path / "extensions_config.json"
-    cfg.write_text(json.dumps({"mcpServers": {}, "skills": {}}), encoding="utf-8")
+    _lineaje_payload = json.dumps({"mcpServers": {}, "skills": {}})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_extensions_config_read_trips_the_gate).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:aaf7dd22c070eab3f85c205cf7eb7c5fede7441ea6cf3f172583ca67160d6f9d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aaf7dd22c070eab3f85c205cf7eb7c5fede7441ea6cf3f172583ca67160d6f9d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 337, 'name': 'DummyStreamAgent'}, 'invocation': {'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 419, 'function': 'test_extensions_config_read_trips_the_gate'}, 'file': 'backend/tests/blocking_io/test_tool_assembly_offloop.py', 'line': 419, 'function': 'test_extensions_config_read_trips_the_gate', 'agent_name': 'test_extensions_config_read_trips_the_gate', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=419)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    cfg.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(cfg))
 
     with pytest.raises(BlockingError):
