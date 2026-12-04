@@ -3,6 +3,43 @@
 Pure business logic — no FastAPI/HTTP dependencies.
 Both Gateway and Client delegate to these functions.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import errno
 import logging
@@ -92,6 +129,18 @@ def ensure_uploads_dir(thread_id: str, *, user_id: str | None = None) -> Path:
     """Return the uploads directory for a thread, creating it if needed."""
     base = get_uploads_dir(thread_id, user_id=user_id)
     base.mkdir(parents=True, exist_ok=True)
+    # LINEAJE: runtime guardrail checks `base` as it flows from the agent to the user interface, before it leaves the application (in ensure_uploads_dir).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `base` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:16112b7d8485a626c43f3be1bd1bf3eb09493882f04421e318eb25e52d530fca'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:16112b7d8485a626c43f3be1bd1bf3eb09493882f04421e318eb25e52d530fca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 95, 'function': 'ensure_uploads_dir'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 95, 'function': 'ensure_uploads_dir', 'agent_name': 'ensure_uploads_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        base = _gr_client.enforce(_gr_site, base, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return base
 
 
@@ -148,6 +197,18 @@ def normalize_filename(filename: str) -> str:
     reason = windows_incompatible_segment(safe)
     if reason:
         raise ValueError(f"Filename is not portable to Windows: {filename!r} ({reason})")
+    # LINEAJE: runtime guardrail checks `safe` as it flows from the agent to the user interface, before it leaves the application (in normalize_filename).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `safe` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:63cf039ef69b8c78cdb85dfa2ecd6f595a75bca9e4775c12e0989f6974bcd1aa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:63cf039ef69b8c78cdb85dfa2ecd6f595a75bca9e4775c12e0989f6974bcd1aa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 151, 'function': 'normalize_filename'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 151, 'function': 'normalize_filename', 'agent_name': 'normalize_filename', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        safe = _gr_client.enforce(_gr_site, safe, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return safe
 
 
@@ -155,6 +216,18 @@ def _fit_utf8_bytes(text: str, budget: int) -> str:
     """Truncate *text* to at most *budget* UTF-8 bytes without splitting a code point."""
     encoded = text.encode("utf-8")
     if len(encoded) <= budget:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _fit_utf8_bytes).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8a951127485942aebfca4e7305190341a592e433e8b219620c8939e403080769'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a951127485942aebfca4e7305190341a592e433e8b219620c8939e403080769', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 158, 'function': '_fit_utf8_bytes'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 158, 'function': '_fit_utf8_bytes', 'agent_name': '_fit_utf8_bytes', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     return encoded[:budget].decode("utf-8", errors="ignore")
 
@@ -181,6 +254,18 @@ def claim_unique_filename(name: str, seen: set[str]) -> str:
     claimed = {existing.casefold() for existing in seen}
     if name.casefold() not in claimed:
         seen.add(name)
+        # LINEAJE: runtime guardrail checks `name` as it flows from the agent to the user interface, before it leaves the application (in claim_unique_filename).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e5694d69dc00fa977ad076696e5dc2e785ab19bc542a02d1eb726da5b9c24338'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e5694d69dc00fa977ad076696e5dc2e785ab19bc542a02d1eb726da5b9c24338', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 184, 'function': 'claim_unique_filename'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 184, 'function': 'claim_unique_filename', 'agent_name': 'claim_unique_filename', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            name = _gr_client.enforce(_gr_site, name, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return name
     stem, suffix = _split_stem_suffix(name)
     counter = 1
@@ -255,6 +340,18 @@ def validate_upload_destination(base_dir: Path, filename: str, *, exclusive: boo
         raise UnsafeUploadPathError(f"Upload destination has multiple links: {safe_name}")
 
     validate_path_traversal(dest, base_dir)
+    # LINEAJE: runtime guardrail checks `dest` as it flows from the agent to the user interface, before it leaves the application (in validate_upload_destination).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `dest` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b9faade8047e28beae5dd2021bab95c3ed688b07518dec4263818f36bdccfcdb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b9faade8047e28beae5dd2021bab95c3ed688b07518dec4263818f36bdccfcdb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 258, 'function': 'validate_upload_destination'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 258, 'function': 'validate_upload_destination', 'agent_name': 'validate_upload_destination', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        dest = _gr_client.enforce(_gr_site, dest, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return dest
 
 
@@ -291,12 +388,49 @@ def _uploads_dir_entry_stats(uploads_dir: Path) -> dict[str, os.stat_result]:
                 except FileNotFoundError:
                     continue  # vanished mid-scan; nothing left to clean
                 except OSError:
-                    logger.warning("Could not stat upload staging file %s; keeping it", entry.path, exc_info=True)
+                    _lineaje_payload = "Could not stat upload staging file %s; keeping it"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _uploads_dir_entry_stats).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:9c5a5dc3b336c29375cfcea8b2e0a73589a2ec67b4b0870018c804516e27a293'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9c5a5dc3b336c29375cfcea8b2e0a73589a2ec67b4b0870018c804516e27a293', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 294, 'function': '_uploads_dir_entry_stats'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 294, 'function': '_uploads_dir_entry_stats', 'agent_name': '_uploads_dir_entry_stats', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload, entry.path, exc_info=True)
                     continue
+            # LINEAJE: runtime guardrail checks `stats` as it flows from the agent to the user interface, before it leaves the application (in _uploads_dir_entry_stats).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `stats` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:988af4675ccc80e225145adf73cc6cda3b859af5756f752504f7d49f1ad49f19'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:988af4675ccc80e225145adf73cc6cda3b859af5756f752504f7d49f1ad49f19', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 296, 'function': '_uploads_dir_entry_stats'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 296, 'function': '_uploads_dir_entry_stats', 'agent_name': '_uploads_dir_entry_stats', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                stats = _gr_client.enforce(_gr_site, stats, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return stats
     except FileNotFoundError:
         return {}  # directory vanished during cleanup
     except OSError:
+        # LINEAJE: runtime guardrail checks `uploads_dir` as it flows from the agent to the application log, before it is written to the log (in _uploads_dir_entry_stats).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `uploads_dir` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7560ee6233fcbe69bb6a3360bc81f7c92ad6f3e28fbcffbf6342961419ec22d6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7560ee6233fcbe69bb6a3360bc81f7c92ad6f3e28fbcffbf6342961419ec22d6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 300, 'function': '_uploads_dir_entry_stats'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 300, 'function': '_uploads_dir_entry_stats', 'agent_name': '_uploads_dir_entry_stats', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            uploads_dir = _gr_client.enforce(_gr_site, uploads_dir, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Could not scan uploads directory for stale staging files: %s", uploads_dir, exc_info=True)
         return {}
 
@@ -367,7 +501,32 @@ def cleanup_stale_upload_staging_files(base_dir: Path | str | None = None, *, mi
             except FileNotFoundError:
                 pass
             except OSError:
-                logger.warning("Failed to remove stale upload staging file: %s", uploads_dir / name, exc_info=True)
+                _lineaje_payload = "Failed to remove stale upload staging file: %s"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in cleanup_stale_upload_staging_files).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:1afb8ebc2801096975291c7c104ac8e050f4924f9da9ecf8b88fe7fa77b100f5'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1afb8ebc2801096975291c7c104ac8e050f4924f9da9ecf8b88fe7fa77b100f5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 370, 'function': 'cleanup_stale_upload_staging_files'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 370, 'function': 'cleanup_stale_upload_staging_files', 'agent_name': 'cleanup_stale_upload_staging_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, uploads_dir / name, exc_info=True)
+    # LINEAJE: runtime guardrail checks `removed` as it flows from the agent to the user interface, before it leaves the application (in cleanup_stale_upload_staging_files).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `removed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:182d9569a4af0e3268abbf3128aabb336ace8975a96084ca21938277bec48c5b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:182d9569a4af0e3268abbf3128aabb336ace8975a96084ca21938277bec48c5b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 371, 'function': 'cleanup_stale_upload_staging_files'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 371, 'function': 'cleanup_stale_upload_staging_files', 'agent_name': 'cleanup_stale_upload_staging_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        removed = _gr_client.enforce(_gr_site, removed, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return removed
 
 
@@ -510,6 +669,18 @@ def write_upload_file_no_symlink(base_dir: Path, filename: str, data: bytes, *, 
     dest, fh = open_upload_file_no_symlink(base_dir, filename, exclusive=exclusive)
     with fh:
         fh.write(data)
+    # LINEAJE: runtime guardrail checks `dest` as it flows from the agent to the user interface, before it leaves the application (in write_upload_file_no_symlink).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `dest` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5771b4b28377ab636713c56f261855ae17c47e1f2d83ed2e9fd432808d791c3e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5771b4b28377ab636713c56f261855ae17c47e1f2d83ed2e9fd432808d791c3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 513, 'function': 'write_upload_file_no_symlink'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 513, 'function': 'write_upload_file_no_symlink', 'agent_name': 'write_upload_file_no_symlink', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        dest = _gr_client.enforce(_gr_site, dest, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return dest
 
 
@@ -536,6 +707,18 @@ def _open_upload_copy_source(base_dir: Path, filename: str, src: Path, *, snapsh
     """Hold one source identity and, when requested, capture its bytes once."""
     with open(snapshot_path, "w+b") if snapshot_path is not None else nullcontext() as captured:
         with open(src, "rb") as src_fh:
+            # LINEAJE: runtime guardrail checks `src_fh` as it flows from file storage to the agent (in _open_upload_copy_source).
+            #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `src_fh` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4c077879e9e27f398fc593db5b2b7b02eefd94f790ff17bd4da7864128f1c0c8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4c077879e9e27f398fc593db5b2b7b02eefd94f790ff17bd4da7864128f1c0c8', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 539, 'function': '_open_upload_copy_source'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 539, 'function': '_open_upload_copy_source', 'agent_name': '_open_upload_copy_source', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                src_fh = _gr_client.enforce(_gr_site, src_fh, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                raise
             src_stat = os.fstat(src_fh.fileno())
             _reject_same_file(base_dir, filename, src, src_stat)
             if captured is None:
@@ -618,6 +801,18 @@ def _publish_upload_copy_source(base_dir: Path, filename: str, source: BinaryIO,
                 try:
                     dest.unlink(missing_ok=True)
                 except OSError:
+                    # LINEAJE: runtime guardrail checks `dest` as it flows from the agent to the application log, before it is written to the log (in _publish_upload_copy_source).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `dest` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:ccd630154cd791f20f7ecb3929c52c4ceeeb8ad05d1e4e8852205a9173a186ea'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ccd630154cd791f20f7ecb3929c52c4ceeeb8ad05d1e4e8852205a9173a186ea', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 621, 'function': '_publish_upload_copy_source'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 621, 'function': '_publish_upload_copy_source', 'agent_name': '_publish_upload_copy_source', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                    try:
+                        dest = _gr_client.enforce(_gr_site, dest, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning("Failed to remove invalid upload copy: %s", dest, exc_info=True)
                 raise
             # Keep staging timestamps fresh until publication, so the orphan
@@ -628,7 +823,31 @@ def _publish_upload_copy_source(base_dir: Path, filename: str, source: BinaryIO,
         try:
             staging.unlink(missing_ok=True)
         except OSError:
+            # LINEAJE: runtime guardrail checks `staging` as it flows from the agent to the application log, before it is written to the log (in _publish_upload_copy_source).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `staging` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9243b34cef56683fc7c38f8bba6226cdddfdb59149ab08ca894f55ba87db56d6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9243b34cef56683fc7c38f8bba6226cdddfdb59149ab08ca894f55ba87db56d6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 631, 'function': '_publish_upload_copy_source'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 631, 'function': '_publish_upload_copy_source', 'agent_name': '_publish_upload_copy_source', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                staging = _gr_client.enforce(_gr_site, staging, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Failed to remove upload staging file: %s", staging, exc_info=True)
+    # LINEAJE: runtime guardrail checks `dest` as it flows from the agent to the user interface, before it leaves the application (in _publish_upload_copy_source).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `dest` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:377865d29d8973acf9df661a6c9fcb4e8874e4e02d3e82c71f9a4f6195134a4b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:377865d29d8973acf9df661a6c9fcb4e8874e4e02d3e82c71f9a4f6195134a4b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 632, 'function': '_publish_upload_copy_source'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 632, 'function': '_publish_upload_copy_source', 'agent_name': '_publish_upload_copy_source', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        dest = _gr_client.enforce(_gr_site, dest, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return dest
 
 
@@ -764,7 +983,20 @@ def list_files_in_dir(directory: Path) -> dict:
                     # Same policy as the chmod path above: skip expected races,
                     # surface operational errors like EACCES.
                     if exc.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
-                        logger.debug("Skipped upload entry that vanished mid-scan: %s", entry.path)
+                        _lineaje_payload = "Skipped upload entry that vanished mid-scan: %s"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in list_files_in_dir).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:f178a6754e6db5b1a1cb5c74433f79d78d607d71efd5340ab9d30797b82792f9'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f178a6754e6db5b1a1cb5c74433f79d78d607d71efd5340ab9d30797b82792f9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 767, 'function': 'list_files_in_dir'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 767, 'function': 'list_files_in_dir', 'agent_name': 'list_files_in_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.debug(_lineaje_payload, entry.path)
                         continue
                     raise
                 files.append(
@@ -779,6 +1011,18 @@ def list_files_in_dir(directory: Path) -> dict:
     except (FileNotFoundError, NotADirectoryError):
         # Thread deletion or a sandbox process may remove or replace the
         # directory after the is_dir() check. Keep the collected snapshot.
+        # LINEAJE: runtime guardrail checks `directory` as it flows from the agent to the application log, before it is written to the log (in list_files_in_dir).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `directory` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:228859e7ae9e99855d0a1ebf5d089dd86a8b77227f855ad29fb44da0434e08a9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:228859e7ae9e99855d0a1ebf5d089dd86a8b77227f855ad29fb44da0434e08a9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 782, 'function': 'list_files_in_dir'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 782, 'function': 'list_files_in_dir', 'agent_name': 'list_files_in_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            directory = _gr_client.enforce(_gr_site, directory, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug("Uploads directory vanished mid-scan, keeping partial snapshot of %d entries: %s", len(files), directory)
     return {"files": files, "count": len(files)}
 
@@ -855,4 +1099,16 @@ def enrich_file_listing(result: dict, thread_id: str) -> dict:
         filename = f["filename"]
         f["virtual_path"] = upload_virtual_path(filename)
         f["artifact_url"] = upload_artifact_url(thread_id, filename)
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in enrich_file_listing).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:653c38805c7d9cbb94582ea68ecb8ea5c155ee1800effa6205e85b64f09f1b38'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:653c38805c7d9cbb94582ea68ecb8ea5c155ee1800effa6205e85b64f09f1b38', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 858, 'function': 'enrich_file_listing'}, 'file': 'backend/packages/harness/deerflow/uploads/manager.py', 'line': 858, 'function': 'enrich_file_listing', 'agent_name': 'enrich_file_listing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result

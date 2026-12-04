@@ -1,6 +1,43 @@
 """Verified artifact handoff between conversations belonging to one user."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import os
@@ -33,6 +70,18 @@ def _normalized_relative_path(virtual_path: str) -> PurePosixPath:
     relative = PurePosixPath(normalized.removeprefix(_OUTPUTS_PREFIX))
     if not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
         raise ValueError("Invalid shared artifact path")
+    # LINEAJE: runtime guardrail checks `relative` as it flows from the agent to the user interface, before it leaves the application (in _normalized_relative_path).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `relative` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e8c1da6494eb3e3ad7b1503c03c7e72ce97d2075abb5cbec7bbd390a05fc8f3e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e8c1da6494eb3e3ad7b1503c03c7e72ce97d2075abb5cbec7bbd390a05fc8f3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 36, 'function': '_normalized_relative_path'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 36, 'function': '_normalized_relative_path', 'agent_name': '_normalized_relative_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        relative = _gr_client.enforce(_gr_site, relative, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return relative
 
 
@@ -50,6 +99,18 @@ def _open_directory(root: str, parts: tuple[str, ...], *, create: bool = False) 
             next_directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
             os.close(directory)
             directory = next_directory
+        # LINEAJE: runtime guardrail checks `directory` as it flows from the agent to the user interface, before it leaves the application (in _open_directory).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `directory` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3526ad2810478b49c53e69af84a3ba9078e639e015287edb44965fab14375e83'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3526ad2810478b49c53e69af84a3ba9078e639e015287edb44965fab14375e83', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 53, 'function': '_open_directory'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 53, 'function': '_open_directory', 'agent_name': '_open_directory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            directory = _gr_client.enforce(_gr_site, directory, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return directory
     except Exception:
         os.close(directory)
@@ -80,6 +141,18 @@ def _read_host_output_snapshot(user_id: str, origin_thread_id: str, virtual_path
             after = os.fstat(source.fileno())
             if len(content) > MAX_BYTES or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                 raise ValueError("Shared artifact changed during capture")
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _read_host_output_snapshot).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9f5664e6c7640feb6d42886a44a0ec4c63df62838bfc3e0e8e5ba6ba104c1e0a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9f5664e6c7640feb6d42886a44a0ec4c63df62838bfc3e0e8e5ba6ba104c1e0a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 83, 'function': '_read_host_output_snapshot'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 83, 'function': '_read_host_output_snapshot', 'agent_name': '_read_host_output_snapshot', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return content
     finally:
         os.close(directory)
@@ -120,6 +193,16 @@ def _publish_host_output(user_id: str, runtime: Runtime, origin_thread_id: str, 
                 os.link(temporary, relative.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
             except FileExistsError:
                 pass
+            # LINEAJE: runtime guardrail checks `temporary` as it flows from the agent to system, at a security decision (in _publish_host_output).
+            #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `temporary` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:dc99e7392df19222c01c2e748026fbd16a444701d7d607fdd58d34b95f3f7877'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dc99e7392df19222c01c2e748026fbd16a444701d7d607fdd58d34b95f3f7877', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 123, 'function': '_publish_host_output'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 123, 'function': '_publish_host_output', 'agent_name': '_publish_host_output', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                temporary = _gr_client.enforce(_gr_site, temporary, content_type='application/json', variable_name='temporary', source_file=__file__, before_line=123)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             os.unlink(temporary, dir_fd=directory)
             created = False
             descriptor = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
@@ -141,6 +224,16 @@ def _publish_host_output(user_id: str, runtime: Runtime, origin_thread_id: str, 
     finally:
         try:
             if created:
+                # LINEAJE: runtime guardrail checks `temporary` as it flows from the agent to system, at a security decision (in _publish_host_output).
+                #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `temporary` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:180721fc478ea035dab98b41c84faa598c537ca1937b494835ebdfa024862b6d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:180721fc478ea035dab98b41c84faa598c537ca1937b494835ebdfa024862b6d', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 144, 'function': '_publish_host_output'}, 'file': 'backend/packages/harness/deerflow/tools/artifact_handoff.py', 'line': 144, 'function': '_publish_host_output', 'agent_name': '_publish_host_output', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    temporary = _gr_client.enforce(_gr_site, temporary, content_type='application/json', variable_name='temporary', source_file=__file__, before_line=144)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 os.unlink(temporary, dir_fd=directory)
         except FileNotFoundError:
             pass

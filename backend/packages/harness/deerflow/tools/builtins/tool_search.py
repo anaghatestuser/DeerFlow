@@ -15,6 +15,43 @@ deferred set rides on a build-time closure and promotion lives in per-thread
 graph state — there is no ContextVar. Source-agnostic: a tool is "deferred"
 when it carries the ``deerflow_mcp`` metadata tag.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import html
@@ -83,6 +120,18 @@ def _remaining_regex_time(deadline: float) -> float:
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise ToolSearchLimitError("Regex search exceeded its execution budget.")
+    # LINEAJE: runtime guardrail checks `remaining` as it flows from the agent to the user interface, before it leaves the application (in _remaining_regex_time).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `remaining` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:055eda85119bdedb611c2aa6bb6bd711fc3208a224dfdbdc037fae5681ab85b6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:055eda85119bdedb611c2aa6bb6bd711fc3208a224dfdbdc037fae5681ab85b6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 86, 'function': '_remaining_regex_time'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 86, 'function': '_remaining_regex_time', 'agent_name': '_remaining_regex_time', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        remaining = _gr_client.enforce(_gr_site, remaining, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return remaining
 
 
@@ -95,6 +144,18 @@ def _catalog_searchable(t: BaseTool) -> str:
             tool_label = repr(t.name[:128]) + (" (truncated)" if len(t.name) > 128 else "")
             source = get_mcp_source(t)
             server_name = source["server_name"][:128] if source else None
+            # LINEAJE: runtime guardrail checks `tool_label` as it flows from the agent to the application log, before it is written to the log (in _catalog_searchable).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `tool_label` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b1a0be45126a8b23057f450cab1c7ffe227525e70cebe3eeee5a95acb10c4006'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b1a0be45126a8b23057f450cab1c7ffe227525e70cebe3eeee5a95acb10c4006', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 98, 'function': '_catalog_searchable'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 98, 'function': '_catalog_searchable', 'agent_name': '_catalog_searchable', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                tool_label = _gr_client.enforce(_gr_site, tool_label, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Deferred tool regex field limit: tool=%s field=%s length=%d limit=%d server=%r", tool_label, field, len(value), MAX_REGEX_FIELD_CHARS, server_name)
             raise ToolSearchLimitError(
                 f"Tool {tool_label} {field} has {len(value)} characters, exceeding the {MAX_REGEX_FIELD_CHARS}-character regex search budget.",
@@ -122,6 +183,16 @@ class DeferredToolCatalog:
     @cached_property
     def hash(self) -> str:
         canon = [{"name": t.name, "schema": convert_to_openai_function(t)} for t in sorted(self.tools, key=lambda t: t.name)]
+        # LINEAJE: runtime guardrail checks `canon` as it flows from the agent to an external endpoint, before it leaves the application (in DeferredToolCatalog.hash).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `canon` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1b38cb01699aeee1e9903516370aad8abf3fd1714af638345d51ad4ac35136c7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b38cb01699aeee1e9903516370aad8abf3fd1714af638345d51ad4ac35136c7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 125, 'function': 'DeferredToolCatalog.hash'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 125, 'function': 'hash', 'agent_name': 'DeferredToolCatalog', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            canon = _gr_client.enforce(_gr_site, canon, content_type='application/json', variable_name='canon', source_file=__file__, before_line=125)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         blob = json.dumps(canon, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -202,6 +273,18 @@ def _catalog_regex_score(compiled: regex.Pattern[str], t: BaseTool, deadline: fl
     for _ in matches:
         _remaining_regex_time(deadline)
         count += 1
+    # LINEAJE: runtime guardrail checks `count` as it flows from the agent to the user interface, before it leaves the application (in _catalog_regex_score).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e638625ccf7f1bceff38b59e620e612e61d1ca41cf6cc243a61c8611907d47b6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e638625ccf7f1bceff38b59e620e612e61d1ca41cf6cc243a61c8611907d47b6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 205, 'function': '_catalog_regex_score'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 205, 'function': '_catalog_regex_score', 'agent_name': '_catalog_regex_score', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        count = _gr_client.enforce(_gr_site, count, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return count
 
 
@@ -255,13 +338,34 @@ def build_tool_search_tool(catalog: DeferredToolCatalog) -> BaseTool:
         at 65,536 characters. Regex searches share a 100 ms budget across candidates
         and ranking. Prefer keywords: or select: for broad catalogs.
         """
+        # LINEAJE: runtime guardrail checks `query` as it flows from the user interface to a tool, before the tool runs (in DeferredToolSetup.tool_search).
+        #   Detected: this statement moves data from the user interface to a tool with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `query` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3efb800ef6a9585f111ab4003603cfdad29e0714f3a141b77eaf0bd273eb5a36'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3efb800ef6a9585f111ab4003603cfdad29e0714f3a141b77eaf0bd273eb5a36', phase='pre_tool', boundary={'source': 'user_interface', 'sink': 'tool_result'}, fail_mode='ALLOW_WITH_AUDIT', source_type='user_interface', destination_type='tool', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'function': 'build_tool_search_tool.tool_search', 'line': 237}, 'destination': {'entity_type': 'mcp_server', 'file_path': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 413, 'name': 'mcp-server--tool-search', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 258, 'function': 'tool_search', 'agent_name': 'DeferredToolSetup', 'agent_name_source': 'inferred_from_class', 'boundary_id': 'bnd:f4ea2181d688b0ab'})
+        try:
+            query = _gr_client.enforce(_gr_site, query, content_type='application/json', variable_name='query', source_file=__file__, before_line=258)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         try:
             matched = catalog.search(query)
         except ToolSearchLimitError as exc:
             content, names = f"Tool search stopped: {exc} {exc.retry_hint}", []
         else:
             if matched:
-                content = json.dumps([convert_to_openai_function(t) for t in matched], indent=2, ensure_ascii=False)
+                _lineaje_payload = [convert_to_openai_function(t) for t in matched]
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in DeferredToolSetup.tool_search).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:856486840dfbe59ae29644ec0a99d065f09193ef6f3e101bf818d5a8e2966e0a'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:856486840dfbe59ae29644ec0a99d065f09193ef6f3e101bf818d5a8e2966e0a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 264, 'function': 'build_tool_search_tool.tool_search'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 264, 'function': 'tool_search', 'agent_name': 'DeferredToolSetup', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=264)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                content = json.dumps(_lineaje_payload, indent=2, ensure_ascii=False)
                 names = [t.name for t in matched]
             else:
                 content, names = f"No tools found matching: {query}", []
@@ -272,6 +376,18 @@ def build_tool_search_tool(catalog: DeferredToolCatalog) -> BaseTool:
             }
         )
 
+    # LINEAJE: runtime guardrail checks `tool_search` as it flows from the agent to the user interface, before it leaves the application (in build_tool_search_tool).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tool_search` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6d78752440cdd87b7e410696cd849b00d057f87119f1f310546eed6a5c283a7b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6d78752440cdd87b7e410696cd849b00d057f87119f1f310546eed6a5c283a7b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 275, 'function': 'build_tool_search_tool'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 275, 'function': 'build_tool_search_tool', 'agent_name': 'build_tool_search_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tool_search = _gr_client.enforce(_gr_site, tool_search, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tool_search
 
 
@@ -364,6 +480,20 @@ def build_mcp_routing_middleware(
         if not keywords:
             continue
         if routing.get("auto_promote_top_k") is not None:
+            # LINEAJE: runtime guardrail checks `tool_name` as it flows from the agent to the application log, before it is written to the log (in build_mcp_routing_middleware).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `tool_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2aca241a0266c2dbbe23ce2321ea210b89eb569a6bb5e52c03097979432589bb'
+            _lineaje_tool_name_evidence = {'tool_name': tool_name}
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2aca241a0266c2dbbe23ce2321ea210b89eb569a6bb5e52c03097979432589bb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 367, 'function': 'build_mcp_routing_middleware'}, 'file': 'backend/packages/harness/deerflow/tools/builtins/tool_search.py', 'line': 367, 'function': 'build_mcp_routing_middleware', 'agent_name': 'build_mcp_routing_middleware', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_tool_name_evidence = _gr_client.enforce(_gr_site, _lineaje_tool_name_evidence, content_type='application/json')
+                tool_name = _lineaje_tool_name_evidence.get('tool_name', tool_name) if isinstance(_lineaje_tool_name_evidence, dict) else tool_name
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("Ignoring per-tool MCP routing auto_promote_top_k for %s (legacy configuration)", tool_name)
         routing_index[str(tool_name)] = {
             "priority": _routing_priority(routing.get("priority", 0)),

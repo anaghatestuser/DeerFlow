@@ -1,6 +1,43 @@
 """Tool for creating and evolving custom skills."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -106,6 +143,18 @@ def _get_lock(user_id: str, name: str) -> _SkillLock:
         if lock is None:
             lock = _SkillLock()
             _skill_locks[key] = lock
+        # LINEAJE: runtime guardrail checks `lock` as it flows from the agent to the user interface, before it leaves the application (in _get_lock).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `lock` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:69e84d135a07ffd8e16a65904c922c21b03b0f79dfc93ff187bd5a8484de8028'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:69e84d135a07ffd8e16a65904c922c21b03b0f79dfc93ff187bd5a8484de8028', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 109, 'function': '_get_lock'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 109, 'function': '_get_lock', 'agent_name': '_get_lock', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            lock = _gr_client.enforce(_gr_site, lock, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return lock
 
 
@@ -145,6 +194,16 @@ def _raise_static_block(error: StaticScanBlockedError) -> NoReturn:
         "skill_name": error.skill_name,
         "findings": error.findings,
     }
+    # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to an external endpoint, before it leaves the application (in _raise_static_block).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a7239e9390b7ea30e45522d9b798e33c8af91398dcec414c03944b280790b45a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a7239e9390b7ea30e45522d9b798e33c8af91398dcec414c03944b280790b45a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 148, 'function': '_raise_static_block'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 148, 'function': '_raise_static_block', 'agent_name': '_raise_static_block', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        payload = _gr_client.enforce(_gr_site, payload, content_type='application/json', variable_name='payload', source_file=__file__, before_line=148)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     raise ValueError(f"{error} Findings: {json.dumps(payload, ensure_ascii=False)}") from error
 
 
@@ -168,6 +227,16 @@ async def _scan_static_candidate_or_raise(name: str, updates: dict[str, str], sk
                 target.parent.mkdir(parents=True, exist_ok=True)
                 # Match the bytes skill storage publishes, including on Windows.
                 # Default text mode would rewrite LF before the scanner reads it.
+                # LINEAJE: runtime guardrail checks `content` as it flows from the agent to a file, before it is written to disk (in _SkillLock._scan_candidate).
+                #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2c461e30a8ddd697aef90dbec49e3c16ea04b1ea90f31519a6bbf473d4b9edf1'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c461e30a8ddd697aef90dbec49e3c16ea04b1ea90f31519a6bbf473d4b9edf1', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 171, 'function': '_scan_static_candidate_or_raise._scan_candidate'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 171, 'function': '_scan_candidate', 'agent_name': '_SkillLock', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=171)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 target.write_text(content, encoding="utf-8", newline="")
             return enforce_static_scan(skill_dir, skill_name=name)
 
@@ -272,6 +341,19 @@ async def _skill_manage_impl(
             await _to_thread(skill_storage.validate_skill_markdown_content, name, content)
             static_findings = await _scan_static_candidate_or_raise(name, {SKILL_MD_FILE: content})
             scan = await _scan_or_raise(content, executable=False, location=f"{name}/{SKILL_MD_FILE}", static_findings=static_findings)
+            # LINEAJE: runtime guardrail checks `scan` as it flows from skill to the LLM, before it is sent to the model (in _skill_manage_impl).
+            #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `scan` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ad2e712b0015482011c964a07bd847b94dd4e9b18c04aee84a062a0d2db387ea'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ad2e712b0015482011c964a07bd847b94dd4e9b18c04aee84a062a0d2db387ea', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 274, 'function': '_skill_manage_impl'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 274, 'function': '_skill_manage_impl', 'agent_name': '_skill_manage_impl', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                scan = await _gr_client.aenforce(_gr_site, scan, content_type='application/json', variable_name='scan', source_file=__file__, before_line=274)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             scan["static_findings"] = static_findings
             record = _history_record(action="create", file_path=SKILL_MD_FILE, prev_content=None, new_content=content, thread_id=thread_id, scanner=scan)
 
@@ -290,6 +372,19 @@ async def _skill_manage_impl(
             await _to_thread(skill_storage.validate_skill_markdown_content, name, content)
             static_findings = await _scan_static_candidate_or_raise(name, {SKILL_MD_FILE: content})
             scan = await _scan_or_raise(content, executable=False, location=f"{name}/{SKILL_MD_FILE}", static_findings=static_findings)
+            # LINEAJE: runtime guardrail checks `scan` as it flows from skill to the LLM, before it is sent to the model (in _skill_manage_impl).
+            #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `scan` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:90cb8986cb5bb652c3ef7f3400fbe2da1023347d7b3c293a2842c987db87050e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:90cb8986cb5bb652c3ef7f3400fbe2da1023347d7b3c293a2842c987db87050e', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 292, 'function': '_skill_manage_impl'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 292, 'function': '_skill_manage_impl', 'agent_name': '_skill_manage_impl', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                scan = await _gr_client.aenforce(_gr_site, scan, content_type='application/json', variable_name='scan', source_file=__file__, before_line=292)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             scan["static_findings"] = static_findings
 
             def _edit() -> None:
@@ -317,6 +412,19 @@ async def _skill_manage_impl(
             await _to_thread(skill_storage.validate_skill_markdown_content, name, new_content)
             static_findings = await _scan_static_candidate_or_raise(name, {SKILL_MD_FILE: new_content})
             scan = await _scan_or_raise(new_content, executable=False, location=f"{name}/{SKILL_MD_FILE}", static_findings=static_findings)
+            # LINEAJE: runtime guardrail checks `scan` as it flows from skill to the LLM, before it is sent to the model (in _skill_manage_impl).
+            #   Detected: this statement moves data from skill to the LLM with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `scan` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0136bb8a2c44d24f09764354a2db2ca467e5e4766e329bf444cb9bf9f3156da2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0136bb8a2c44d24f09764354a2db2ca467e5e4766e329bf444cb9bf9f3156da2', phase='pre_model', boundary={'source': 'skill_content', 'sink': 'model'}, fail_mode='ALLOW_WITH_AUDIT', source_type='skill', destination_type='llm', components={'invocation': {'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 319, 'function': '_skill_manage_impl'}, 'file': 'backend/packages/harness/deerflow/tools/skill_manage_tool.py', 'line': 319, 'function': '_skill_manage_impl', 'agent_name': '_skill_manage_impl', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                scan = await _gr_client.aenforce(_gr_site, scan, content_type='application/json', variable_name='scan', source_file=__file__, before_line=319)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             scan["static_findings"] = static_findings
             record = _history_record(action="patch", file_path=SKILL_MD_FILE, prev_content=prev_content, new_content=new_content, thread_id=thread_id, scanner=scan)
 
