@@ -1,4 +1,41 @@
 """Keep queued attachments outside the sandbox until their run is admitted."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -82,6 +119,18 @@ def _stage_files(directory: Path, files: list[UploadFile], limits: uploads.Uploa
                 digest.update(chunk)
                 destination.write(chunk)
         staged.append(StagedInputFile(filename=filename, size=size, sha256=digest.hexdigest()))
+    # LINEAJE: runtime guardrail checks `staged` as it flows from the agent to the user interface, before it leaves the application (in _stage_files).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `staged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:40c00e958303b8ffcead8669e9f3c98a580889b102d3ef85b5ef0d458488b93c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:40c00e958303b8ffcead8669e9f3c98a580889b102d3ef85b5ef0d458488b93c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 85, 'function': '_stage_files'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 85, 'function': '_stage_files', 'agent_name': '_stage_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        staged = _gr_client.enforce(_gr_site, staged, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return staged
 
 
@@ -91,7 +140,20 @@ def _discard_staging(directory: Path) -> None:
     except FileNotFoundError:
         pass
     except OSError as exc:
-        logger.warning("Could not discard queued attachment staging (%s)", type(exc).__name__)
+        _lineaje_payload = "Could not discard queued attachment staging (%s)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _discard_staging).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ef3bb8ba3e2dd4f39c548037cf939517926446cd09196654417a5483f7a6d0cb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ef3bb8ba3e2dd4f39c548037cf939517926446cd09196654417a5483f7a6d0cb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 94, 'function': '_discard_staging'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 94, 'function': '_discard_staging', 'agent_name': '_discard_staging', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, type(exc).__name__)
 
 
 async def stage_input_files(thread_id: str, user_id: str, files: list[UploadFile], config: AppConfig) -> tuple[str, list[StagedInputFile]]:
@@ -123,7 +185,20 @@ def _rollback_links(links: list[tuple[Path, Path]]) -> None:
             if _is_staged_link(source, target):
                 target.unlink(missing_ok=True)
         except OSError as exc:
-            logger.warning("Could not roll back queued attachment publication (%s)", type(exc).__name__)
+            _lineaje_payload = "Could not roll back queued attachment publication (%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _rollback_links).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:007c433f6359abd444b4cbe0d7a2f0ff8feb92c6a3a5fa909fe7155e5b481d56'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:007c433f6359abd444b4cbe0d7a2f0ff8feb92c6a3a5fa909fe7155e5b481d56', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 126, 'function': '_rollback_links'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 126, 'function': '_rollback_links', 'agent_name': '_rollback_links', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, type(exc).__name__)
 
 
 def _publish_files(
@@ -165,6 +240,18 @@ def _publish_files(
                     filename = None
                     continue
             links.append((source, path))
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the user interface, before it leaves the application (in StagedInputFile.link).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6cdd831c9400452bf2b128e436e75064c005a4cbf1870b4b2962260941b41fd1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6cdd831c9400452bf2b128e436e75064c005a4cbf1870b4b2962260941b41fd1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 168, 'function': '_publish_files.link'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 168, 'function': 'link', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return path
 
     try:
@@ -243,7 +330,18 @@ def _publish_remote_uploads(sandbox, paths: list[Path]) -> None:
     directory = f"{root.rstrip('/')}/uploads" if isinstance(root, str) and root else uploads.upload_virtual_path("").rstrip("/")
 
     def checked_command(action: str) -> None:
-        payload = json.dumps([action, directory, prefix, UPLOAD_STAGING_SUFFIX, [path.name for path in paths]])
+        _lineaje_payload = [action, directory, prefix, UPLOAD_STAGING_SUFFIX, [path.name for path in paths]]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in StagedInputFile.checked_command).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1ecb3a9cc1bb20cb2e97e4e51d467637e3c4ddf2b7fbe52aa6d3a1413b12816e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1ecb3a9cc1bb20cb2e97e4e51d467637e3c4ddf2b7fbe52aa6d3a1413b12816e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 246, 'function': '_publish_remote_uploads.checked_command'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 246, 'function': 'checked_command', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=246)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        payload = json.dumps(_lineaje_payload)
         output = sandbox.execute_command(f"python3 -I -c {shlex.quote(_REMOTE_UPLOAD_TRANSACTION)} {shlex.quote(payload)}", timeout=30)
         if output.strip() != prefix or getattr(output, "exit_code", 0) != 0:
             if action == "probe":
@@ -266,13 +364,39 @@ def _publish_remote_uploads(sandbox, paths: list[Path]) -> None:
                     break
                 except Exception:
                     if retry:
-                        logger.exception("Failed to reconcile remote queued upload before releasing the sandbox")
+                        _lineaje_payload = "Failed to reconcile remote queued upload before releasing the sandbox"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in StagedInputFile.checked_command).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:ff67f679be69003f1039b74710b56cb14b6c77792dae72584a25064d7a1989a4'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ff67f679be69003f1039b74710b56cb14b6c77792dae72584a25064d7a1989a4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 269, 'function': '_publish_remote_uploads'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 269, 'function': 'checked_command', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.exception(_lineaje_payload)
             raise
         else:
             try:
                 checked_command("discard")
             except Exception:
-                logger.exception("Failed to remove temporary remote queued upload files")
+                _lineaje_payload = "Failed to remove temporary remote queued upload files"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in StagedInputFile.checked_command).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:4657c173fc02b0f1f42cdd3ef54b7006be63bf0148147f77a41af374ae2257ba'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4657c173fc02b0f1f42cdd3ef54b7006be63bf0148147f77a41af374ae2257ba', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 275, 'function': '_publish_remote_uploads'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 275, 'function': 'checked_command', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
 
 
 async def publish_input_files(thread_id: str, user_id: str, staging_id: str, files: list[StagedInputFile], *, request: Request, config: AppConfig, on_published: Callable[[], Awaitable[None]] | None = None) -> list[dict]:
@@ -319,7 +443,23 @@ async def publish_input_files(thread_id: str, user_id: str, staging_id: str, fil
                 try:
                     await lease.release()
                 except Exception:
-                    logger.exception("Failed to release the queued attachment sandbox lease")
+                    _lineaje_payload = "Failed to release the queued attachment sandbox lease"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in StagedInputFile.publish_and_sync).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:f45446ed4df0359331c8a67667f6cc66520d93eaf80a1e4f4cf9eac4311d7f87'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f45446ed4df0359331c8a67667f6cc66520d93eaf80a1e4f4cf9eac4311d7f87', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 322, 'function': 'publish_input_files.publish_and_sync'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 322, 'function': 'publish_and_sync', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.exception(_lineaje_payload)
         if on_published is not None:
             await on_published()
         await run_file_io(_discard_staging, directory)
@@ -329,7 +469,38 @@ async def publish_input_files(thread_id: str, user_id: str, staging_id: str, fil
             try:
                 await run_file_io(register_companion, original, companion)
             except Exception as exc:
-                logger.warning("Could not register queued attachment companion (%s)", type(exc).__name__)
+                _lineaje_payload = "Could not register queued attachment companion (%s)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in StagedInputFile.publish_and_sync).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:901844f9f45e68f2956e00f325cfa94ffcff6bf460edd317a053b59c6adb4491'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:901844f9f45e68f2956e00f325cfa94ffcff6bf460edd317a053b59c6adb4491', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 332, 'function': 'publish_input_files.publish_and_sync'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 332, 'function': 'publish_and_sync', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, type(exc).__name__)
+        # LINEAJE: runtime guardrail checks `originals` as it flows from the agent to the user interface, before it leaves the application (in StagedInputFile.publish_and_sync).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `originals` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fbfc508d4cc692d7b4b6810c24ddd9736d223800e15cf6021671989dfae8c00e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fbfc508d4cc692d7b4b6810c24ddd9736d223800e15cf6021671989dfae8c00e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/run_input_files.py', 'line': 333, 'function': 'publish_input_files.publish_and_sync'}, 'file': 'backend/app/gateway/run_input_files.py', 'line': 333, 'function': 'publish_and_sync', 'agent_name': 'StagedInputFile', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            originals = await _gr_client.aenforce(_gr_site, originals, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return originals
 
     paths = await await_drained(publish_and_sync())

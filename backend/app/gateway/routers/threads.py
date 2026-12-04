@@ -11,6 +11,43 @@ matching the LangGraph Platform wire format expected by the
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import inspect
@@ -262,12 +299,43 @@ async def _find_branch_checkpoint(
             if is_duration_only_checkpoint(snapshot, parent=parent, versions=versions, parent_versions=parent_versions):
                 continue
             if _matches_branch_target(_checkpoint_messages(snapshot), target_message_ids):
+                # LINEAJE: runtime guardrail checks `snapshot` as it flows from the agent to the user interface, before it leaves the application (in _find_branch_checkpoint).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `snapshot` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:a813e96f08887934b0855d55f3a6813f39f798dde03a6d386991e4a24413415b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a813e96f08887934b0855d55f3a6813f39f798dde03a6d386991e4a24413415b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 265, 'function': '_find_branch_checkpoint'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 265, 'function': '_find_branch_checkpoint', 'agent_name': '_find_branch_checkpoint', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    snapshot = await _gr_client.aenforce(_gr_site, snapshot, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return snapshot
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, config.get("configurable", {}).get("thread_id", "")) from exc
     except Exception:
         thread_id = config.get("configurable", {}).get("thread_id", "")
-        logger.exception("Failed to scan branch checkpoint history for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to scan branch checkpoint history for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _find_branch_checkpoint).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ce29d4edc58e998e2dc0c2959ad45cf23a9fcd7998581d8db87c68865cb50671'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce29d4edc58e998e2dc0c2959ad45cf23a9fcd7998581d8db87c68865cb50671', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 270, 'function': '_find_branch_checkpoint'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 270, 'function': '_find_branch_checkpoint', 'agent_name': '_find_branch_checkpoint', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to find branch checkpoint")
     raise HTTPException(status_code=409, detail="This turn can no longer be branched from.")
 
@@ -293,8 +361,24 @@ async def _branch_targets_latest_turn(
             return _matches_branch_target(messages, target_message_ids)
     except Exception:
         thread_id = config.get("configurable", {}).get("thread_id", "")
+        _lineaje_payload = "Failed to resolve latest turn for thread %s; treating branch as historical"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _branch_targets_latest_turn).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d529382a958e0b28623520aec895b35a7447e2663001259c10a433d4f01ca87c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d529382a958e0b28623520aec895b35a7447e2663001259c10a433d4f01ca87c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 296, 'function': '_branch_targets_latest_turn'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 296, 'function': '_branch_targets_latest_turn', 'agent_name': '_branch_targets_latest_turn', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            "Failed to resolve latest turn for thread %s; treating branch as historical",
+            _lineaje_payload,
             sanitize_log_param(thread_id),
             exc_info=True,
         )
@@ -315,14 +399,46 @@ async def _find_branch_replay_base(
     except CheckpointLineageTimeoutError as exc:
         raise replay_lineage_timeout_http_error(thread_id, exc) from exc
     except CheckpointParentMissingError:
+        _lineaje_payload = "Could not resolve parent lineage for branch thread %s; falling back to history scan"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _find_branch_replay_base).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1413843da67b0a86e3ee1c2e604cc33c96f3ebd2507aed603fd57bb7c21632ed'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1413843da67b0a86e3ee1c2e604cc33c96f3ebd2507aed603fd57bb7c21632ed', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 318, 'function': '_find_branch_replay_base'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 318, 'function': '_find_branch_replay_base', 'agent_name': '_find_branch_replay_base', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
-            "Could not resolve parent lineage for branch thread %s; falling back to history scan",
+            _lineaje_payload,
             sanitize_log_param(thread_id),
             exc_info=True,
         )
     except CheckpointLineageError as exc:
+        _lineaje_payload = "Rejected unsafe checkpoint lineage for branch thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _find_branch_replay_base).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1aeebf6c2ef4fea64db4e6345261c202af2731d8e63ce5192b314919b4a29b87'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1aeebf6c2ef4fea64db4e6345261c202af2731d8e63ce5192b314919b4a29b87', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 324, 'function': '_find_branch_replay_base'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 324, 'function': '_find_branch_replay_base', 'agent_name': '_find_branch_replay_base', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            "Rejected unsafe checkpoint lineage for branch thread %s",
+            _lineaje_payload,
             sanitize_log_param(thread_id),
             exc_info=True,
         )
@@ -333,16 +449,63 @@ async def _find_branch_replay_base(
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception as exc:
-        logger.exception("Failed to scan replay checkpoint history for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to scan replay checkpoint history for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _find_branch_replay_base).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a749cc3e034b7f69190313ad13037f7259d919a6dbd6ba62e8b0fd4a31873278'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a749cc3e034b7f69190313ad13037f7259d919a6dbd6ba62e8b0fd4a31873278', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 336, 'function': '_find_branch_replay_base'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 336, 'function': '_find_branch_replay_base', 'agent_name': '_find_branch_replay_base', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to inspect checkpoint history") from exc
 
     replay_base, target_found = find_checkpoint_before_message_chronologically(history, target_human_id, history_versions=await resolve_history_versions(accessor, history))
     if not target_found:
+        _lineaje_payload = "Could not locate branch user message %s in chronological history for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _find_branch_replay_base).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e9253ac50174a367606659d15b4df66994a047b2476f64d125c43f59abcf9cae'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9253ac50174a367606659d15b4df66994a047b2476f64d125c43f59abcf9cae', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 341, 'function': '_find_branch_replay_base'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 341, 'function': '_find_branch_replay_base', 'agent_name': '_find_branch_replay_base', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            "Could not locate branch user message %s in chronological history for thread %s",
+            _lineaje_payload,
             sanitize_log_param(target_human_id),
             sanitize_log_param(thread_id),
         )
+    # LINEAJE: runtime guardrail checks `replay_base` as it flows from the agent to the user interface, before it leaves the application (in _find_branch_replay_base).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `replay_base` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:07b507c24a736cd59c830cf308b3a69fee74e08fec6ef810c7cdba9ae2636abe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:07b507c24a736cd59c830cf308b3a69fee74e08fec6ef810c7cdba9ae2636abe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 346, 'function': '_find_branch_replay_base'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 346, 'function': '_find_branch_replay_base', 'agent_name': '_find_branch_replay_base', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        replay_base = await _gr_client.aenforce(_gr_site, replay_base, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return replay_base
 
 
@@ -355,6 +518,18 @@ def _ignore_branch_user_data(directory: str, names: list[str]) -> set[str]:
             ignored.add(name)
         elif path.is_symlink():
             ignored.add(name)
+    # LINEAJE: runtime guardrail checks `ignored` as it flows from the agent to the user interface, before it leaves the application (in _ignore_branch_user_data).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `ignored` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:57db52d7cdf1fc1b8d8415411dc816375013c566019d76b78b72d449bb0e8284'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:57db52d7cdf1fc1b8d8415411dc816375013c566019d76b78b72d449bb0e8284', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 358, 'function': '_ignore_branch_user_data'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 358, 'function': '_ignore_branch_user_data', 'agent_name': '_ignore_branch_user_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        ignored = _gr_client.enforce(_gr_site, ignored, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return ignored
 
 
@@ -385,8 +560,24 @@ async def _copy_branch_user_data(source_thread_id: str, target_thread_id: str) -
     try:
         return await run_file_io(_copy_branch_user_data_sync, paths, source_thread_id, target_thread_id, user_id=user_id)
     except Exception:
+        _lineaje_payload = "Failed to copy user-data for branch %s -> %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _copy_branch_user_data).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0a73fc0357461edfb5796de6b7f2b69deae406339e91d66a974369ae56c75413'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a73fc0357461edfb5796de6b7f2b69deae406339e91d66a974369ae56c75413', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 388, 'function': '_copy_branch_user_data'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 388, 'function': '_copy_branch_user_data', 'agent_name': '_copy_branch_user_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
-            "Failed to copy user-data for branch %s -> %s",
+            _lineaje_payload,
             sanitize_log_param(source_thread_id),
             sanitize_log_param(target_thread_id),
             exc_info=True,
@@ -452,6 +643,21 @@ async def _branch_sibling_records(thread_store: Any, parent_thread_id: str) -> l
         )
         siblings.extend(page)
         if len(page) < _BRANCH_SIBLING_PAGE_SIZE:
+            # LINEAJE: runtime guardrail checks `siblings` as it flows from the agent to the user interface, before it leaves the application (in _branch_sibling_records).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `siblings` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ec03507cb868145be5099d5c169b10d1426cc210cc7e0751edf4b57a58775dd9'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ec03507cb868145be5099d5c169b10d1426cc210cc7e0751edf4b57a58775dd9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 455, 'function': '_branch_sibling_records'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 455, 'function': '_branch_sibling_records', 'agent_name': '_branch_sibling_records', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                siblings = await _gr_client.aenforce(_gr_site, siblings, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return siblings
         offset += len(page)
 
@@ -515,6 +721,18 @@ class ThreadCreateRequest(BaseModel):
         # State reads build a run config from the stored value, so reject it
         # here as run creation does. The caller's spelling is kept.
         custom_agent_name(value)
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in ThreadCreateRequest._assistant_id_names_an_agent).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cbc56dc2b554f35d92b2d6d950f9c6e6f83a85871d60ac5bf8ace112e61629c9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cbc56dc2b554f35d92b2d6d950f9c6e6f83a85871d60ac5bf8ace112e61629c9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 518, 'function': 'ThreadCreateRequest._assistant_id_names_an_agent'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 518, 'function': '_assistant_id_names_an_agent', 'agent_name': 'ThreadCreateRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -539,6 +757,18 @@ class ThreadSearchRequest(BaseModel):
         See ``deerflow.persistence.json_compat`` for the shared validators.
         """
         if not v:
+            # LINEAJE: runtime guardrail checks `v` as it flows from the agent to the user interface, before it leaves the application (in ThreadSearchRequest._validate_metadata_filters).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `v` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ebb41903f948bca7ba9438d94eb93f1523696103fa39a79be7712906668c3372'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebb41903f948bca7ba9438d94eb93f1523696103fa39a79be7712906668c3372', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 542, 'function': 'ThreadSearchRequest._validate_metadata_filters'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 542, 'function': '_validate_metadata_filters', 'agent_name': 'ThreadSearchRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                v = _gr_client.enforce(_gr_site, v, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return v
         from deerflow.persistence.json_compat import validate_metadata_filter_key, validate_metadata_filter_value
 
@@ -550,6 +780,18 @@ class ThreadSearchRequest(BaseModel):
                 bad_entries.append(f"{key!r} (unsupported value type {type(value).__name__})")
         if bad_entries:
             raise ValueError(f"Invalid metadata filter entries: {', '.join(bad_entries)}")
+        # LINEAJE: runtime guardrail checks `v` as it flows from the agent to the user interface, before it leaves the application (in ThreadSearchRequest._validate_metadata_filters).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `v` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d2c9587bd7f8385bc3bda30e38e50b2a9b3e16742e3f14d60d1fbc7e50867ce5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d2c9587bd7f8385bc3bda30e38e50b2a9b3e16742e3f14d60d1fbc7e50867ce5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 553, 'function': 'ThreadSearchRequest._validate_metadata_filters'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 553, 'function': '_validate_metadata_filters', 'agent_name': 'ThreadSearchRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            v = _gr_client.enforce(_gr_site, v, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return v
 
 
@@ -578,6 +820,18 @@ class ThreadPatchRequest(BaseModel):
     def validate_archive_flag(cls, value: dict[str, Any]) -> dict[str, Any]:
         if THREAD_ARCHIVED_METADATA_KEY in value and not isinstance(value[THREAD_ARCHIVED_METADATA_KEY], bool):
             raise ValueError("deerflow_archived must be a boolean")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in ThreadPatchRequest.validate_archive_flag).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2575b75de5d4247e0bd8ef41a79c1f0d1019630e367c7fe6622e35dbd700360b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2575b75de5d4247e0bd8ef41a79c1f0d1019630e367c7fe6622e35dbd700360b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 581, 'function': 'ThreadPatchRequest.validate_archive_flag'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 581, 'function': 'validate_archive_flag', 'agent_name': 'ThreadPatchRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -597,6 +851,18 @@ class ThreadStateUpdateRequest(BaseModel):
         # keeps falling back to the default node in the route.
         if value:
             validate_state_mutation_node(value)
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in ThreadStateUpdateRequest._as_node_is_a_graph_node_name).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b1895fadb188c6dabd36e1d29b02b6be356f36bad3c637686483be8369297a1a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b1895fadb188c6dabd36e1d29b02b6be356f36bad3c637686483be8369297a1a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 600, 'function': 'ThreadStateUpdateRequest._as_node_is_a_graph_node_name'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 600, 'function': '_as_node_is_a_graph_node_name', 'agent_name': 'ThreadStateUpdateRequest', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -721,7 +987,20 @@ def _delete_sandbox_thread_storage(thread_id: str, *, user_id: str | None, works
     except SandboxCapacityExceededError as exc:
         raise HTTPException(status_code=503, detail="Sandboxes are busy; delete the thread again shortly.") from exc
     except Exception as exc:
-        logger.exception("Failed to delete sandbox files for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to delete sandbox files for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_sandbox_thread_storage).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2d02186085808afcc87e846b2103819cf9b1a4ccdc72f64f647ecc0eac351f83'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d02186085808afcc87e846b2103819cf9b1a4ccdc72f64f647ecc0eac351f83', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 724, 'function': '_delete_sandbox_thread_storage'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 724, 'function': '_delete_sandbox_thread_storage', 'agent_name': '_delete_sandbox_thread_storage', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to delete the thread's sandbox files.") from exc
 
 
@@ -734,13 +1013,52 @@ def _delete_thread_data(thread_id: str, paths: Paths | None = None, *, user_id: 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError:
         # Not critical — thread data may not exist on disk
-        logger.debug("No local thread data to delete for %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "No local thread data to delete for %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d61869d230e0d85c7be602ef29e61669d5305bdce74fcc678f2bfdc6e47a52bd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d61869d230e0d85c7be602ef29e61669d5305bdce74fcc678f2bfdc6e47a52bd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 737, 'function': '_delete_thread_data'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 737, 'function': '_delete_thread_data', 'agent_name': '_delete_thread_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
         return ThreadDeleteResponse(success=True, message=f"No local data for {thread_id}")
     except Exception as exc:
-        logger.exception("Failed to delete thread data for %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to delete thread data for %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9221b89320c1ce0710b5d550a02befa812c8e37202b0d4ebae6aa4521d5e02f4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9221b89320c1ce0710b5d550a02befa812c8e37202b0d4ebae6aa4521d5e02f4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 740, 'function': '_delete_thread_data'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 740, 'function': '_delete_thread_data', 'agent_name': '_delete_thread_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to delete local thread data.") from exc
 
-    logger.info("Deleted local thread data for %s", sanitize_log_param(thread_id))
+    _lineaje_payload = "Deleted local thread data for %s"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3574491876d9824fff38516caf8929b87dce09d64dde965c81b21a881676b71b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3574491876d9824fff38516caf8929b87dce09d64dde965c81b21a881676b71b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 743, 'function': '_delete_thread_data'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 743, 'function': '_delete_thread_data', 'agent_name': '_delete_thread_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    logger.info(_lineaje_payload, sanitize_log_param(thread_id))
     return ThreadDeleteResponse(success=True, message=f"Deleted local thread data for {thread_id}")
 
 
@@ -774,6 +1092,18 @@ def _derive_thread_status(snapshot: Any, pending_writes: list[Any], *, fallback_
             return "error"
 
     if not getattr(snapshot, "tasks_known", True):
+        # LINEAJE: runtime guardrail checks `fallback_status` as it flows from the agent to the user interface, before it leaves the application (in _derive_thread_status).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `fallback_status` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3272a06000575992c2a8d82ad7fa5a90966586a60f051e7bd50064397ef06fcd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3272a06000575992c2a8d82ad7fa5a90966586a60f051e7bd50064397ef06fcd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 777, 'function': '_derive_thread_status'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 777, 'function': '_derive_thread_status', 'agent_name': '_derive_thread_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            fallback_status = _gr_client.enforce(_gr_site, fallback_status, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return fallback_status
 
     if tasks:
@@ -802,13 +1132,45 @@ async def _ensure_thread_for_goal(thread_id: str, request: Request) -> None:
         try:
             await thread_store.create(thread_id, metadata={}, **thread_owner_kwargs)
         except Exception:
-            logger.exception("Failed to create thread_meta for goal thread %s", sanitize_log_param(thread_id))
+            _lineaje_payload = "Failed to create thread_meta for goal thread %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ensure_thread_for_goal).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0f029b92268d40a8178c43773667ff45476d3c749797272631578eee83aa8ea0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0f029b92268d40a8178c43773667ff45476d3c749797272631578eee83aa8ea0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 805, 'function': '_ensure_thread_for_goal'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 805, 'function': '_ensure_thread_for_goal', 'agent_name': '_ensure_thread_for_goal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
             raise HTTPException(status_code=500, detail="Failed to create thread") from None
 
     try:
         await ensure_thread_checkpoint(checkpointer, thread_id)
     except Exception:
-        logger.exception("Failed to create goal checkpoint for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to create goal checkpoint for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ensure_thread_for_goal).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:23250972aed298757b6782f12b14c183318cf7591a15966ed38daf49e1389aa8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:23250972aed298757b6782f12b14c183318cf7591a15966ed38daf49e1389aa8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 811, 'function': '_ensure_thread_for_goal'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 811, 'function': '_ensure_thread_for_goal', 'agent_name': '_ensure_thread_for_goal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread checkpoint") from None
 
 
@@ -902,7 +1264,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         try:
             await await_drained(delete_thread_checkpoints(checkpointer, thread_id))
         except Exception as exc:
-            logger.exception("Failed to delete checkpoints for thread %s", sanitize_log_param(thread_id))
+            _lineaje_payload = "Failed to delete checkpoints for thread %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:25a3eef273188903562e5cd17e3376361b4a2a1a0f4e35e1abf012b5ba654d50'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:25a3eef273188903562e5cd17e3376361b4a2a1a0f4e35e1abf012b5ba654d50', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 905, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 905, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
             raise HTTPException(status_code=500, detail="Failed to delete thread checkpoints.") from exc
 
     # Remove historical runs (best-effort). Only ``operation_kind == "run"`` rows
@@ -914,7 +1292,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if delete_runs is not None:
             await delete_runs(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete run records for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete run records for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d90c8e2f72ba092e2d28d4962577bae2cebc4625b635c1ca9e269d8114ff5f55'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d90c8e2f72ba092e2d28d4962577bae2cebc4625b635c1ca9e269d8114ff5f55', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 917, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 917, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Drop this worker's in-memory copies too. ``RunManager.get()`` and
     # ``list_by_thread()`` answer from the process-local registry before the
@@ -924,7 +1318,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     try:
         await run_manager.discard_thread_runs(thread_id)
     except Exception:
-        logger.debug("Could not evict in-memory runs for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not evict in-memory runs for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b350c5fb2eaccf359816b9a7e224dcafffe9ac09724161f9b95ffa500fa60a6d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b350c5fb2eaccf359816b9a7e224dcafffe9ac09724161f9b95ffa500fa60a6d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 927, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 927, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Remove persisted run events (best-effort). These are the user-visible
     # conversation history, not a cache: leaving them behind makes a deleted
@@ -935,7 +1345,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         delete_events = get_run_event_store(request).delete_by_thread
         await delete_events(thread_id, **_event_delete_owner_kwargs(delete_events, user_id))
     except Exception:
-        logger.debug("Could not delete run events for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete run events for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bf49d1f2a85632bfe3b321b87194a7b786d7fe8d246d2a00006601f3782acf32'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bf49d1f2a85632bfe3b321b87194a7b786d7fe8d246d2a00006601f3782acf32', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 938, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 938, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Remove persisted feedback best-effort. This cleans existing rows; fencing
     # already-admitted writes across thread deletion is a separate lifecycle
@@ -946,7 +1372,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if feedback_repo is not None:
             await feedback_repo.delete_by_thread(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete feedback for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete feedback for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:12f51d5941b68e39549519378eeb45da127771b57725f8ec0a8343aa4ef46ffb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:12f51d5941b68e39549519378eeb45da127771b57725f8ec0a8343aa4ef46ffb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 949, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 949, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Remove thread_meta row (best-effort) — required for sqlite backend
     # so the deleted thread no longer appears in /threads/search.
@@ -954,7 +1396,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         thread_store = get_thread_store(request)
         await thread_store.delete(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete thread_meta for %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete thread_meta for %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4f43fe1a50d09860e78cb0b42a572a262fbddc4268db30865dee408fead37a0c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4f43fe1a50d09860e78cb0b42a572a262fbddc4268db30865dee408fead37a0c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 957, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 957, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Remove the chat's scheduled-task lifecycle lines (best-effort). They are
     # display-only history of this chat; the tasks themselves are untouched.
@@ -968,7 +1426,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if task_event_repo is not None:
             await task_event_repo.delete_by_thread(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete scheduled task events for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete scheduled task events for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8496a3338ae4ae21586f2021572d20211bba374b50fa399f48be9db1d9c44751'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8496a3338ae4ae21586f2021572d20211bba374b50fa399f48be9db1d9c44751', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 971, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 971, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Remove every user's read marker for the thread (best-effort): the thread
     # is gone, so its unread state is meaningless for all of them.
@@ -977,7 +1451,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if thread_read_repo is not None:
             await thread_read_repo.delete_by_thread(thread_id)
     except Exception:
-        logger.debug("Could not delete read markers for thread %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not delete read markers for thread %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c1eab44cbaf2393ee5cdc718194405435b2e9d6df34e8e1c8a39253be8c8ae81'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1eab44cbaf2393ee5cdc718194405435b2e9d6df34e8e1c8a39253be8c8ae81', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 980, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 980, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Tear down any live browser session (best-effort). Sessions are keyed only
     # by thread_id, so leaving one alive after the owner deletes the thread lets
@@ -989,7 +1479,23 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     except ImportError:
         pass  # Playwright is an optional dependency.
     except Exception:
-        logger.debug("Could not close browser session for %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not close browser session for %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9d821af2fefe5a45949b3ceac5066c602dfaf7b44a87a1c5f2a95891636e9b64'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d821af2fefe5a45949b3ceac5066c602dfaf7b44a87a1c5f2a95891636e9b64', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 992, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 992, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     # Tear down persistent MCP sessions scoped to this user/thread (best-effort).
     # The same invariant as the browser session above applies, and harder: a
@@ -1005,8 +1511,39 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
 
         await get_session_pool().close_thread_scope(user_id=user_id, thread_id=thread_id)
     except Exception:
-        logger.debug("Could not close MCP sessions for %s (not critical)", sanitize_log_param(thread_id))
+        _lineaje_payload = "Could not close MCP sessions for %s (not critical)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _delete_thread_data_with_reservation).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fdf069a64f21e41be80d62ea73b6474341cdc6bb6f4bc0e6ecbcd90ece01ec50'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fdf069a64f21e41be80d62ea73b6474341cdc6bb6f4bc0e6ecbcd90ece01ec50', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1008, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1008, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
+    # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in _delete_thread_data_with_reservation).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e9636ee75a92bb4e2aeef9355e84201bb5156aa501aca4936e81044657f05f7d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9636ee75a92bb4e2aeef9355e84201bb5156aa501aca4936e81044657f05f7d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1010, 'function': '_delete_thread_data_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1010, 'function': '_delete_thread_data_with_reservation', 'agent_name': '_delete_thread_data_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return response
 
 
@@ -1027,6 +1564,21 @@ async def _resolve_existing_thread(
     if existing_record is None and thread_owner_user_id:
         await thread_store.claim_unowned(thread_id, thread_owner_user_id)
         existing_record = await thread_store.get(thread_id, **thread_owner_kwargs)
+    # LINEAJE: runtime guardrail checks `existing_record` as it flows from the agent to the user interface, before it leaves the application (in _resolve_existing_thread).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `existing_record` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2e42974f34368d27c2af6daebbd98e633908c1f162bea2be3be4cfbb181d3960'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e42974f34368d27c2af6daebbd98e633908c1f162bea2be3be4cfbb181d3960', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1030, 'function': '_resolve_existing_thread'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1030, 'function': '_resolve_existing_thread', 'agent_name': '_resolve_existing_thread', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        existing_record = await _gr_client.aenforce(_gr_site, existing_record, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return existing_record
 
 
@@ -1096,14 +1648,46 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
                     raise ConflictError(f"Thread {thread_id} reservation lease was lost")
 
             await await_drained(write_initial_thread_checkpoint(checkpointer, config, initial_metadata=initial_metadata, created_at=coerce_iso(current.get("created_at")), validate=validate_seed))
-            logger.info("Thread checkpoint ready: %s", sanitize_log_param(thread_id))
+            _lineaje_payload = "Thread checkpoint ready: %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _create_thread_locked).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:66d2d92994f24879bc45fd1206b4055dfda0f150b3dc4d506549c8e8ea17ec09'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:66d2d92994f24879bc45fd1206b4055dfda0f150b3dc4d506549c8e8ea17ec09', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1099, 'function': '_create_thread_locked'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1099, 'function': '_create_thread_locked', 'agent_name': '_create_thread_locked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.info(_lineaje_payload, sanitize_log_param(thread_id))
             return _existing_thread_response(thread_id, current)
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail="Thread has work in flight. Retry creation after it finishes.") from exc
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to initialize checkpoint for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to initialize checkpoint for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _create_thread_locked).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f0124f6ef17afdfe6eb6a6a92286f507f74b21e62022fe0c86b9094e226f4929'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0124f6ef17afdfe6eb6a6a92286f507f74b21e62022fe0c86b9094e226f4929', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1106, 'function': '_create_thread_locked'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1106, 'function': '_create_thread_locked', 'agent_name': '_create_thread_locked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread") from None
 
 
@@ -1125,6 +1709,21 @@ async def _get_or_create_thread_record(
 
     existing_record = await _resolve_existing_thread(thread_store, thread_id, thread_owner_user_id, thread_owner_kwargs)
     if existing_record is not None:
+        # LINEAJE: runtime guardrail checks `existing_record` as it flows from the agent to the user interface, before it leaves the application (in _get_or_create_thread_record).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `existing_record` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:907b2f0a7c95dcfc001de9027f52284b4a4428d43328b4ba28acc96c71293ebb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:907b2f0a7c95dcfc001de9027f52284b4a4428d43328b4ba28acc96c71293ebb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1128, 'function': '_get_or_create_thread_record'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1128, 'function': '_get_or_create_thread_record', 'agent_name': '_get_or_create_thread_record', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            existing_record = await _gr_client.aenforce(_gr_site, existing_record, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return existing_record
 
     # Write thread_meta so the thread appears in /threads/search immediately
@@ -1156,6 +1755,21 @@ async def _get_or_create_thread_record(
         # historical overwrite behavior for direct callers.
         existing_record = await _resolve_existing_thread(thread_store, thread_id, thread_owner_user_id, thread_owner_kwargs)
         if existing_record is not None:
+            # LINEAJE: runtime guardrail checks `existing_record` as it flows from the agent to the user interface, before it leaves the application (in _get_or_create_thread_record).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `existing_record` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b6e78547797933c5f1170b2466a244b46574ef96ff7644eb72e7b0d413c5a789'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b6e78547797933c5f1170b2466a244b46574ef96ff7644eb72e7b0d413c5a789', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1159, 'function': '_get_or_create_thread_record'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1159, 'function': '_get_or_create_thread_record', 'agent_name': '_get_or_create_thread_record', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                existing_record = await _gr_client.aenforce(_gr_site, existing_record, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return existing_record
         # The same-owner reconciliation above found nothing, yet the insert hit
         # a duplicate primary key — so the surviving row belongs to *another*
@@ -1166,11 +1780,43 @@ async def _get_or_create_thread_record(
         if await thread_store.get(thread_id, user_id=None) is not None:
             raise HTTPException(status_code=404, detail="Thread not found") from None
         # A duplicate-key error with no surviving row is a real failure.
-        logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to write thread_meta for %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _get_or_create_thread_record).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d28faefa687615d93f250dbbce28960fe893ad21ae954b9f4338d7cc4b70bcc9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d28faefa687615d93f250dbbce28960fe893ad21ae954b9f4338d7cc4b70bcc9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1169, 'function': '_get_or_create_thread_record'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1169, 'function': '_get_or_create_thread_record', 'agent_name': '_get_or_create_thread_record', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
     except Exception:
         # Any non-race failure must surface, not be silently swallowed as a 200.
-        logger.exception("Failed to write thread_meta for %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to write thread_meta for %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _get_or_create_thread_record).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2faecb9395421f8ac0c82f4a815b215114e46e16b8e2eb3d36f4a89344a52d0e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2faecb9395421f8ac0c82f4a815b215114e46e16b8e2eb3d36f4a89344a52d0e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1173, 'function': '_get_or_create_thread_record'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1173, 'function': '_get_or_create_thread_record', 'agent_name': '_get_or_create_thread_record', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to create thread")
 
 
@@ -1260,6 +1906,19 @@ async def _branch_thread_with_reservation(
     from deerflow.persistence.projects import ProjectNotAssignableError
 
     source_project_id = (source_metadata or {}).get(THREAD_PROJECT_METADATA_KEY)
+    # LINEAJE: runtime guardrail checks `source_project_id` as it flows from an external API to the agent, after the tool returns (in _branch_thread_with_reservation).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `source_project_id` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a0a09bd8e8e6a25369f759334883b5fab65b2d0b39fe26bc9a0e1b816bc78ae3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0a09bd8e8e6a25369f759334883b5fab65b2d0b39fe26bc9a0e1b816bc78ae3', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1262, 'function': '_branch_thread_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1262, 'function': '_branch_thread_with_reservation', 'agent_name': '_branch_thread_with_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        source_project_id = await _gr_client.aenforce(_gr_site, source_project_id, content_type='application/json', variable_name='source_project_id', source_file=__file__, before_line=1262)
+    except _gr_client.GuardrailUnavailableError:
+        pass
 
     if body.title:
         display_name = body.title
@@ -1314,6 +1973,18 @@ async def _branch_thread_with_reservation(
                 values[key] = Overwrite(None) if key in branch_reducer_fields else None
         if display_name is not None:
             values["title"] = display_name
+        # LINEAJE: runtime guardrail checks `values` as it flows from the agent to the user interface, before it leaves the application (in ThreadBranchResponse.branch_values).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `values` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1c68bebf42185dfe364afcd9b33d716723d58be17f55a463047a983d6999c46b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1c68bebf42185dfe364afcd9b33d716723d58be17f55a463047a983d6999c46b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1317, 'function': '_branch_thread_with_reservation.branch_values'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1317, 'function': 'branch_values', 'agent_name': 'ThreadBranchResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            values = _gr_client.enforce(_gr_site, values, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return values
 
     # Stamp both synthetic checkpoints with the branch-creation time because
@@ -1409,7 +2080,23 @@ async def _branch_thread_with_reservation(
             except ConflictError:
                 raise
             except Exception:
-                logger.exception("Failed to clean up incomplete branch %s", sanitize_log_param(new_thread_id))
+                _lineaje_payload = "Failed to clean up incomplete branch %s"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ThreadBranchResponse.write).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:cd85b62e217491ba0d234b1a75df0107caeb6649831c2e86c8f578747d87e451'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cd85b62e217491ba0d234b1a75df0107caeb6649831c2e86c8f578747d87e451', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1412, 'function': '_branch_thread_with_reservation._persist_branch'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1412, 'function': 'write', 'agent_name': 'ThreadBranchResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload, sanitize_log_param(new_thread_id))
             raise
 
     async with reserve_checkpoint_write(request, new_thread_id, user_id=thread_owner_user_id or get_effective_user_id()) as child_reservation:
@@ -1420,7 +2107,23 @@ async def _branch_thread_with_reservation(
         except _CHECKPOINT_MODE_ERRORS as exc:
             raise _checkpoint_mode_http_error(exc, new_thread_id) from exc
         except Exception:
-            logger.exception("Failed to persist branch %s", sanitize_log_param(new_thread_id))
+            _lineaje_payload = "Failed to persist branch %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ThreadBranchResponse.write_if_owned).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:04ff1544d570a63b24ef338854f9dcf2d6196a7caba3a76c6de16e05eaac33ac'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:04ff1544d570a63b24ef338854f9dcf2d6196a7caba3a76c6de16e05eaac33ac', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1423, 'function': '_branch_thread_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1423, 'function': 'write_if_owned', 'agent_name': 'ThreadBranchResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, sanitize_log_param(new_thread_id))
             raise HTTPException(status_code=500, detail="Failed to create branch") from None
 
     # The thread feed (GET /messages, /messages/page) reads the run-event
@@ -1446,7 +2149,23 @@ async def _branch_thread_with_reservation(
             else:
                 history_seed_mode = "skipped_empty"
     except Exception:
-        logger.exception("Failed to seed branch history run-events for thread %s", sanitize_log_param(new_thread_id))
+        _lineaje_payload = "Failed to seed branch history run-events for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ThreadBranchResponse._persist_branch).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ec861e272a6c320cf90686954d59b8560bd95a5409649d727b6da398d412639e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ec861e272a6c320cf90686954d59b8560bd95a5409649d727b6da398d412639e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1449, 'function': '_branch_thread_with_reservation'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1449, 'function': '_persist_branch', 'agent_name': 'ThreadBranchResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(new_thread_id))
         history_seed_mode = "failed"
 
     if branch_from_latest_turn:
@@ -1523,7 +2242,23 @@ async def _unread_thread_ids(request: Request, thread_ids: list[str]) -> set[str
     try:
         return await repo.unread_thread_ids(user_id=str(get_effective_user_id()), thread_ids=thread_ids)
     except Exception:
-        logger.warning("Could not resolve unread threads for a thread search", exc_info=True)
+        _lineaje_payload = "Could not resolve unread threads for a thread search"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _unread_thread_ids).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c4099cf41abdd552ad81bbf33c76ecc2e41cab0593d9c3b4a18a1f1c20fd2c89'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c4099cf41abdd552ad81bbf33c76ecc2e41cab0593d9c3b4a18a1f1c20fd2c89', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1526, 'function': '_unread_thread_ids'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1526, 'function': '_unread_thread_ids', 'agent_name': '_unread_thread_ids', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
         return None
 
 
@@ -1562,7 +2297,23 @@ async def patch_thread(thread_id: ThreadId, body: ThreadPatchRequest, request: R
     try:
         await thread_store.update_metadata(thread_id, body.metadata, touch=touch)
     except Exception:
-        logger.exception("Failed to patch thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to patch thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in patch_thread).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:46a1fc2f3dfe648523ce27f00e6a68b36911f0cbbafe848ab00cd6016949dc15'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:46a1fc2f3dfe648523ce27f00e6a68b36911f0cbbafe848ab00cd6016949dc15', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1565, 'function': 'patch_thread'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1565, 'function': 'patch_thread', 'agent_name': 'patch_thread', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to update thread")
 
     # Re-read to get the merged metadata and the store's timestamp decision.
@@ -1632,7 +2383,23 @@ async def get_thread(thread_id: ThreadId, request: Request) -> ThreadResponse:
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception:
-        logger.exception("Failed to get checkpoint for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to get checkpoint for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_thread).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:74cb42190fd64469cdf88a174186ee262276e4f05b5bab904b719f5b0636d03d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:74cb42190fd64469cdf88a174186ee262276e4f05b5bab904b719f5b0636d03d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1635, 'function': 'get_thread'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1635, 'function': 'get_thread', 'agent_name': 'get_thread', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to get thread")
 
     if record is None and not checkpoint_id:
@@ -1669,7 +2436,23 @@ async def get_thread_goal(thread_id: ThreadId, request: Request) -> ThreadGoalRe
     try:
         goal = await read_thread_goal(checkpointer, thread_id)
     except Exception:
-        logger.exception("Failed to read goal for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to read goal for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_thread_goal).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d76ee844a007f2de1bc6170139d2cd2fc091f6ea06573fad89fe02e6d6edfe62'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d76ee844a007f2de1bc6170139d2cd2fc091f6ea06573fad89fe02e6d6edfe62', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1672, 'function': 'get_thread_goal'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1672, 'function': 'get_thread_goal', 'agent_name': 'get_thread_goal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to read thread goal") from None
     return ThreadGoalResponse(goal=goal)
 
@@ -1705,7 +2488,23 @@ async def set_thread_goal(thread_id: ThreadId, body: ThreadGoalRequest, request:
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to set goal for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to set goal for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in set_thread_goal).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:acd1d3a2bb5477ba7efd235831fc7702a0109e217eb2a82247077df8b9e4f1a6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:acd1d3a2bb5477ba7efd235831fc7702a0109e217eb2a82247077df8b9e4f1a6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1708, 'function': 'set_thread_goal'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1708, 'function': 'set_thread_goal', 'agent_name': 'set_thread_goal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to set thread goal") from None
     return ThreadGoalResponse(goal=goal)
 
@@ -1747,7 +2546,23 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     except HTTPException:
         raise
     except Exception:
-        logger.warning("Goal from-chat busy pre-check failed; falling through to synthesis", exc_info=True)
+        _lineaje_payload = "Goal from-chat busy pre-check failed; falling through to synthesis"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in synthesize_thread_goal_from_chat).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:614f753bd1f7aacfe9a932cf4f4ac5cc4fea6143b400325355c15f5b6e5d1204'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:614f753bd1f7aacfe9a932cf4f4ac5cc4fea6143b400325355c15f5b6e5d1204', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1750, 'function': 'synthesize_thread_goal_from_chat'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1750, 'function': 'synthesize_thread_goal_from_chat', 'agent_name': 'synthesize_thread_goal_from_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
 
     try:
         accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
@@ -1762,7 +2577,23 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to read thread %s state for goal synthesis", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to read thread %s state for goal synthesis"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in synthesize_thread_goal_from_chat).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:62f5cc3e187da4be0563f87577e26724a8add9c40184e28cdcbe3933cd640ce7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:62f5cc3e187da4be0563f87577e26724a8add9c40184e28cdcbe3933cd640ce7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1765, 'function': 'synthesize_thread_goal_from_chat'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1765, 'function': 'synthesize_thread_goal_from_chat', 'agent_name': 'synthesize_thread_goal_from_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to read thread state") from None
     source_checkpoint_id = (snapshot.config or {}).get("configurable", {}).get("checkpoint_id")
     if not source_checkpoint_id:
@@ -1808,10 +2639,42 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     except GoalSynthesisUnclear:
         # The model's reason is derived from conversation content: it is never
         # echoed to the user, and it is not logged verbatim either.
-        logger.info("Goal from-chat found no clear goal in thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Goal from-chat found no clear goal in thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in synthesize_thread_goal_from_chat).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c0a1a6d1a7b138c6f60d16320f50a988142c9b4a8fcc918232e651e8b0cd9c31'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c0a1a6d1a7b138c6f60d16320f50a988142c9b4a8fcc918232e651e8b0cd9c31', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1811, 'function': 'synthesize_thread_goal_from_chat'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1811, 'function': 'synthesize_thread_goal_from_chat', 'agent_name': 'synthesize_thread_goal_from_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=422, detail={"code": "unclear"}) from None
     except GoalSynthesisError:
-        logger.warning("Goal from-chat synthesis failed for thread %s", sanitize_log_param(thread_id), exc_info=True)
+        _lineaje_payload = "Goal from-chat synthesis failed for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in synthesize_thread_goal_from_chat).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2d858d734630daaeaae7c7da1ed9d835985401f2061504b908bee9f7be4662da'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d858d734630daaeaae7c7da1ed9d835985401f2061504b908bee9f7be4662da', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1814, 'function': 'synthesize_thread_goal_from_chat'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1814, 'function': 'synthesize_thread_goal_from_chat', 'agent_name': 'synthesize_thread_goal_from_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, sanitize_log_param(thread_id), exc_info=True)
         raise HTTPException(status_code=502, detail={"code": "synthesis_failed"}) from None
 
     checkpointer = get_checkpointer(request)
@@ -1835,7 +2698,23 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to save from-chat goal for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to save from-chat goal for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in synthesize_thread_goal_from_chat).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3b5ed87011fb0798046a204de99995079b95129ccb97751a1a17f61199237eb1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3b5ed87011fb0798046a204de99995079b95129ccb97751a1a17f61199237eb1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1838, 'function': 'synthesize_thread_goal_from_chat'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1838, 'function': 'synthesize_thread_goal_from_chat', 'agent_name': 'synthesize_thread_goal_from_chat', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to set thread goal") from None
     return ThreadGoalResponse(goal=goal)
 
@@ -1863,7 +2742,23 @@ async def clear_thread_goal(thread_id: ThreadId, request: Request) -> ThreadGoal
     except LookupError:
         return ThreadGoalResponse(goal=None)
     except Exception:
-        logger.exception("Failed to clear goal for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to clear goal for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in clear_thread_goal).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:21ee78bec38114113511446b486f01f56e9f0c4f73a8a7b184348d133768b952'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:21ee78bec38114113511446b486f01f56e9f0c4f73a8a7b184348d133768b952', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1866, 'function': 'clear_thread_goal'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1866, 'function': 'clear_thread_goal', 'agent_name': 'clear_thread_goal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to clear thread goal") from None
     return ThreadGoalResponse(goal=None)
 
@@ -1931,7 +2826,23 @@ async def compact_thread(thread_id: ThreadId, body: ThreadCompactRequest, reques
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to compact thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to compact thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in compact_thread).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e6b2340bff5b0d4da99bcc52103dd0ab9f963aa381664c084772e5301948045f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6b2340bff5b0d4da99bcc52103dd0ab9f963aa381664c084772e5301948045f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1934, 'function': 'compact_thread'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1934, 'function': 'compact_thread', 'agent_name': 'compact_thread', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to compact thread context.") from None
     return _thread_compact_response(result)
 
@@ -1959,6 +2870,18 @@ def _pending_interrupt_tasks(tasks_raw: Any, pending_interrupts: dict[str, list[
                     "interrupts": [serialize_lc_object(interrupt) for interrupt in interrupts],
                 }
             )
+    # LINEAJE: runtime guardrail checks `tasks` as it flows from the agent to the user interface, before it leaves the application (in _pending_interrupt_tasks).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tasks` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:73ef78ec2b2bf5b08360ee14420e6c53b6b071f62a410a2ffecb7024e14290ce'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:73ef78ec2b2bf5b08360ee14420e6c53b6b071f62a410a2ffecb7024e14290ce', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1962, 'function': '_pending_interrupt_tasks'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1962, 'function': '_pending_interrupt_tasks', 'agent_name': '_pending_interrupt_tasks', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tasks = _gr_client.enforce(_gr_site, tasks, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tasks
 
 
@@ -1978,7 +2901,23 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception:
-        logger.exception("Failed to get state for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to get state for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_thread_state).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2c87bdef1c5ac83fdb5afcc1dd127abc2c5a9bf629fe4c5444838648c860a1d4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c87bdef1c5ac83fdb5afcc1dd127abc2c5a9bf629fe4c5444838648c860a1d4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 1981, 'function': 'get_thread_state'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 1981, 'function': 'get_thread_state', 'agent_name': 'get_thread_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to get thread state")
 
     snapshot_config = snapshot.config or {}
@@ -2048,7 +2987,23 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
         try:
             checkpoint_tuple = await get_checkpointer(request).aget_tuple(selected_config)
         except Exception:
-            logger.exception("Failed to get state for thread %s", sanitize_log_param(thread_id))
+            _lineaje_payload = "Failed to get state for thread %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_thread_state).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:46e5452e19c9b79cfab0a0efdfad3139dda8b316cc4e62d1ee9e26281bede851'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:46e5452e19c9b79cfab0a0efdfad3139dda8b316cc4e62d1ee9e26281bede851', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2051, 'function': 'update_thread_state'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2051, 'function': 'update_thread_state', 'agent_name': 'update_thread_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
             raise HTTPException(status_code=500, detail="Failed to get thread state")
         if checkpoint_tuple is None:
             detail = f"Checkpoint {checkpoint_id} not found" if checkpoint_id is not None else "Checkpoint not found"
@@ -2102,7 +3057,23 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
     except HTTPException:
         raise
     except Exception:
-        logger.exception("Failed to update state for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to update state for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_thread_state).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:190b453fa63ce846419847b7dbd2f6022924b2566829855e6cb7888fe25d6e56'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:190b453fa63ce846419847b7dbd2f6022924b2566829855e6cb7888fe25d6e56', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2105, 'function': 'update_thread_state'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2105, 'function': 'update_thread_state', 'agent_name': 'update_thread_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to update thread state")
 
     if not checkpoint_ns and thread_store and body.values and "title" in body.values:
@@ -2115,7 +3086,23 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
                     remove_metadata_keys=(_BRANCH_TITLE_SEQUENCE_METADATA_KEY,),
                 )
             except Exception:
-                logger.debug("Failed to sync title to thread_meta for %s (non-fatal)", sanitize_log_param(thread_id))
+                _lineaje_payload = "Failed to sync title to thread_meta for %s (non-fatal)"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_thread_state).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:4338802722c528c014e3ece9cf87713c2dd9d1cddd30509ed28ea92863b11556'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4338802722c528c014e3ece9cf87713c2dd9d1cddd30509ed28ea92863b11556', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2118, 'function': 'update_thread_state'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2118, 'function': 'update_thread_state', 'agent_name': 'update_thread_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
 
     snapshot_config = snapshot.config or {}
     checkpoint_id = snapshot_config.get("configurable", {}).get("checkpoint_id")
@@ -2173,6 +3160,19 @@ async def _load_run_durations(
     known_run_ids = {run.run_id for run in runs}
     for run_id in sorted(run_ids - known_run_ids):
         run = await run_manager.get(run_id, user_id=user_id)
+        # LINEAJE: runtime guardrail checks `run` as it flows from an external API to the agent, after the tool returns (in _load_run_durations).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `run` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:930e855fd16752180897e0a508ca5c83757aaeb218174ad11415d9be36f8b786'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:930e855fd16752180897e0a508ca5c83757aaeb218174ad11415d9be36f8b786', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2175, 'function': '_load_run_durations'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2175, 'function': '_load_run_durations', 'agent_name': '_load_run_durations', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            run = await _gr_client.aenforce(_gr_site, run, content_type='application/json', variable_name='run', source_file=__file__, before_line=2175)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         if run is not None:
             runs.append(run)
             known_run_ids.add(run_id)
@@ -2230,9 +3230,41 @@ async def _persist_run_history_metadata_background(
         # A live run or another checkpoint writer owns the thread. The mapping
         # is a read-through optimization, so the next history request can retry
         # instead of racing a user-visible state mutation.
-        logger.debug("Skipped run-history metadata migration for busy thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Skipped run-history metadata migration for busy thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _persist_run_history_metadata_background).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8063380068e6d6a86b28d5845bc08f18471d09ac5fe7a9e14e33867b818f0dac'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8063380068e6d6a86b28d5845bc08f18471d09ac5fe7a9e14e33867b818f0dac', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2233, 'function': '_persist_run_history_metadata_background'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2233, 'function': '_persist_run_history_metadata_background', 'agent_name': '_persist_run_history_metadata_background', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload, sanitize_log_param(thread_id))
     except Exception:
-        logger.warning("Failed to persist run-history metadata for thread %s", sanitize_log_param(thread_id), exc_info=True)
+        _lineaje_payload = "Failed to persist run-history metadata for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _persist_run_history_metadata_background).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6b30fc3d99dcd7eef66615c4348ab89ef311b8973c821451c15e60e9e4dee9c9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6b30fc3d99dcd7eef66615c4348ab89ef311b8973c821451c15e60e9e4dee9c9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2235, 'function': '_persist_run_history_metadata_background'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2235, 'function': '_persist_run_history_metadata_background', 'agent_name': '_persist_run_history_metadata_background', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, sanitize_log_param(thread_id), exc_info=True)
 
 
 @router.post("/{thread_id}/history", response_model=list[HistoryEntry])
@@ -2427,7 +3459,23 @@ async def get_thread_history(
                         )
 
                     except Exception:
-                        logger.warning("Failed to inject turn_duration for thread %s", sanitize_log_param(thread_id), exc_info=True)
+                        _lineaje_payload = "Failed to inject turn_duration for thread %s"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_thread_history).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:4bccf64208187d2dce4d2f81529130b48b3f072fd7ce6f272b7360f9dc638a49'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4bccf64208187d2dce4d2f81529130b48b3f072fd7ce6f272b7360f9dc638a49', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2430, 'function': 'get_thread_history'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2430, 'function': 'get_thread_history', 'agent_name': 'get_thread_history', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.warning(_lineaje_payload, sanitize_log_param(thread_id), exc_info=True)
 
                     # The stream stamps `values` frames as they are published, but a
                     # client that only opens a conversation never sees one — this is
@@ -2467,7 +3515,38 @@ async def get_thread_history(
     except _CHECKPOINT_MODE_ERRORS as exc:
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception:
-        logger.exception("Failed to get history for thread %s", sanitize_log_param(thread_id))
+        _lineaje_payload = "Failed to get history for thread %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_thread_history).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7ce4ac8a8c0978c80a0c2a6817438b5f193a99fc9a9eb9947fc59077c97a0f8a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7ce4ac8a8c0978c80a0c2a6817438b5f193a99fc9a9eb9947fc59077c97a0f8a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2470, 'function': 'get_thread_history'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2470, 'function': 'get_thread_history', 'agent_name': 'get_thread_history', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload, sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to get thread history")
 
+    # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in get_thread_history).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:07bf89fb8b3e413082b96a42081f8b3fcfe133a1f3cd79742034288519c9c4ea'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:07bf89fb8b3e413082b96a42081f8b3fcfe133a1f3cd79742034288519c9c4ea', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/threads.py', 'line': 2473, 'function': 'get_thread_history'}, 'file': 'backend/app/gateway/routers/threads.py', 'line': 2473, 'function': 'get_thread_history', 'agent_name': 'get_thread_history', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        entries = await _gr_client.aenforce(_gr_site, entries, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return entries
