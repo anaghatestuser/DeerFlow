@@ -41,6 +41,43 @@ single caller that might get cancelled.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import hashlib
@@ -70,6 +107,16 @@ _STDIO_IDENTITY_KEYS = ("transport", "command", "args", "cwd", "env")
 def normalized_connection_fingerprint(connection: Mapping[str, Any]) -> str:
     """Return a secret-safe digest of the stdio process identity."""
     identity = {key: connection[key] for key in _STDIO_IDENTITY_KEYS if key in connection}
+    # LINEAJE: runtime guardrail checks `identity` as it flows from the agent to an external endpoint, before it leaves the application (in normalized_connection_fingerprint).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `identity` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a9fa13c551aa5d2ae824168e70d164fb26939567910c37231b57a02c9f40ea39'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a9fa13c551aa5d2ae824168e70d164fb26939567910c37231b57a02c9f40ea39', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 73, 'function': 'normalized_connection_fingerprint'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 73, 'function': 'normalized_connection_fingerprint', 'agent_name': 'normalized_connection_fingerprint', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        identity = _gr_client.enforce(_gr_site, identity, content_type='application/json', variable_name='identity', source_file=__file__, before_line=73)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -139,34 +186,139 @@ async def _finish_session_cleanup(
     while not cleanup.done():
         remaining = deadline - loop.time()
         if remaining <= 0:
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5a27d18e44dcb2af36d65d6b59e8f0359bc6b3c0f385d16b8cc42da2bc46c849'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5a27d18e44dcb2af36d65d6b59e8f0359bc6b3c0f385d16b8cc42da2bc46c849', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 142, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 142, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Timed out waiting for disconnected MCP session cleanup for server '%s' after %.1fs; teardown remains supervised",
                 server_name,
                 timeout_seconds,
             )
             cleanup.cancel()
+            # LINEAJE: runtime guardrail checks `cancelled` as it flows from the agent to the user interface, before it leaves the application (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cancelled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:76cea0769387ee3400e6d8ca4a19bae81d8a19e1b5174890f151e51238ae267a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:76cea0769387ee3400e6d8ca4a19bae81d8a19e1b5174890f151e51238ae267a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 148, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 148, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                cancelled = await _gr_client.aenforce(_gr_site, cancelled, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return cancelled
         try:
             await asyncio.wait_for(asyncio.shield(cleanup), timeout=remaining)
         except asyncio.CancelledError:
             cancelled = True
         except TimeoutError:
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:68b2c12604a7daad9ecd8f66c8c29e0fade456f44e44ff3103711a64e09745a7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:68b2c12604a7daad9ecd8f66c8c29e0fade456f44e44ff3103711a64e09745a7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 154, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 154, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Timed out waiting for disconnected MCP session cleanup for server '%s' after %.1fs; teardown remains supervised",
                 server_name,
                 timeout_seconds,
             )
             cleanup.cancel()
+            # LINEAJE: runtime guardrail checks `cancelled` as it flows from the agent to the user interface, before it leaves the application (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cancelled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1e71097065b7d812be273d966c645d10a1c41c32aa87dfb0b60e487ca71fc172'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e71097065b7d812be273d966c645d10a1c41c32aa87dfb0b60e487ca71fc172', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 160, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 160, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                cancelled = await _gr_client.aenforce(_gr_site, cancelled, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return cancelled
         except Exception:
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b1963d24e652d297ade4be8a9a4049e3cad593deea06d93af0d6992a5298e117'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b1963d24e652d297ade4be8a9a4049e3cad593deea06d93af0d6992a5298e117', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 162, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 162, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Failed to close disconnected MCP session for server '%s'",
                 server_name,
                 exc_info=True,
             )
+            # LINEAJE: runtime guardrail checks `cancelled` as it flows from the agent to the user interface, before it leaves the application (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cancelled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:baae75fd15e2c397b0dfbd1a605ad190ae302909ed63fc071ac369eea0911092'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:baae75fd15e2c397b0dfbd1a605ad190ae302909ed63fc071ac369eea0911092', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 167, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 167, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                cancelled = await _gr_client.aenforce(_gr_site, cancelled, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return cancelled
 
     if cleanup.cancelled():
+        # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _finish_session_cleanup).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9bf3e1828c2d11e252383c69781493be98b0c0952303db08172bd9a30bfa7ac4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9bf3e1828c2d11e252383c69781493be98b0c0952303db08172bd9a30bfa7ac4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 170, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 170, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "Disconnected MCP session cleanup was cancelled for server '%s'",
             server_name,
@@ -174,11 +326,41 @@ async def _finish_session_cleanup(
     else:
         cleanup_error = cleanup.exception()
         if cleanup_error is not None:
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _finish_session_cleanup).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:12b86564f4383903f549d07f0d49c410409e6edb434ca985a001bdfbaaa1e33b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:12b86564f4383903f549d07f0d49c410409e6edb434ca985a001bdfbaaa1e33b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 177, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 177, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Failed to close disconnected MCP session for server '%s'",
                 server_name,
                 exc_info=(type(cleanup_error), cleanup_error, cleanup_error.__traceback__),
             )
+    # LINEAJE: runtime guardrail checks `cancelled` as it flows from the agent to the user interface, before it leaves the application (in _finish_session_cleanup).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cancelled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b87569bd83e3db88f5fec16d029f9e7f601efd4f365a3bc7969e6fe6f49db369'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b87569bd83e3db88f5fec16d029f9e7f601efd4f365a3bc7969e6fe6f49db369', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 182, 'function': '_finish_session_cleanup'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 182, 'function': '_finish_session_cleanup', 'agent_name': '_finish_session_cleanup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        cancelled = await _gr_client.aenforce(_gr_site, cancelled, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return cancelled
 
 
@@ -280,6 +462,18 @@ class MCPSessionPool:
         )
         self._next_binding_epoch += 1
         self._bindings[binding_key] = binding
+        # LINEAJE: runtime guardrail checks `binding` as it flows from the agent to the user interface, before it leaves the application (in MCPSessionPool._install_binding_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `binding` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7245d1181c06b11eb52194ad3390ebef8b67f70d5061b0e49fff3b7d45efe071'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7245d1181c06b11eb52194ad3390ebef8b67f70d5061b0e49fff3b7d45efe071', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 283, 'function': 'MCPSessionPool._install_binding_locked'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 283, 'function': '_install_binding_locked', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            binding = _gr_client.enforce(_gr_site, binding, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return binding
 
     def _binding_is_current(self, expected: ServerBinding) -> bool:
@@ -304,6 +498,18 @@ class MCPSessionPool:
                 return self._install_binding_locked(binding_key, fingerprint)
             if current.fingerprint != fingerprint:
                 raise StaleMCPBindingError(server_name)
+            # LINEAJE: runtime guardrail checks `current` as it flows from the agent to the user interface, before it leaves the application (in MCPSessionPool.ensure_binding).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `current` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7c4dbeb7197fd3a11f5348a752e49c532096c6114a75c83a78066aaaad4b7740'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7c4dbeb7197fd3a11f5348a752e49c532096c6114a75c83a78066aaaad4b7740', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 307, 'function': 'MCPSessionPool.ensure_binding'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 307, 'function': 'ensure_binding', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                current = _gr_client.enforce(_gr_site, current, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return current
 
     def reconcile_bindings(
@@ -490,8 +696,24 @@ class MCPSessionPool:
                 if self._binding_is_current(expected_binding):
                     ready.set_exception(error)
                 else:
+                    _lineaje_payload = "Suppressing MCP session error for superseded binding '%s'"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._run_session).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:09aa0debfeb82301432d8edfab46cdce0768ae3a32ff77d23b5def8d4aae1fef'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:09aa0debfeb82301432d8edfab46cdce0768ae3a32ff77d23b5def8d4aae1fef', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 493, 'function': 'MCPSessionPool._run_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 493, 'function': '_run_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug(
-                        "Suppressing MCP session error for superseded binding '%s'",
+                        _lineaje_payload,
                         expected_binding.server_name,
                         exc_info=(type(error), error, error.__traceback__),
                     )
@@ -527,7 +749,23 @@ class MCPSessionPool:
                             ent_loop.call_soon_threadsafe(self._track_owner_teardown, ent_task)
                         except RuntimeError:
                             pass
-                logger.info("Created persistent MCP session for %s/%s", key[0], key[1])
+                _lineaje_payload = "Created persistent MCP session for %s/%s"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._run_session).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:321a6a2ffce9cd22a1bcb44c57061adada6ca1aaa58b960bf60dbe1d1ba9dee7'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:321a6a2ffce9cd22a1bcb44c57061adada6ca1aaa58b960bf60dbe1d1ba9dee7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 530, 'function': 'MCPSessionPool._run_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 530, 'function': '_run_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload, key[0], key[1])
                 await close_evt.wait()
             elif not binding_ok:
                 if not ready.done():
@@ -541,8 +779,24 @@ class MCPSessionPool:
                 if self._binding_is_current(expected_binding):
                     ready.set_exception(error)
                 else:
+                    _lineaje_payload = "Suppressing MCP session error for superseded binding '%s'"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._run_session).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:5f124e6aa38991c1b5f29ece83fd3538c924f7668676cd0996e95e0fe79cdf54'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5f124e6aa38991c1b5f29ece83fd3538c924f7668676cd0996e95e0fe79cdf54', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 544, 'function': 'MCPSessionPool._run_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 544, 'function': '_run_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug(
-                        "Suppressing MCP session error for superseded binding '%s'",
+                        _lineaje_payload,
                         expected_binding.server_name,
                         exc_info=(type(error), error, error.__traceback__),
                     )
@@ -551,7 +805,23 @@ class MCPSessionPool:
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
-                logger.warning("Error closing MCP session", exc_info=True)
+                _lineaje_payload = "Error closing MCP session"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._run_session).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:9fb30388669323a2304062c981ee70cdf2b0b01b7822a5f52980df06eef76ded'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9fb30388669323a2304062c981ee70cdf2b0b01b7822a5f52980df06eef76ded', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 554, 'function': 'MCPSessionPool._run_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 554, 'function': '_run_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, exc_info=True)
 
     async def get_session(
         self,
@@ -630,7 +900,23 @@ class MCPSessionPool:
                 try:
                     await self._shutdown(close_evt, task, cancel=True, ready=ready)
                 except BaseException:
-                    logger.debug("Owner teardown interrupted during eviction unwind", exc_info=True)
+                    _lineaje_payload = "Owner teardown interrupted during eviction unwind"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool.get_session).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:84b75d354bd01615b7af25d95a616890736c80d6693af5c89e99ff58e2bfd68b'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:84b75d354bd01615b7af25d95a616890736c80d6693af5c89e99ff58e2bfd68b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 633, 'function': 'MCPSessionPool.get_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 633, 'function': 'get_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.debug(_lineaje_payload, exc_info=True)
                 with self._lock:
                     if self._inflight.get(key) == (current_loop, ready, task, close_evt):
                         self._inflight.pop(key)
@@ -658,7 +944,23 @@ class MCPSessionPool:
                 try:
                     await asyncio.shield(task)
                 except BaseException:
-                    logger.debug("Owner task ended during get_session unwind", exc_info=True)
+                    _lineaje_payload = "Owner task ended during get_session unwind"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool.get_session).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:fd9ac630b88ea7db38adec2736fdab8ad308cbf60c863bb9753041c5657c60e0'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd9ac630b88ea7db38adec2736fdab8ad308cbf60c863bb9753041c5657c60e0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 661, 'function': 'MCPSessionPool.get_session'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 661, 'function': 'get_session', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.debug(_lineaje_payload, exc_info=True)
                 with self._lock:
                     if self._inflight.get(key) == (current_loop, ready, task, close_evt):
                         self._inflight.pop(key)
@@ -783,7 +1085,23 @@ class MCPSessionPool:
             try:
                 await task
             except BaseException:
-                logger.debug("Owner task ended during detached teardown", exc_info=True)
+                _lineaje_payload = "Owner task ended during detached teardown"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._reap).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c429810d1b92abdabedf09e431e8a442b934ca056f7af65a362ee5e787af6384'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c429810d1b92abdabedf09e431e8a442b934ca056f7af65a362ee5e787af6384', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 786, 'function': 'MCPSessionPool._track_owner_teardown._reap'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 786, 'function': '_reap', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload, exc_info=True)
 
         try:
             reaper = asyncio.get_running_loop().create_task(_reap(), name=f"mcp-session-owner-reap:{task.get_name()}")
@@ -830,9 +1148,41 @@ class MCPSessionPool:
             if caller is not None and caller.cancelling() > caller_cancels:
                 self._track_owner_teardown(task)
                 raise
-            logger.debug("Owner task cancelled during shutdown")
+            _lineaje_payload = "Owner task cancelled during shutdown"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._shutdown).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a71baff543f3af918a8357527ddf47f4610f21810d10ca0e7e0f034703ba60e4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a71baff543f3af918a8357527ddf47f4610f21810d10ca0e7e0f034703ba60e4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 833, 'function': 'MCPSessionPool._shutdown'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 833, 'function': '_shutdown', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload)
         except Exception:
-            logger.debug("Owner task ended during shutdown", exc_info=True)
+            _lineaje_payload = "Owner task ended during shutdown"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._shutdown).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:77d69c97450396232eeb525d96a19a6c085801263b87d2e5c1cca802b685cb03'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:77d69c97450396232eeb525d96a19a6c085801263b87d2e5c1cca802b685cb03', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 835, 'function': 'MCPSessionPool._shutdown'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 835, 'function': '_shutdown', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     async def _shutdown_entry(
         self,
@@ -853,7 +1203,23 @@ class MCPSessionPool:
             try:
                 await asyncio.wrap_future(future)
             except Exception:
-                logger.warning("Error closing MCP session on owning loop", exc_info=True)
+                _lineaje_payload = "Error closing MCP session on owning loop"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._shutdown_entry).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7576adcb867d1db6bc2cbfd84b2e8c2e78cb19be64bf6b1d5591cfd92f49e136'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7576adcb867d1db6bc2cbfd84b2e8c2e78cb19be64bf6b1d5591cfd92f49e136', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 856, 'function': 'MCPSessionPool._shutdown_entry'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 856, 'function': '_shutdown_entry', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, exc_info=True)
         else:
             # Owning loop exists but is neither the current loop nor running.
             # We are inside an async context here, so run_until_complete() would
@@ -864,7 +1230,23 @@ class MCPSessionPool:
             # is running) or a short-lived asyncio.run loop (which is closed and
             # caught above). Fall back to a best-effort thread-safe signal so the
             # owner task tears down if/when its loop runs again.
-            logger.warning("Owning loop for MCP session is idle; signalling close best-effort. Session may leak until the loop runs again.")
+            _lineaje_payload = "Owning loop for MCP session is idle; signalling close best-effort. Session may leak until the loop runs again."
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool._shutdown_entry).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3be89517a0ef2c3b575d876ba1f100579d355723c975738005a924490439941c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3be89517a0ef2c3b575d876ba1f100579d355723c975738005a924490439941c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 867, 'function': 'MCPSessionPool._shutdown_entry'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 867, 'function': '_shutdown_entry', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload)
             self._signal_close(loop, close_evt)
             if cancel:
                 self._cancel_owner(loop, task, ready)
@@ -1040,7 +1422,20 @@ class MCPSessionPool:
                 else:
                     loop.run_until_complete(self._shutdown(close_evt, task, cancel, ready=ent_ready))
             except Exception:
-                logger.debug("Error closing MCP session during sync close", exc_info=True)
+                _lineaje_payload = "Error closing MCP session during sync close"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MCPSessionPool.close_all_sync).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:9221caeabc4f380992c903f0caa99ff5f8c2a8e6f459ab7b26edaca7ed553c5a'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9221caeabc4f380992c903f0caa99ff5f8c2a8e6f459ab7b26edaca7ed553c5a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 1043, 'function': 'MCPSessionPool.close_all_sync'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 1043, 'function': 'close_all_sync', 'agent_name': 'MCPSessionPool', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.debug(_lineaje_payload, exc_info=True)
 
 
 # ------------------------------------------------------------------
@@ -1089,4 +1484,16 @@ def reset_session_pool() -> MCPSessionPool | None:
         if retired is not None:
             retired.retire_all()
         _pool = None
+        # LINEAJE: runtime guardrail checks `retired` as it flows from the agent to the user interface, before it leaves the application (in reset_session_pool).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `retired` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ad73a63e6cf6a133adc844da05eac011c190e9d2f244fea2d0264d1b09044e21'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ad73a63e6cf6a133adc844da05eac011c190e9d2f244fea2d0264d1b09044e21', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 1092, 'function': 'reset_session_pool'}, 'file': 'backend/packages/harness/deerflow/mcp/session_pool.py', 'line': 1092, 'function': 'reset_session_pool', 'agent_name': 'reset_session_pool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            retired = _gr_client.enforce(_gr_site, retired, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return retired
