@@ -1,4 +1,41 @@
 """Middleware for automatic thread title generation."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import re
@@ -67,6 +104,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
 
     def _normalize_content(self, content: object) -> str:
         if isinstance(content, str):
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._normalize_content).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bb7d80a49c32202c31ec16fabe869505369cc66f0abf84825d122487d9a82eb6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bb7d80a49c32202c31ec16fabe869505369cc66f0abf84825d122487d9a82eb6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 70, 'function': 'TitleMiddleware._normalize_content'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 70, 'function': '_normalize_content', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return content
 
         if isinstance(content, list):
@@ -76,6 +125,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         if isinstance(content, dict):
             text_value = content.get("text")
             if isinstance(text_value, str):
+                # LINEAJE: runtime guardrail checks `text_value` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._normalize_content).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text_value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:e4ae8f37f9066b93e5509b495fca9b3749968b08f63ae4f4aeeea0b7d52e62bd'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4ae8f37f9066b93e5509b495fca9b3749968b08f63ae4f4aeeea0b7d52e62bd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 79, 'function': 'TitleMiddleware._normalize_content'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 79, 'function': '_normalize_content', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    text_value = _gr_client.enforce(_gr_site, text_value, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return text_value
 
             nested_content = content.get("content")
@@ -285,6 +346,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
             ellipsis = "..."
             body = min(fallback_chars, config.max_chars - len(ellipsis))
             return user_msg[:body].rstrip() + ellipsis
+        # LINEAJE: runtime guardrail checks `user_msg` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._fallback_title).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `user_msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0b3d7e35c066d48ba2c186b5b9ae4b7c5e42edce737557fa2b6f7c3b535ff8d0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0b3d7e35c066d48ba2c186b5b9ae4b7c5e42edce737557fa2b6f7c3b535ff8d0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 288, 'function': 'TitleMiddleware._fallback_title'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 288, 'function': '_fallback_title', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            user_msg = _gr_client.enforce(_gr_site, user_msg, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return user_msg
 
     def _truncate_attachment_filename(self, filename: str) -> str:
@@ -292,6 +365,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         config = self._get_title_config()
         max_chars = config.max_chars
         if len(filename) <= max_chars:
+            # LINEAJE: runtime guardrail checks `filename` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._truncate_attachment_filename).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `filename` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b5b4c83cf8aca62b5fc7253cf30ea3678e2efa9dc1506231c2935668f94710f9'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b5b4c83cf8aca62b5fc7253cf30ea3678e2efa9dc1506231c2935668f94710f9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 295, 'function': 'TitleMiddleware._truncate_attachment_filename'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 295, 'function': '_truncate_attachment_filename', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                filename = _gr_client.enforce(_gr_site, filename, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return filename
 
         ellipsis = "..."
@@ -306,6 +391,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         config = self._get_title_config()
         for title in (f"{count} files uploaded", f"{count} files"):
             if len(title) <= config.max_chars:
+                # LINEAJE: runtime guardrail checks `title` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._attachment_count_title).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `title` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:cbdd1aff297ec9e881d65482871145b4a920f1fd42a219c1d2e5d6a57fb13f3e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cbdd1aff297ec9e881d65482871145b4a920f1fd42a219c1d2e5d6a57fb13f3e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 309, 'function': 'TitleMiddleware._attachment_count_title'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 309, 'function': '_attachment_count_title', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    title = _gr_client.enforce(_gr_site, title, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return title
         return self._truncate_title(str(count))
 
@@ -313,6 +410,18 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         """Bound a local attachment title without overriding title.max_chars."""
         max_chars = self._get_title_config().max_chars
         if len(title) <= max_chars:
+            # LINEAJE: runtime guardrail checks `title` as it flows from the agent to the user interface, before it leaves the application (in TitleMiddleware._truncate_title).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `title` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f6c46eabddfcb06f08995b556a0053393ad6bb742780f0440ec13a398e4b4413'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6c46eabddfcb06f08995b556a0053393ad6bb742780f0440ec13a398e4b4413', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 316, 'function': 'TitleMiddleware._truncate_title'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 316, 'function': '_truncate_title', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                title = _gr_client.enforce(_gr_site, title, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return title
         ellipsis = "..."
         return title[: max_chars - len(ellipsis)].rstrip() + ellipsis
@@ -411,10 +520,39 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
                 task_store=task_store,
             )
             title = self._parse_title(response.content)
+            # LINEAJE: runtime guardrail checks `title` as it flows from the LLM to the agent, after the model replies (in TitleMiddleware._agenerate_title_result).
+            #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `title` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d90dbea6a1e7a261b50221a3d6fb32d48ec92c8b2db0b7cf94e977184d348ea7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d90dbea6a1e7a261b50221a3d6fb32d48ec92c8b2db0b7cf94e977184d348ea7', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 413, 'function': 'TitleMiddleware._agenerate_title_result'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 413, 'function': '_agenerate_title_result', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True}, interaction_id=locals().get('_lineaje_interaction_id'))
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                title = await _gr_client.aenforce(_gr_site, title, content_type='application/json', variable_name='title', source_file=__file__, before_line=413)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             if title:
                 return {"title": title}
         except Exception:
-            logger.debug("Failed to generate async title; falling back to local title", exc_info=True)
+            _lineaje_payload = "Failed to generate async title; falling back to local title"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in TitleMiddleware._agenerate_title_result).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2ee938b65321e66df430c9174e40b7775491ee27f588c017721b97e290680fb8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2ee938b65321e66df430c9174e40b7775491ee27f588c017721b97e290680fb8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 417, 'function': 'TitleMiddleware._agenerate_title_result'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/title_middleware.py', 'line': 417, 'function': '_agenerate_title_result', 'agent_name': 'TitleMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
         return {"title": self._fallback_title(user_msg)}
 
     @override

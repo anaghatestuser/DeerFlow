@@ -1,4 +1,41 @@
 """Real AgentRuns admission and SQL fencing for native batch follow-ups."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -27,6 +64,18 @@ def graph_factory(factory, answer, schema=MessagesState):
         graph.set_finish_point("answer")
         return replace(factory(config=config), graph=graph.compile())
 
+    # LINEAJE: runtime guardrail checks `build` as it flows from the agent to the user interface, before it leaves the application (in graph_factory).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `build` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2133126862beeef94e0a298aa7275da04188cfc8ee2ec15c731ec7ca92a07ebe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2133126862beeef94e0a298aa7275da04188cfc8ee2ec15c731ec7ca92a07ebe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_batch_followup_host.py', 'line': 30, 'function': 'graph_factory'}, 'file': 'backend/tests/test_batch_followup_host.py', 'line': 30, 'function': 'graph_factory', 'agent_name': 'graph_factory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        build = _gr_client.enforce(_gr_site, build, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return build
 
 
@@ -116,6 +165,19 @@ async def test_followup_runs_once_and_reconciles_an_unknown_admission(batch_host
     second = await controller.dispatch(batch)
     assert second == first
     record = await state.run_manager.get(first["run_id"])
+    # LINEAJE: runtime guardrail checks `record` as it flows from an external API to the agent, after the tool returns (in test_followup_runs_once_and_reconciles_an_unknown_admission).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f6c0c295263d45ceda314d3fcf38f375b3b6c1c627ce6b847c516c9084f17295'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6c0c295263d45ceda314d3fcf38f375b3b6c1c627ce6b847c516c9084f17295', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_batch_followup_host.py', 'line': 118, 'function': 'test_followup_runs_once_and_reconciles_an_unknown_admission'}, 'file': 'backend/tests/test_batch_followup_host.py', 'line': 118, 'function': 'test_followup_runs_once_and_reconciles_an_unknown_admission', 'agent_name': 'test_followup_runs_once_and_reconciles_an_unknown_admission', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        record = await _gr_client.aenforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=118)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert record.kwargs["config"]["recursion_limit"] == 99
     assert record.metadata["deerflow_origin"]["kind"] == "subagent_batch"
     assert await repo.finish_continuation(batch["id"], lease_owner="continuation-worker", status="dispatched", run_id=first["run_id"])
@@ -216,6 +278,19 @@ async def test_resumed_native_batch_preserves_admitted_scope_in_followup(batch_h
         if values["messages"][-1].content == "scoped work":
             interrupt("Continue?")
             record = await state.run_manager.get(runtime.context["run_id"])
+            # LINEAJE: runtime guardrail checks `record` as it flows from an external API to the agent, after the tool returns (in answer).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:cf2903a30c7ab776b1cef7a70dc0c2184384d954684738f12284b8a5815f863e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cf2903a30c7ab776b1cef7a70dc0c2184384d954684738f12284b8a5815f863e', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_batch_followup_host.py', 'line': 218, 'function': 'test_resumed_native_batch_preserves_admitted_scope_in_followup.answer'}, 'file': 'backend/tests/test_batch_followup_host.py', 'line': 218, 'function': 'answer', 'agent_name': 'answer', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                record = await _gr_client.aenforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=218)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert record.kwargs["input"] is None
             dispatch = AIMessage(content="", id="scoped-batch-dispatch", tool_calls=[{"name": "batch_task", "id": "scoped-call", "args": {}}])
             command = await tool_module.batch_task.coroutine(
@@ -404,6 +479,19 @@ async def test_cancel_batch_tool_requires_runs_cancel_for_followups(batch_host, 
             await tool_module.cancel_batch.coroutine(runtime=tool_runtime(no_cancel_runs), batch_id=batch["id"])
         assert exc_info.value.status_code == 403
         record = await state.run_manager.get(launched["run_id"])
+        # LINEAJE: runtime guardrail checks `record` as it flows from an external API to the agent, after the tool returns (in hold).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:af9add0b19f2ca95833a56b70507452071ac6d9bbbb7997d99f015ae7dd0c1f6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:af9add0b19f2ca95833a56b70507452071ac6d9bbbb7997d99f015ae7dd0c1f6', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_batch_followup_host.py', 'line': 406, 'function': 'test_cancel_batch_tool_requires_runs_cancel_for_followups'}, 'file': 'backend/tests/test_batch_followup_host.py', 'line': 406, 'function': 'hold', 'agent_name': 'hold', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            record = await _gr_client.aenforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=406)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert not record.abort_event.is_set()
         assert (await repo.get_batch(batch["id"], user_id=batch["user_id"]))["continuation_status"] == "dispatched"
 

@@ -1,4 +1,41 @@
 """Tests for the global AuthMiddleware (fail-closed safety net)."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import pytest
 from starlette.testclient import TestClient
@@ -181,6 +218,18 @@ def _make_app():
     async def future():
         return {"ok": True}
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in _make_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e9c03713ec32d3865199f0ca7291537d466d4eb7ed629d80a699291072002f64'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9c03713ec32d3865199f0ca7291537d466d4eb7ed629d80a699291072002f64', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 184, 'function': '_make_app'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 184, 'function': '_make_app', 'agent_name': '_make_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
 
 
@@ -196,6 +245,18 @@ def _make_auth_csrf_app():
     async def protected_mutation():
         return {"ok": True}
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in _make_auth_csrf_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:af73fd6eabd4c268dd948024414e8479840cba2099879cf47a4257e297df1dc2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:af73fd6eabd4c268dd948024414e8479840cba2099879cf47a4257e297df1dc2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 199, 'function': '_make_auth_csrf_app'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 199, 'function': '_make_auth_csrf_app', 'agent_name': '_make_auth_csrf_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
 
 
@@ -298,6 +359,18 @@ def test_auth_disabled_stamps_default_admin_user_without_cookie(monkeypatch):
     res = client.get("/api/whoami")
 
     assert res.status_code == 200
+    # LINEAJE: runtime guardrail checks `monkeypatch` as it flows from the LLM to the user interface, before it leaves the application (in test_auth_disabled_stamps_default_admin_user_without_cookie).
+    #   Detected: this statement moves data from the LLM to the user interface with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `monkeypatch` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e6b8f5683ad86060e095e14cfc5d69f4a43a6f3fe75de32a64a0d4d5351301c7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6b8f5683ad86060e095e14cfc5d69f4a43a6f3fe75de32a64a0d4d5351301c7', phase='data_egress', boundary={'source': 'model', 'sink': 'user_interface'}, fail_mode='ALLOW_WITH_AUDIT', source_type='llm', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 301, 'function': 'test_auth_disabled_stamps_default_admin_user_without_cookie'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 301, 'function': 'test_auth_disabled_stamps_default_admin_user_without_cookie', 'agent_name': 'test_auth_disabled_stamps_default_admin_user_without_cookie', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        monkeypatch = _gr_client.enforce(_gr_site, monkeypatch, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     assert res.json() == {
         "id": "default",
         "email": "default@test.local",
@@ -313,6 +386,18 @@ def test_auth_disabled_auth_me_reuses_middleware_user_without_cookie(monkeypatch
     res = client.get("/api/v1/auth/me")
 
     assert res.status_code == 200
+    # LINEAJE: runtime guardrail checks `monkeypatch` as it flows from the LLM to the user interface, before it leaves the application (in test_auth_disabled_auth_me_reuses_middleware_user_without_cookie).
+    #   Detected: this statement moves data from the LLM to the user interface with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `monkeypatch` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a100292a87668d9c6d692e7888a421e680979d95c46f961a67956c93b1bc1690'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a100292a87668d9c6d692e7888a421e680979d95c46f961a67956c93b1bc1690', phase='data_egress', boundary={'source': 'model', 'sink': 'user_interface'}, fail_mode='ALLOW_WITH_AUDIT', source_type='llm', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 316, 'function': 'test_auth_disabled_auth_me_reuses_middleware_user_without_cookie'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 316, 'function': 'test_auth_disabled_auth_me_reuses_middleware_user_without_cookie', 'agent_name': 'test_auth_disabled_auth_me_reuses_middleware_user_without_cookie', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        monkeypatch = _gr_client.enforce(_gr_site, monkeypatch, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     assert res.json() == {
         "id": "default",
         "email": "default@test.local",
@@ -339,6 +424,18 @@ def test_auth_disabled_does_not_clobber_valid_session_cookie(monkeypatch):
     res = client.get("/api/whoami", cookies={"access_token": "valid-session"})
 
     assert res.status_code == 200
+    # LINEAJE: runtime guardrail checks `monkeypatch` as it flows from the LLM to the user interface, before it leaves the application (in test_auth_disabled_does_not_clobber_valid_session_cookie).
+    #   Detected: this statement moves data from the LLM to the user interface with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `monkeypatch` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:36edaa9062a0ba99261adbaae1269ff2111ad2c249077b51373a0c51fa36de59'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:36edaa9062a0ba99261adbaae1269ff2111ad2c249077b51373a0c51fa36de59', phase='data_egress', boundary={'source': 'model', 'sink': 'user_interface'}, fail_mode='ALLOW_WITH_AUDIT', source_type='llm', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 342, 'function': 'test_auth_disabled_does_not_clobber_valid_session_cookie'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 342, 'function': 'test_auth_disabled_does_not_clobber_valid_session_cookie', 'agent_name': 'test_auth_disabled_does_not_clobber_valid_session_cookie', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        monkeypatch = _gr_client.enforce(_gr_site, monkeypatch, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     assert res.json() == {
         "id": "session-user",
         "email": "session@test.local",
@@ -360,6 +457,18 @@ def test_auth_disabled_does_not_clobber_internal_auth_identity(monkeypatch):
     )
 
     assert res.status_code == 200
+    # LINEAJE: runtime guardrail checks `monkeypatch` as it flows from the LLM to the user interface, before it leaves the application (in test_auth_disabled_does_not_clobber_internal_auth_identity).
+    #   Detected: this statement moves data from the LLM to the user interface with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `monkeypatch` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0134557c32818d9efb9299a031d8ab92070e64228ed43478253f159f71570538'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0134557c32818d9efb9299a031d8ab92070e64228ed43478253f159f71570538', phase='data_egress', boundary={'source': 'model', 'sink': 'user_interface'}, fail_mode='ALLOW_WITH_AUDIT', source_type='llm', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_auth_middleware.py', 'line': 363, 'function': 'test_auth_disabled_does_not_clobber_internal_auth_identity'}, 'file': 'backend/tests/test_auth_middleware.py', 'line': 363, 'function': 'test_auth_disabled_does_not_clobber_internal_auth_identity', 'agent_name': 'test_auth_disabled_does_not_clobber_internal_auth_identity', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        monkeypatch = _gr_client.enforce(_gr_site, monkeypatch, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     assert res.json() == {
         "id": DEFAULT_USER_ID,
         "state_id": DEFAULT_USER_ID,

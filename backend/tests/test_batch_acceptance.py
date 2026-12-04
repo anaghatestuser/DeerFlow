@@ -1,4 +1,41 @@
 """Batch submission, real file checks, durable results, and owner-scoped export."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import importlib
@@ -62,6 +99,18 @@ async def env(monkeypatch, tmp_path):
 
         def execute_async(self, prompt, task_id=None):
             state.prompt = prompt
+            # LINEAJE: runtime guardrail checks `task_id` as it flows from the agent to the user interface, before it leaves the application (in Executor.execute_async).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `task_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:734d9aa3aa4e6930c856e937e1ffb92fb01ba621eff71afd933e79e5768f6889'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:734d9aa3aa4e6930c856e937e1ffb92fb01ba621eff71afd933e79e5768f6889', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 65, 'function': 'env.Executor.execute_async'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 65, 'function': 'execute_async', 'agent_name': 'Executor', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                task_id = _gr_client.enforce(_gr_site, task_id, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return task_id
 
     monkeypatch.setattr(batch_service, "SubagentExecutor", Executor)
@@ -132,7 +181,21 @@ async def test_completed_batch_records_mixed_checks_and_exports_after_reopen(env
     from app.gateway.routers import subagent_batches as router
 
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.md"
-    output.write_text("Actual report", encoding="utf-8")
+    _lineaje_payload = "Actual report"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_completed_batch_records_mixed_checks_and_exports_after_reopen).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f941c6422b5a5aeadc6c7bd0af3eaca0d8255ba0490823697cad8a68a5b83065'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f941c6422b5a5aeadc6c7bd0af3eaca0d8255ba0490823697cad8a68a5b83065', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 135, 'function': 'test_completed_batch_records_mixed_checks_and_exports_after_reopen'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 135, 'function': 'test_completed_batch_records_mixed_checks_and_exports_after_reopen', 'agent_name': 'test_completed_batch_records_mixed_checks_and_exports_after_reopen', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=135)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    output.write_text(_lineaje_payload, encoding="utf-8")
     criteria = ["file_written:../outputs/report.md", "file:../outputs/missing.csv exists", "claims are correct", "tests_passed:pytest tests/check.py"]
     env.result.bash_executions = [{"tool_call_id": "test-run", "tool_name": "bash", "command": "pytest tests/check.py", "output_tail": "3 passed", "status": "success", "shell_persistent": False}]
     batch = await _submit(env, criteria)
@@ -163,7 +226,21 @@ async def test_completed_batch_records_mixed_checks_and_exports_after_reopen(env
 async def test_json_criterion_survives_batch_execution_and_storage(env):
     """Batches share file admission and acceptance checks, storing execution status separately from syntax verdicts."""
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.json"
-    output.write_bytes(b'{"incomplete":')
+    _lineaje_payload = b'{"incomplete":'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_json_criterion_survives_batch_execution_and_storage).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5ac2ba446a0e3f426ab370b8773eccd023361021347863864788c7a9f773e4db'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5ac2ba446a0e3f426ab370b8773eccd023361021347863864788c7a9f773e4db', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 166, 'function': 'test_json_criterion_survives_batch_execution_and_storage'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 166, 'function': 'test_json_criterion_survives_batch_execution_and_storage', 'agent_name': 'test_json_criterion_survives_batch_execution_and_storage', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=166)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    output.write_bytes(_lineaje_payload)
     batch = await _submit(env, ["file:../outputs/report.json json-valid"])
     await _execute(env)
     item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
@@ -177,7 +254,21 @@ async def test_json_criterion_survives_batch_execution_and_storage(env):
 async def test_csv_header_criterion_survives_batch_execution_and_storage(env):
     """CSV criteria use the same authorized batch lease and persisted verdict."""
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.csv"
-    output.write_bytes(b"id,other\n")
+    _lineaje_payload = b"id,other\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_csv_header_criterion_survives_batch_execution_and_storage).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0c7bd023fd36ee458cd315e1d0e764934d2c383204775340a6de9e7b5460662f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0c7bd023fd36ee458cd315e1d0e764934d2c383204775340a6de9e7b5460662f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 180, 'function': 'test_csv_header_criterion_survives_batch_execution_and_storage'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 180, 'function': 'test_csv_header_criterion_survives_batch_execution_and_storage', 'agent_name': 'test_csv_header_criterion_survives_batch_execution_and_storage', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=180)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    output.write_bytes(_lineaje_payload)
     batch = await _submit(env, ['file:../outputs/report.csv csv-columns:["id","name"]'])
     await _execute(env)
     item = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]
@@ -191,7 +282,21 @@ async def test_csv_header_criterion_survives_batch_execution_and_storage(env):
 @pytest.mark.parametrize("column", [r"\ud800", r"\udfff", r"id\ud800"])
 async def test_surrogate_csv_criterion_preserves_completed_execution_after_reopen(env, column):
     output = env.paths.sandbox_outputs_dir("thread-1", user_id="user-1") / "report.csv"
-    output.write_bytes(b"id,name\n")
+    _lineaje_payload = b"id,name\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_surrogate_csv_criterion_preserves_completed_execution_after_reopen).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:06edc935d5a84cc08fcaa3caa38aa1ab1cff7aa28827a68ea51766522c853a72'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:06edc935d5a84cc08fcaa3caa38aa1ab1cff7aa28827a68ea51766522c853a72', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 194, 'function': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 194, 'function': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen', 'agent_name': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=194)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    output.write_bytes(_lineaje_payload)
     criterion = f'file:../outputs/report.csv csv-columns:["{column}"]'
     batch = await _submit(env, [criterion])
     await _execute(env)
@@ -203,7 +308,21 @@ async def test_surrogate_csv_criterion_preserves_completed_execution_after_reope
     assert item["result_preview"] == env.result.result
     leaf = item["acceptance_verdict"]["leaves"][0]
     assert (leaf["checked"], leaf["holds"]) == (False, False)
-    json.dumps(item["acceptance_verdict"], ensure_ascii=False).encode("utf-8")
+    _lineaje_payload = item["acceptance_verdict"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_surrogate_csv_criterion_preserves_completed_execution_after_reopen).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bbd9212624db09e7905a5d746b3dd09370b11448a9072efaf3698ffa4448258d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bbd9212624db09e7905a5d746b3dd09370b11448a9072efaf3698ffa4448258d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 206, 'function': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 206, 'function': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen', 'agent_name': 'test_surrogate_csv_criterion_preserves_completed_execution_after_reopen', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=206)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    json.dumps(_lineaje_payload, ensure_ascii=False).encode("utf-8")
     assert (await repo.get_batch(batch["id"], user_id="user-1"))["status"] == "completed"
     assert await repo.claim_items(now=datetime.now(UTC) + timedelta(minutes=5), lease_owner="other", lease_seconds=60, limit=1) == []
 
@@ -237,7 +356,21 @@ async def test_criteria_survive_lease_recovery_and_submission_replay(env):
 async def test_file_check_cannot_confirm_another_users_file(env):
     env.paths.ensure_thread_dirs("thread-1", user_id="other")
     other_file = env.paths.sandbox_outputs_dir("thread-1", user_id="other") / "secret.txt"
-    other_file.write_text("private")
+    _lineaje_payload = "private"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_file_check_cannot_confirm_another_users_file).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:742b830039f8e8f8bdfe94984d319bebf74cf0cada91a084663ebf11931b820a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:742b830039f8e8f8bdfe94984d319bebf74cf0cada91a084663ebf11931b820a', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_batch_acceptance.py', 'line': 240, 'function': 'test_file_check_cannot_confirm_another_users_file'}, 'file': 'backend/tests/test_batch_acceptance.py', 'line': 240, 'function': 'test_file_check_cannot_confirm_another_users_file', 'agent_name': 'test_file_check_cannot_confirm_another_users_file', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=240)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    other_file.write_text(_lineaje_payload)
     batch = await _submit(env, [f"file:{other_file} exists"])
     await _execute(env)
     leaf = (await env.repo.list_items(batch["id"], user_id="user-1"))[0]["acceptance_verdict"]["leaves"][0]

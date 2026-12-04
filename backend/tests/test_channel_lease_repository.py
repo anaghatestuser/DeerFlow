@@ -7,6 +7,43 @@ are deterministic and exercise the same clock the repository decides with.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import os
@@ -92,6 +129,19 @@ async def test_first_acquire_creates_the_row_and_a_peer_is_refused_while_it_is_l
     assert await b.acquire("telegram", "B", ttl_seconds=TTL, grace_seconds=GRACE) is None
 
     state = await b.get("telegram")
+    # LINEAJE: runtime guardrail checks `state` as it flows from an external API to the agent, after the tool returns (in test_first_acquire_creates_the_row_and_a_peer_is_refused_while_it_is_live).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `state` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:23c1edfd82760ceebc58a16c6712825d9bce6a79a8e1cc29c083f40ce549663f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:23c1edfd82760ceebc58a16c6712825d9bce6a79a8e1cc29c083f40ce549663f', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_channel_lease_repository.py', 'line': 94, 'function': 'test_first_acquire_creates_the_row_and_a_peer_is_refused_while_it_is_live'}, 'file': 'backend/tests/test_channel_lease_repository.py', 'line': 94, 'function': 'test_first_acquire_creates_the_row_and_a_peer_is_refused_while_it_is_live', 'agent_name': 'test_first_acquire_creates_the_row_and_a_peer_is_refused_while_it_is_live', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        state = await _gr_client.aenforce(_gr_site, state, content_type='application/json', variable_name='state', source_file=__file__, before_line=94)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert (state.owner_id, state.epoch, state.live, state.transport_running) == ("A", 1, True, False)
     # Providers are independent rows.
     assert (await b.acquire("discord", "B", ttl_seconds=TTL, grace_seconds=GRACE)).epoch == 1
@@ -155,6 +205,19 @@ async def test_release_hands_the_lease_over_at_once(db):
 
     assert await a.release("telegram", "A", grant.epoch) is True
     state = await b.get("telegram")
+    # LINEAJE: runtime guardrail checks `state` as it flows from an external API to the agent, after the tool returns (in test_release_hands_the_lease_over_at_once).
+    #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `state` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a15c64814296e00d7def90ab3715196ec68975f57b1437ebe746ee6e2c205c6f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a15c64814296e00d7def90ab3715196ec68975f57b1437ebe746ee6e2c205c6f', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_channel_lease_repository.py', 'line': 157, 'function': 'test_release_hands_the_lease_over_at_once'}, 'file': 'backend/tests/test_channel_lease_repository.py', 'line': 157, 'function': 'test_release_hands_the_lease_over_at_once', 'agent_name': 'test_release_hands_the_lease_over_at_once', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        state = await _gr_client.aenforce(_gr_site, state, content_type='application/json', variable_name='state', source_file=__file__, before_line=157)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert (state.live, state.transport_running) == (False, False)
     # No waiting out lease + grace after a release.
     taken = await b.acquire("telegram", "B", ttl_seconds=TTL, grace_seconds=GRACE)

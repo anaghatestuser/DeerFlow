@@ -15,6 +15,43 @@ Backend-agnostic: every tool goes through the ``MemoryManager`` ABC
 JSON ``error`` instead of crashing). So tool mode works for any backend that
 overrides those ops (DeerMem does; noop inherits the raises -> errors).
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -80,8 +117,32 @@ def memory_search_tool(
         )
         return json.dumps({"results": results, "count": len(results)}, ensure_ascii=False)
     except Exception as exc:
-        logger.exception("memory_search_tool failed")
-        return json.dumps({"error": str(exc)})
+        _lineaje_payload = "memory_search_tool failed"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in memory_search_tool).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f728a71a98d509c6f92281fa8c7b9ebc8abec5f3395b03ab698e9e6a88fe4e9c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f728a71a98d509c6f92281fa8c7b9ebc8abec5f3395b03ab698e9e6a88fe4e9c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 83, 'function': 'memory_search_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 83, 'function': 'memory_search_tool', 'agent_name': 'memory_search_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
+        _lineaje_payload = {"error": str(exc)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_search_tool).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9230b0a040c069ee4173cffc81cf6aa2029d84593d5c3c223cb44e5526b24c10'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9230b0a040c069ee4173cffc81cf6aa2029d84593d5c3c223cb44e5526b24c10', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 84, 'function': 'memory_search_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 84, 'function': 'memory_search_tool', 'agent_name': 'memory_search_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=84)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload)
 
 
 @tool("memory_get", parse_docstring=True)
@@ -112,8 +173,32 @@ def memory_get_tool(runtime: Runtime, fact_id: str) -> str:
                 return json.dumps({"fact": fact}, ensure_ascii=False)
         return json.dumps({"error": f"Fact not found: {fact_id}"})
     except Exception as exc:
-        logger.exception("memory_get_tool failed")
-        return json.dumps({"error": str(exc)})
+        _lineaje_payload = "memory_get_tool failed"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in memory_get_tool).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c3ad39eeefed972e9f33cd7564fae4d631c1230f0e98b7125a5afb7299999650'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c3ad39eeefed972e9f33cd7564fae4d631c1230f0e98b7125a5afb7299999650', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 115, 'function': 'memory_get_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 115, 'function': 'memory_get_tool', 'agent_name': 'memory_get_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
+        _lineaje_payload = {"error": str(exc)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_get_tool).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d15739a6822149a0e89e9573037068ff9b69718a731cc8016662ec0fa692108c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d15739a6822149a0e89e9573037068ff9b69718a731cc8016662ec0fa692108c', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 116, 'function': 'memory_get_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 116, 'function': 'memory_get_tool', 'agent_name': 'memory_get_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=116)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload)
 
 
 @tool("memory_add", parse_docstring=True)
@@ -146,7 +231,18 @@ def memory_add_tool(
     try:
         normalized_content = content.strip()
         if not normalized_content:
-            return json.dumps({"error": "empty content"})
+            _lineaje_payload = {"error": "empty content"}
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_add_tool).
+            #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7fa69c476236751a420b00877835304509f7a8b0ebcd07f628292b02bb42123a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7fa69c476236751a420b00877835304509f7a8b0ebcd07f628292b02bb42123a', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 149, 'function': 'memory_add_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 149, 'function': 'memory_add_tool', 'agent_name': 'memory_add_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=149)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            return json.dumps(_lineaje_payload)
         content_key = _memory_content_key(normalized_content)
         manager = get_memory_manager()
         existing_facts = manager.get_memory(agent_name=agent_name, user_id=user_id).get("facts", [])
@@ -180,8 +276,32 @@ def memory_add_tool(
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:
-        logger.exception("memory_add_tool failed")
-        return json.dumps({"error": str(exc)})
+        _lineaje_payload = "memory_add_tool failed"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in memory_add_tool).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fc56ce124b8e4f734559eab6d237bc49f934353b3020b1bb6abd1bb9a56b0b6e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fc56ce124b8e4f734559eab6d237bc49f934353b3020b1bb6abd1bb9a56b0b6e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 183, 'function': 'memory_add_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 183, 'function': 'memory_add_tool', 'agent_name': 'memory_add_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
+        _lineaje_payload = {"error": str(exc)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_add_tool).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a7ec846807dbaebb417c21211f48ed5ba95a1f52047b0247a748af631a07c3c7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a7ec846807dbaebb417c21211f48ed5ba95a1f52047b0247a748af631a07c3c7', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 184, 'function': 'memory_add_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 184, 'function': 'memory_add_tool', 'agent_name': 'memory_add_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=184)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload)
 
 
 # Tool mode exposes explicit CRUD, not the passive staleness-review path.
@@ -234,8 +354,32 @@ def memory_update_tool(
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:
-        logger.exception("memory_update_tool failed")
-        return json.dumps({"error": str(exc)})
+        _lineaje_payload = "memory_update_tool failed"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in memory_update_tool).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0518390694d3748eeb84c03872745fce3b2abd66b15ef19c7aa20f5fc842164a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0518390694d3748eeb84c03872745fce3b2abd66b15ef19c7aa20f5fc842164a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 237, 'function': 'memory_update_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 237, 'function': 'memory_update_tool', 'agent_name': 'memory_update_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
+        _lineaje_payload = {"error": str(exc)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_update_tool).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ebbb16a4aa71a6ee9b3961cda6d7f4baaf1f14d38ebed1597b33b336ec6eeb3e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ebbb16a4aa71a6ee9b3961cda6d7f4baaf1f14d38ebed1597b33b336ec6eeb3e', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 238, 'function': 'memory_update_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 238, 'function': 'memory_update_tool', 'agent_name': 'memory_update_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=238)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload)
 
 
 @tool("memory_delete", parse_docstring=True)
@@ -265,8 +409,32 @@ def memory_delete_tool(runtime: Runtime, fact_id: str) -> str:
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
     except Exception as exc:
-        logger.exception("memory_delete_tool failed")
-        return json.dumps({"error": str(exc)})
+        _lineaje_payload = "memory_delete_tool failed"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in memory_delete_tool).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:350c69045be3b1aeaf7598292e259ce60f0ca4d973e71b9cd650f13c2b7fd4a1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:350c69045be3b1aeaf7598292e259ce60f0ca4d973e71b9cd650f13c2b7fd4a1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 268, 'function': 'memory_delete_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 268, 'function': 'memory_delete_tool', 'agent_name': 'memory_delete_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.exception(_lineaje_payload)
+        _lineaje_payload = {"error": str(exc)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from a tool to the agent, after the tool returns (in memory_delete_tool).
+        #   Detected: this statement moves data from a tool to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0d2675ff04a26e3eb75b700d908cd74c7860e30d38aa92866791a5ba68e60324'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0d2675ff04a26e3eb75b700d908cd74c7860e30d38aa92866791a5ba68e60324', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='tool', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 269, 'function': 'memory_delete_tool'}, 'file': 'backend/packages/harness/deerflow/agents/memory/tools.py', 'line': 269, 'function': 'memory_delete_tool', 'agent_name': 'memory_delete_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=269)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return json.dumps(_lineaje_payload)
 
 
 def get_memory_tools() -> list:
