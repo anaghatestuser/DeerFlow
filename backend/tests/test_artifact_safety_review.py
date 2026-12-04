@@ -1,4 +1,41 @@
 """Safety and bounded-context regressions from PR #4929's remaining reviews."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -53,7 +90,21 @@ def test_resumed_agent_omits_unusable_artifact_rows(unusable):
 
     def respond(request):
         requests.append(json.loads(request.content))
-        return httpx.Response(200, json={"id": "chatcmpl-artifact", "object": "chat.completion", "model": "offline", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done"}, "finish_reason": "stop"}]})
+        _lineaje_json = {"id": "chatcmpl-artifact", "object": "chat.completion", "model": "offline", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done"}, "finish_reason": "stop"}]}
+        # LINEAJE: runtime guardrail checks `_lineaje_json` as it flows from the agent to the LLM, before it is sent to the model (in respond).
+        #   Detected: this statement moves data from the agent to the LLM with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_AGENT_ACTIVITY_LOG, AI_APP_SEC_006, AI_APP_SEC_028, AI_APP_SEC_070 (+2 more); sensitive values in `_lineaje_json` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:78c16b0c8c273c96a80f0852b47cb33670023a840e6507d08dcbc9c352830467'
+        _gr_client = _lineaje_load_gr_client()
+        _lineaje_interaction_id = _gr_client.new_interaction_id()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:78c16b0c8c273c96a80f0852b47cb33670023a840e6507d08dcbc9c352830467', phase='pre_model', boundary={'source': 'agent_message', 'sink': 'model'}, fail_mode='BLOCK', source_type='agent', destination_type='llm', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_artifact_safety_review.py', 'line': 60, 'name': 'agent', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'offline', 'provider': '', 'version': ''}, 'invocation': {'file': 'backend/tests/test_artifact_safety_review.py', 'function': 'test_resumed_agent_omits_unusable_artifact_rows.respond', 'line': 56}, 'file': 'backend/tests/test_artifact_safety_review.py', 'line': 56, 'function': 'respond', 'agent_name': 'respond', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:67e2f53f76662006'}, interaction_id=_lineaje_interaction_id)
+        try:
+            _lineaje_json = _gr_client.enforce(_gr_site, _lineaje_json, content_type='application/json', variable_name='_lineaje_json', source_file=__file__, before_line=56)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            raise
+        return httpx.Response(200, json=_lineaje_json)
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
         model = ChatOpenAI(model="offline", api_key="offline-placeholder", http_client=transport, use_responses_api=False)
@@ -64,11 +115,32 @@ def test_resumed_agent_omits_unusable_artifact_rows(unusable):
         agent.update_state(config, {"tool_artifacts": Overwrite(stored)})
         assert agent.get_state(config).values["tool_artifacts"] == stored
         result = agent.invoke({"messages": [HumanMessage("Hello")]}, config=config)
+        # LINEAJE: runtime guardrail checks `result` as it flows from the LLM to the agent, after the model replies (in respond).
+        #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:16fde61a5697a183ea6947897324647491efe6a94d4ae0421b716ccd6416f254'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:16fde61a5697a183ea6947897324647491efe6a94d4ae0421b716ccd6416f254', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_artifact_safety_review.py', 'line': 60, 'name': 'agent', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'offline', 'provider': '', 'version': ''}, 'invocation': {'file': 'backend/tests/test_artifact_safety_review.py', 'function': 'test_resumed_agent_omits_unusable_artifact_rows', 'line': 66}, 'file': 'backend/tests/test_artifact_safety_review.py', 'line': 66, 'function': 'respond', 'agent_name': 'respond', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:67e2f53f76662006'}, interaction_id=locals().get('_lineaje_interaction_id'))
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=66)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert result["messages"][-1].content == "Done"
         assert agent.get_state(config).values["tool_artifacts"] == stored
 
     assert len(requests) == 1
-    visible = json.dumps(requests[0]["messages"])
+    _lineaje_payload = requests[0]["messages"]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_resumed_agent_omits_unusable_artifact_rows).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a83664fd210b8d0fa64991f731ed1bd43fe42f85c310f8649d51f1725d880f43'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a83664fd210b8d0fa64991f731ed1bd43fe42f85c310f8649d51f1725d880f43', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_artifact_safety_review.py', 'line': 60, 'name': 'agent'}, 'invocation': {'file': 'backend/tests/test_artifact_safety_review.py', 'line': 71, 'function': 'test_resumed_agent_omits_unusable_artifact_rows'}, 'file': 'backend/tests/test_artifact_safety_review.py', 'line': 71, 'function': 'test_resumed_agent_omits_unusable_artifact_rows', 'agent_name': 'test_resumed_agent_omits_unusable_artifact_rows', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=71)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    visible = json.dumps(_lineaje_payload)
     assert "art_valid" in visible
     assert "art_bad" not in visible
     assert "invalid-artifact.md" not in visible
@@ -111,7 +183,31 @@ def test_real_agent_applies_write_gate_to_resolved_path(prior_read):
         messages.append(ToolMessage(content=prior_read, tool_call_id="prior-read", additional_kwargs={"deerflow_read_mark": {"path": path, "hash": hashlib.sha256(prior_read.encode()).hexdigest()}}))
     model = FakeToolCallingModel(responses=[AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"path": artifact["handle"], "content": "new"}, "id": "write", "type": "tool_call"}]), AIMessage(content="done")])
     graph = create_agent(model=model, tools=[write_file], middleware=middlewares, state_schema=ThreadState)
-    state = graph.invoke({"messages": messages, "tool_artifacts": [artifact]}, context={"thread_id": "t"})
+    _lineaje_payload = {"messages": messages, "tool_artifacts": [artifact]}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the LLM, before it is sent to the model (in test_real_agent_applies_write_gate_to_resolved_path).
+    #   Detected: this statement moves data from the agent to the LLM with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_AGENT_ACTIVITY_LOG, AI_APP_SEC_006, AI_APP_SEC_028, AI_APP_SEC_070 (+2 more); sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:783179f4db0402ede24339f9b63946d9df8fc00de4e79775b8274e991454b9ab'
+    _gr_client = _lineaje_load_gr_client()
+    _lineaje_interaction_id = _gr_client.new_interaction_id()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:783179f4db0402ede24339f9b63946d9df8fc00de4e79775b8274e991454b9ab', phase='pre_model', boundary={'source': 'agent_message', 'sink': 'model'}, fail_mode='BLOCK', source_type='agent', destination_type='llm', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_artifact_safety_review.py', 'line': 113, 'name': 'graph', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'offline', 'provider': '', 'version': ''}, 'invocation': {'file': 'backend/tests/test_artifact_safety_review.py', 'function': 'test_real_agent_applies_write_gate_to_resolved_path', 'line': 114}, 'file': 'backend/tests/test_artifact_safety_review.py', 'line': 114, 'function': 'test_real_agent_applies_write_gate_to_resolved_path', 'agent_name': 'test_real_agent_applies_write_gate_to_resolved_path', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:e61fb55b88333574'}, interaction_id=_lineaje_interaction_id)
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=114)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        raise
+    state = graph.invoke(_lineaje_payload, context={"thread_id": "t"})
+    # LINEAJE: runtime guardrail checks `state` as it flows from the LLM to the agent, after the model replies (in test_real_agent_applies_write_gate_to_resolved_path).
+    #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9be63279e5941e1d5b0086b2a142da2c9d4fd612ae9c3079e05aca61d07bd44a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9be63279e5941e1d5b0086b2a142da2c9d4fd612ae9c3079e05aca61d07bd44a', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/test_artifact_safety_review.py', 'line': 113, 'name': 'graph', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'offline', 'provider': '', 'version': ''}, 'invocation': {'file': 'backend/tests/test_artifact_safety_review.py', 'function': 'test_real_agent_applies_write_gate_to_resolved_path', 'line': 114}, 'file': 'backend/tests/test_artifact_safety_review.py', 'line': 114, 'function': 'test_real_agent_applies_write_gate_to_resolved_path', 'agent_name': 'test_real_agent_applies_write_gate_to_resolved_path', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:e61fb55b88333574'}, interaction_id=locals().get('_lineaje_interaction_id'))
+    try:
+        state = _gr_client.enforce(_gr_site, state, content_type='application/json', variable_name='state', source_file=__file__, before_line=114)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     reply = next(m for m in state["messages"] if isinstance(m, ToolMessage) and m.tool_call_id == "write")
     if prior_read == "current":
         assert writes == [path] and files[path] == "new"

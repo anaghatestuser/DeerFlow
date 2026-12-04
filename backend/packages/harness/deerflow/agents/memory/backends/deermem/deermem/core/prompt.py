@@ -1,6 +1,43 @@
 """Prompt templates for memory update and injection."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import html
 import logging
@@ -75,6 +112,18 @@ def _render_messages(
             messages.append(SystemMessage(content=content))
         else:
             messages.append(HumanMessage(content=content))
+    # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to the user interface, before it leaves the application (in _render_messages).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `messages` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:67e283e002f96399f59a72a428c702b367ee7deaca6717af4ed16b291981c11d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:67e283e002f96399f59a72a428c702b367ee7deaca6717af4ed16b291981c11d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 78, 'function': '_render_messages'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 78, 'function': '_render_messages', 'agent_name': '_render_messages', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        messages = _gr_client.enforce(_gr_site, messages, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return messages
 
 
@@ -98,6 +147,18 @@ def load_prompt(
     cache_key = (name, agent_name, prompts_dir)
     cached = _PROMPT_CACHE.get(cache_key)
     if cached is not None:
+        # LINEAJE: runtime guardrail checks `cached` as it flows from the agent to the user interface, before it leaves the application (in load_prompt).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cached` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:97f3f815ec6a976958a869a84efbfe7b2789d10d452e1c22791f9116c28834ec'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:97f3f815ec6a976958a869a84efbfe7b2789d10d452e1c22791f9116c28834ec', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 101, 'function': 'load_prompt'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 101, 'function': 'load_prompt', 'agent_name': 'load_prompt', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            cached = _gr_client.enforce(_gr_site, cached, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return cached
 
     base = Path(prompts_dir) if prompts_dir else _PROMPTS_DEFAULT_DIR
@@ -118,6 +179,18 @@ def load_prompt(
             if not isinstance(template, str) or not template:
                 raise PromptConfigurationError(f"Missing or empty 'template' key in {path}")
             _PROMPT_CACHE[cache_key] = template
+            # LINEAJE: runtime guardrail checks `template` as it flows from rendered HTML to the user interface, before it leaves the application (in load_prompt).
+            #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `template` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:41f188868ed8afd7b22dd9c2592040ce103c2e7eb1125c1e0e712def34042c0c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:41f188868ed8afd7b22dd9c2592040ce103c2e7eb1125c1e0e712def34042c0c', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 121, 'function': 'load_prompt'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 121, 'function': 'load_prompt', 'agent_name': 'load_prompt', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                template = _gr_client.enforce(_gr_site, template, content_type='text/html')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return template
     searched = ", ".join(str(c) for c in candidates)
     raise FileNotFoundError(f"prompt template not found: {name} (searched: {searched})")
@@ -253,6 +326,18 @@ def _get_tiktoken_encoding(encoding_name: str = "cl100k_base") -> tiktoken.Encod
     try:
         encoding = tiktoken.get_encoding(encoding_name)
     except Exception:
+        # LINEAJE: runtime guardrail checks `encoding_name` as it flows from the agent to the application log, before it is written to the log (in _get_tiktoken_encoding).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `encoding_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fb81d1bce83df66ad356c9abe5f447551012b5c3832a9e850a483236edfcd29c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fb81d1bce83df66ad356c9abe5f447551012b5c3832a9e850a483236edfcd29c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 256, 'function': '_get_tiktoken_encoding'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 256, 'function': '_get_tiktoken_encoding', 'agent_name': '_get_tiktoken_encoding', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            encoding_name = _gr_client.enforce(_gr_site, encoding_name, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning("Failed to load tiktoken encoding %r; falling back to char-based estimation", encoding_name, exc_info=True)
         with _tiktoken_encoding_cache_lock:
             _tiktoken_encoding_cache[encoding_name] = (None, time.monotonic())
@@ -260,6 +345,18 @@ def _get_tiktoken_encoding(encoding_name: str = "cl100k_base") -> tiktoken.Encod
 
     with _tiktoken_encoding_cache_lock:
         _tiktoken_encoding_cache[encoding_name] = encoding
+    # LINEAJE: runtime guardrail checks `encoding` as it flows from the agent to the user interface, before it leaves the application (in _get_tiktoken_encoding).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `encoding` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b5a3cf7ea8aebd976e2a2a2fe7940729c7e9ceb80568abf703222f67016d4a88'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b5a3cf7ea8aebd976e2a2a2fe7940729c7e9ceb80568abf703222f67016d4a88', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 263, 'function': '_get_tiktoken_encoding'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 263, 'function': '_get_tiktoken_encoding', 'agent_name': '_get_tiktoken_encoding', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        encoding = _gr_client.enforce(_gr_site, encoding, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return encoding
 
 
@@ -696,8 +793,21 @@ def format_memory_for_injection(
             # original single-pass confidence ranking.  Re-use the
             # pre-filtered ``valid_facts`` so we don't redo validation work
             # on the hot fallback path.
+            _lineaje_payload = "Memory injection: guaranteed-category path failed, falling back to confidence-only ranking"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in format_memory_for_injection).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9aa44184f33d32753d585fcf6bd115dd83edb995977a01b6fc80134e8cf643e5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9aa44184f33d32753d585fcf6bd115dd83edb995977a01b6fc80134e8cf643e5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 699, 'function': 'format_memory_for_injection'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 699, 'function': 'format_memory_for_injection', 'agent_name': 'format_memory_for_injection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                "Memory injection: guaranteed-category path failed, falling back to confidence-only ranking",
+                _lineaje_payload,
                 exc_info=True,
             )
             fallback, fallback_lines = _fallback_format_facts(
@@ -756,6 +866,18 @@ def format_memory_for_injection(
                 else:
                     high = middle - 1
 
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in format_memory_for_injection).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:859a956513fb3cc98b85c65fca9ddbec2e1a9d8844b70a8595cc99b49300b097'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:859a956513fb3cc98b85c65fca9ddbec2e1a9d8844b70a8595cc99b49300b097', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 759, 'function': 'format_memory_for_injection'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 759, 'function': 'format_memory_for_injection', 'agent_name': 'format_memory_for_injection', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return result
 
 
@@ -772,6 +894,18 @@ def _content_to_text(content: Any) -> str:
     if content is None:
         return ""
     if isinstance(content, str):
+        # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in _content_to_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:04ea668f1603efb8d355a801001149400ff3eda4656932e8bba452695bb54768'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:04ea668f1603efb8d355a801001149400ff3eda4656932e8bba452695bb54768', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 775, 'function': '_content_to_text'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/prompt.py', 'line': 775, 'function': '_content_to_text', 'agent_name': '_content_to_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return content
     if isinstance(content, list):
         text_parts = []

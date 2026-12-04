@@ -5,6 +5,43 @@ runtime overrides, the rendered prompt, the tool list after authorization
 filtering, the composed middleware stack. None of it survives to any later
 observation point.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from pathlib import Path
 
@@ -209,6 +246,18 @@ class TestLeadAgentAssembly:
             lambda **kwargs: object(),
         )
         monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
+        # LINEAJE: runtime guardrail checks `app_config` as it flows from the agent to the user interface, before it leaves the application (in TestLeadAgentAssembly._isolate_from_the_ambient_config).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app_config` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:275df0dda019b366633ba7eb6711db41fbc9f784e1c73b3cb25b0cc365ebbe40'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:275df0dda019b366633ba7eb6711db41fbc9f784e1c73b3cb25b0cc365ebbe40', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 164, 'name': 'TestLeadAgentAssembly'}, 'invocation': {'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 212, 'function': 'TestLeadAgentAssembly._isolate_from_the_ambient_config'}, 'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 212, 'function': '_isolate_from_the_ambient_config', 'agent_name': 'TestLeadAgentAssembly', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            app_config = _gr_client.enforce(_gr_site, app_config, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return app_config
 
     @staticmethod
@@ -731,10 +780,32 @@ class TestSkillCatalogHashesContent:
         skill_dir.mkdir()
         skill = self._skill(skill_dir)
 
-        (skill_dir / "SKILL.md").write_text("---\nname: my-skill\n---\nOriginal instructions.\n", encoding="utf-8")
+        _lineaje_payload = "---\nname: my-skill\n---\nOriginal instructions.\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestSkillCatalogHashesContent.test_changing_only_skill_md_content_changes_the_fingerprint).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:df7d3107e991603bc3491b8e26bbc6e2b8742eb747f6d7cfcf46ecb695332506'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:df7d3107e991603bc3491b8e26bbc6e2b8742eb747f6d7cfcf46ecb695332506', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 644, 'name': 'TestCustomAgentModelSettingsReachTheDescriptor'}, 'invocation': {'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 734, 'function': 'TestSkillCatalogHashesContent.test_changing_only_skill_md_content_changes_the_fingerprint'}, 'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 734, 'function': 'test_changing_only_skill_md_content_changes_the_fingerprint', 'agent_name': 'TestSkillCatalogHashesContent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=734)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (skill_dir / "SKILL.md").write_text(_lineaje_payload, encoding="utf-8")
         before = self._build([skill])
 
-        (skill_dir / "SKILL.md").write_text("---\nname: my-skill\n---\nCompletely different instructions.\n", encoding="utf-8")
+        _lineaje_payload = "---\nname: my-skill\n---\nCompletely different instructions.\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestSkillCatalogHashesContent.test_changing_only_skill_md_content_changes_the_fingerprint).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e30adcaf69f2cd1cf4bcebe7203da20c545d4d7d06b5fc26e9850fbbd0dc904c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e30adcaf69f2cd1cf4bcebe7203da20c545d4d7d06b5fc26e9850fbbd0dc904c', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 644, 'name': 'TestCustomAgentModelSettingsReachTheDescriptor'}, 'invocation': {'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 737, 'function': 'TestSkillCatalogHashesContent.test_changing_only_skill_md_content_changes_the_fingerprint'}, 'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 737, 'function': 'test_changing_only_skill_md_content_changes_the_fingerprint', 'agent_name': 'TestSkillCatalogHashesContent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=737)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (skill_dir / "SKILL.md").write_text(_lineaje_payload, encoding="utf-8")
         after = self._build([skill])
 
         assert before.fingerprint != after.fingerprint
@@ -754,10 +825,31 @@ class TestSkillCatalogHashesContent:
         skill = self._skill(skill_dir)
         body = "---\nname: my-skill\n---\nSame instructions.\n"
 
+        # LINEAJE: runtime guardrail checks `body` as it flows from the agent to a file, before it is written to disk (in TestSkillCatalogHashesContent.test_a_bom_does_not_change_the_fingerprint).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `body` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:77d7ca360b3ae94c73b8872f61dd2eb52ac76122b84f35fdcf167aa21d199341'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:77d7ca360b3ae94c73b8872f61dd2eb52ac76122b84f35fdcf167aa21d199341', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 644, 'name': 'TestCustomAgentModelSettingsReachTheDescriptor'}, 'invocation': {'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 757, 'function': 'TestSkillCatalogHashesContent.test_a_bom_does_not_change_the_fingerprint'}, 'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 757, 'function': 'test_a_bom_does_not_change_the_fingerprint', 'agent_name': 'TestSkillCatalogHashesContent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            body = _gr_client.enforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=757)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         (skill_dir / "SKILL.md").write_text(body, encoding="utf-8")
         without_bom = self._build([skill])
 
-        (skill_dir / "SKILL.md").write_text("\ufeff" + body, encoding="utf-8")
+        _lineaje_payload = "\ufeff" + body
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestSkillCatalogHashesContent.test_a_bom_does_not_change_the_fingerprint).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e7583964a41f63d42e854bd03ef76373acce7fc18935ccdc78648cd0dec94d79'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e7583964a41f63d42e854bd03ef76373acce7fc18935ccdc78648cd0dec94d79', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 644, 'name': 'TestCustomAgentModelSettingsReachTheDescriptor'}, 'invocation': {'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 760, 'function': 'TestSkillCatalogHashesContent.test_a_bom_does_not_change_the_fingerprint'}, 'file': 'backend/tests/test_agent_assembly_descriptor.py', 'line': 760, 'function': 'test_a_bom_does_not_change_the_fingerprint', 'agent_name': 'TestSkillCatalogHashesContent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=760)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (skill_dir / "SKILL.md").write_text(_lineaje_payload, encoding="utf-8")
         with_bom = self._build([skill])
 
         assert with_bom.fingerprint == without_bom.fingerprint

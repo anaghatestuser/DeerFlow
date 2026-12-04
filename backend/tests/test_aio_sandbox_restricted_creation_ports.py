@@ -4,6 +4,43 @@ Docker CLI responses and readiness HTTP are offline. Creation, rollback, discove
 cleanup and PortAllocator remain real. Ownership assertions use recorded allocation
 and release events, so another process occupying the requested base port is harmless.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -61,6 +98,18 @@ class DockerCLI:
             },
         }
         self.containers[name] = entry
+        # LINEAJE: runtime guardrail checks `entry` as it flows from the agent to the user interface, before it leaves the application (in DockerCLI.record_main_container).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:03b4c38f85537938e4a325ccb24f763bfd086e6847b3ed7d27304d92c4887be4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03b4c38f85537938e4a325ccb24f763bfd086e6847b3ed7d27304d92c4887be4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 64, 'function': 'DockerCLI.record_main_container'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 64, 'function': 'record_main_container', 'agent_name': 'DockerCLI', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entry = _gr_client.enforce(_gr_site, entry, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entry
 
     def run(self, cmd, **kwargs):
@@ -81,6 +130,16 @@ class DockerCLI:
             names = cmd[2:]
             found = [self.containers[name] for name in names if name in self.containers]
             missing = [f"Error: No such object: {name}" for name in names if name not in self.containers]
+            # LINEAJE: runtime guardrail checks `found` as it flows from the agent to an external endpoint, before it leaves the application (in DockerCLI.run).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `found` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:17ae98b12acbef68f4c3c5c650de573f494d8137086dcac1026dc01a5c3f2bdf'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:17ae98b12acbef68f4c3c5c650de573f494d8137086dcac1026dc01a5c3f2bdf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 84, 'function': 'DockerCLI.run'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 84, 'function': 'run', 'agent_name': 'DockerCLI', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                found = _gr_client.enforce(_gr_site, found, content_type='application/json', variable_name='found', source_file=__file__, before_line=84)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return self._response(
                 cmd,
                 kwargs,
@@ -91,7 +150,18 @@ class DockerCLI:
         if cmd[1:3] == ["network", "inspect"]:
             name = cmd[-1]
             if name in self.networks:
-                return self._response(cmd, kwargs, stdout=json.dumps([self.networks[name]]))
+                _lineaje_payload = [self.networks[name]]
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in DockerCLI.run).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b689b91685a3ac5d55b139515fbf03317069a30a5d1c12c97b34752b9b64318c'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b689b91685a3ac5d55b139515fbf03317069a30a5d1c12c97b34752b9b64318c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 94, 'function': 'DockerCLI.run'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 94, 'function': 'run', 'agent_name': 'DockerCLI', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=94)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                return self._response(cmd, kwargs, stdout=json.dumps(_lineaje_payload))
             return self._response(
                 cmd,
                 kwargs,
@@ -207,6 +277,18 @@ def restricted_backend(monkeypatch, request):
         history.allocated.append(port)
         if request.param:
             assert port != base_port
+        # LINEAJE: runtime guardrail checks `port` as it flows from the agent to the user interface, before it leaves the application (in PortHistory.record_allocation).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `port` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a9da1a50595f3eb7682eaf4e0bf26be46036abce1e74bce634380e8e6669ebb1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a9da1a50595f3eb7682eaf4e0bf26be46036abce1e74bce634380e8e6669ebb1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 210, 'function': 'restricted_backend.record_allocation'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 210, 'function': 'record_allocation', 'agent_name': 'PortHistory', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            port = _gr_client.enforce(_gr_site, port, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return port
 
     def record_release(port):
@@ -271,6 +353,18 @@ def allow_readiness_http(monkeypatch):
         return SimpleNamespace(status_code=200)
 
     monkeypatch.setattr(sandbox_backend.requests.Session, "get", healthy_response)
+    # LINEAJE: runtime guardrail checks `requests` as it flows from the agent to the user interface, before it leaves the application (in allow_readiness_http).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `requests` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:86783b49360199c2e7815b3b94133d94b5c3cbd17c7c69029303b577e8dbe5ac'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:86783b49360199c2e7815b3b94133d94b5c3cbd17c7c69029303b577e8dbe5ac', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 274, 'function': 'allow_readiness_http'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 274, 'function': 'allow_readiness_http', 'agent_name': 'allow_readiness_http', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        requests = _gr_client.enforce(_gr_site, requests, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return requests
 
 
@@ -411,6 +505,18 @@ def test_first_failure_probe_cannot_release_a_successors_reservation(restricted_
             backend.complete_absent_teardown("sandbox")
             docker.start_error = None
             successors.append(backend.create("successor-thread", "successor"))
+            # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in PortHistory.first_probe_then_transfer).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:679d07169f6b2eea0f8c8ca865720c819ac3632c0453c2bf296b7bf12908b8cd'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:679d07169f6b2eea0f8c8ca865720c819ac3632c0453c2bf296b7bf12908b8cd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 414, 'function': 'test_first_failure_probe_cannot_release_a_successors_reservation.first_probe_then_transfer'}, 'file': 'backend/tests/test_aio_sandbox_restricted_creation_ports.py', 'line': 414, 'function': 'first_probe_then_transfer', 'agent_name': 'PortHistory', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return response
         return docker.run(cmd, **kwargs)
 

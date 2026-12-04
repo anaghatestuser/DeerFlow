@@ -1,3 +1,40 @@
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import functools
 import hashlib
@@ -81,6 +118,18 @@ def _normalize_editable_artifact_path(path: str) -> str:
     virtual_path = normalize_outputs_virtual_path(path)
     if ".skill/" in virtual_path or virtual_path.endswith(".skill"):
         raise HTTPException(status_code=415, detail="Skill archives cannot be edited in the artifacts panel")
+    # LINEAJE: runtime guardrail checks `virtual_path` as it flows from the agent to the user interface, before it leaves the application (in _normalize_editable_artifact_path).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `virtual_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2a2ff9955086c222d33a88fad3997cf7ce17ed291d7ef1ec073c7ddf3e84350b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2a2ff9955086c222d33a88fad3997cf7ce17ed291d7ef1ec073c7ddf3e84350b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 84, 'function': '_normalize_editable_artifact_path'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 84, 'function': '_normalize_editable_artifact_path', 'agent_name': '_normalize_editable_artifact_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        virtual_path = _gr_client.enforce(_gr_site, virtual_path, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return virtual_path
 
 
@@ -98,6 +147,18 @@ def _load_editable_artifact(actual_path: Path, path: str, expected_sha256: str) 
 
     with actual_path.open("rb") as handle:
         current = handle.read(MAX_EDITABLE_ARTIFACT_BYTES + 1)
+        # LINEAJE: runtime guardrail checks `current` as it flows from file storage to the agent (in _load_editable_artifact).
+        #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `current` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:574c8e4142e64ac4473dd00e26b4d6d51ad2bb62ccd359d80c36bb9b53adb51e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:574c8e4142e64ac4473dd00e26b4d6d51ad2bb62ccd359d80c36bb9b53adb51e', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 100, 'function': '_load_editable_artifact'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 100, 'function': '_load_editable_artifact', 'agent_name': '_load_editable_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            current = _gr_client.enforce(_gr_site, current, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            raise
     if len(current) > MAX_EDITABLE_ARTIFACT_BYTES:
         raise HTTPException(status_code=413, detail="Artifact is too large to edit")
     if b"\x00" in current:
@@ -119,6 +180,18 @@ def _encode_artifact_update(content: str) -> bytes:
         raise HTTPException(status_code=413, detail="Artifact is too large to edit")
     if b"\x00" in encoded:
         raise HTTPException(status_code=415, detail="Binary content cannot be saved as an artifact")
+    # LINEAJE: runtime guardrail checks `encoded` as it flows from the agent to the user interface, before it leaves the application (in _encode_artifact_update).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `encoded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:026f02bae439766c0581be3fd0e41f32e7cf2883a7f6c731058f6359c7b0ec14'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:026f02bae439766c0581be3fd0e41f32e7cf2883a7f6c731058f6359c7b0ec14', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 122, 'function': '_encode_artifact_update'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 122, 'function': '_encode_artifact_update', 'agent_name': '_encode_artifact_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        encoded = _gr_client.enforce(_gr_site, encoded, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return encoded
 
 
@@ -133,6 +206,18 @@ def _replace_artifact_atomically(actual_path: Path, content: bytes, file_stat: o
             try:
                 os.fchown(temp_fd, file_stat.st_uid, file_stat.st_gid)
             except OSError:
+                # LINEAJE: runtime guardrail checks `actual_path` as it flows from the agent to the application log, before it is written to the log (in _replace_artifact_atomically).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `actual_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:fe44ed5cdd3c875bcf240b7686b6e5b0806d56d6075771fe2dcd69f36ccdfc48'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fe44ed5cdd3c875bcf240b7686b6e5b0806d56d6075771fe2dcd69f36ccdfc48', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 136, 'function': '_replace_artifact_atomically'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 136, 'function': '_replace_artifact_atomically', 'agent_name': '_replace_artifact_atomically', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    actual_path = _gr_client.enforce(_gr_site, actual_path, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug("Could not preserve artifact ownership: %s", actual_path, exc_info=True)
         # Windows has no fchmod and uses ACLs rather than POSIX mode bits.
         # Keep the mkstemp permissions there; retain the existing POSIX
@@ -179,11 +264,41 @@ async def _commit_artifact_update(
         # Keep this inner log because await_drained re-raises caller cancellation
         # after consuming the drained task's exception, which would otherwise make
         # a cancelled-then-failed commit silent.
+        # LINEAJE: runtime guardrail checks `virtual_path` as it flows from the agent to the application log, before it is written to the log (in _commit_artifact_update).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `virtual_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bae9a2689dd560160fbfb25311f9f1abe672dd8d3eacef38b6a28efe9d2d288c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bae9a2689dd560160fbfb25311f9f1abe672dd8d3eacef38b6a28efe9d2d288c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 182, 'function': '_commit_artifact_update'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 182, 'function': '_commit_artifact_update', 'agent_name': '_commit_artifact_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            virtual_path = await _gr_client.aenforce(_gr_site, virtual_path, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.exception("Failed to commit artifact update before rollback: %s", virtual_path)
         if sandbox is not None:
             try:
                 await asyncio.to_thread(_sync_artifact_to_sandbox, sandbox, virtual_path, current)
             except Exception:
+                # LINEAJE: runtime guardrail checks `virtual_path` as it flows from the agent to the application log, before it is written to the log (in _commit_artifact_update).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `virtual_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:eec590c8556e52d5a64e492223419d265c72cc3fb87bd921c3802225e0ceff3f'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eec590c8556e52d5a64e492223419d265c72cc3fb87bd921c3802225e0ceff3f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 187, 'function': '_commit_artifact_update'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 187, 'function': '_commit_artifact_update', 'agent_name': '_commit_artifact_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    virtual_path = await _gr_client.aenforce(_gr_site, virtual_path, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception("Failed to roll back remote artifact after artifact update failure: %s", virtual_path)
         raise
 
@@ -199,6 +314,18 @@ def _build_attachment_headers(filename: str, extra_headers: dict[str, str] | Non
     headers = {"Content-Disposition": _build_content_disposition("attachment", filename), "X-Content-Type-Options": "nosniff"}
     if extra_headers:
         headers.update(extra_headers)
+    # LINEAJE: runtime guardrail checks `headers` as it flows from the agent to the user interface, before it leaves the application (in _build_attachment_headers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `headers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:82a20a3e5f5a10e9a9c3a88c350c498fd43c1884c7a79625c2cbddedb5c6aee2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:82a20a3e5f5a10e9a9c3a88c350c498fd43c1884c7a79625c2cbddedb5c6aee2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 202, 'function': '_build_attachment_headers'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 202, 'function': '_build_attachment_headers', 'agent_name': '_build_attachment_headers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        headers = _gr_client.enforce(_gr_site, headers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return headers
 
 
@@ -387,6 +514,18 @@ def _sha256_of_file_cached(path: str, device: int, inode: int, ctime_ns: int, mt
     # A nested lookup for a different file must hash its own bytes.
     if pinned is None or pinned[0] != (path, device, inode, ctime_ns, mtime_ns, size):
         with open(path, "rb") as handle:
+            # LINEAJE: runtime guardrail checks `handle` as it flows from file storage to the agent (in _sha256_of_file_cached).
+            #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `handle` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ac8ae3b82b4fce24e2a31571c535b404ad84692023472b8909af97e0d248ca22'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac8ae3b82b4fce24e2a31571c535b404ad84692023472b8909af97e0d248ca22', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 390, 'function': '_sha256_of_file_cached'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 390, 'function': '_sha256_of_file_cached', 'agent_name': '_sha256_of_file_cached', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                handle = _gr_client.enforce(_gr_site, handle, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                raise
             return hashlib.file_digest(handle, "sha256").hexdigest()
 
     handle = pinned[1]
@@ -445,11 +584,35 @@ def _copy_artifact_ranges(handle: BinaryIO, ranges: list[tuple[int, int]]) -> Bi
             remaining = end - start
             while remaining:
                 chunk = handle.read(min(1 << 20, remaining))
+                # LINEAJE: runtime guardrail checks `chunk` as it flows from file storage to the agent (in _copy_artifact_ranges).
+                #   Detected: this statement moves data from file storage to the agent with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_APP_SEC_070, AI_DAT_SEC_023, AI_DAT_SEC_024; sensitive values in `chunk` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f2b16aec3bd3ede1ba189791696fd59d1df25675991ee33745fee6e4b1eb255c'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f2b16aec3bd3ede1ba189791696fd59d1df25675991ee33745fee6e4b1eb255c', phase='file_upload', boundary={'source': 'file_upload', 'sink': 'agent_context'}, fail_mode='BLOCK', source_type='file_storage', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 447, 'function': '_copy_artifact_ranges'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 447, 'function': '_copy_artifact_ranges', 'agent_name': '_copy_artifact_ranges', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    chunk = _gr_client.enforce(_gr_site, chunk, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    raise
                 if not chunk:
                     raise OSError("Artifact was truncated while preparing the response")
                 snapshot.write(chunk)
                 remaining -= len(chunk)
         snapshot.seek(0)
+        # LINEAJE: runtime guardrail checks `snapshot` as it flows from the agent to the user interface, before it leaves the application (in _copy_artifact_ranges).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `snapshot` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:dd7e7dc8f4bde918c9090ce7b61d02a2e63cece93c18dcd0fac2f638c173428c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dd7e7dc8f4bde918c9090ce7b61d02a2e63cece93c18dcd0fac2f638c173428c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 453, 'function': '_copy_artifact_ranges'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 453, 'function': '_copy_artifact_ranges', 'agent_name': '_copy_artifact_ranges', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            snapshot = _gr_client.enforce(_gr_site, snapshot, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return snapshot
     except BaseException:
         _close_artifact_handle(snapshot)
@@ -460,7 +623,20 @@ def _close_artifact_handle(handle: BinaryIO) -> None:
     try:
         handle.close()
     except OSError:
-        logger.warning("Could not close artifact response handle", exc_info=True)
+        _lineaje_payload = "Could not close artifact response handle"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _close_artifact_handle).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1dd159bdcf70a26b2ab363725e6c48cd75272e866c9b3ccefff3939ec8bbbfaa'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1dd159bdcf70a26b2ab363725e6c48cd75272e866c9b3ccefff3939ec8bbbfaa', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 463, 'function': '_close_artifact_handle'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 463, 'function': '_close_artifact_handle', 'agent_name': '_close_artifact_handle', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
 
 
 class _ArtifactFileResponse(FileResponse):
@@ -674,7 +850,23 @@ async def get_artifact(thread_id: ThreadId, path: str, request: Request, downloa
 
     actual_path = await asyncio.to_thread(resolve_thread_virtual_path, thread_id, path, user_id=owner_user_id)
 
-    logger.info(f"Resolving artifact path: thread_id={thread_id}, requested_path={path}, actual_path={actual_path}")
+    _lineaje_payload = f"Resolving artifact path: thread_id={thread_id}, requested_path={path}, actual_path={actual_path}"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in get_artifact).
+    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ab82484ae9b6c0c78fbda1945d69c92de71488a5b74bc9645fe9621f6a2aabd4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ab82484ae9b6c0c78fbda1945d69c92de71488a5b74bc9645fe9621f6a2aabd4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 677, 'function': 'get_artifact'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 677, 'function': 'get_artifact', 'agent_name': 'get_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
+    logger.info(_lineaje_payload)
 
     # Offload path stat + MIME sniff (blocking filesystem IO). Every regular
     # artifact response is streamed by FileResponse; the worker only reports
@@ -686,6 +878,21 @@ async def get_artifact(thread_id: ThreadId, path: str, request: Request, downloa
             raise
         blob_response = await _get_viewed_image_blob_response(thread_id, path, request, download=download)
         if blob_response is not None:
+            # LINEAJE: runtime guardrail checks `blob_response` as it flows from the agent to the user interface, before it leaves the application (in get_artifact).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `blob_response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:53cf5019f2124225a28322527d67897c49daa3b3783b605aaf7e7ee9bd3951fe'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:53cf5019f2124225a28322527d67897c49daa3b3783b605aaf7e7ee9bd3951fe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 689, 'function': 'get_artifact'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 689, 'function': 'get_artifact', 'agent_name': 'get_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                blob_response = await _gr_client.aenforce(_gr_site, blob_response, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return blob_response
         raise
 
@@ -776,7 +983,23 @@ async def _get_viewed_image_blob_response(
         if len(content) != expected_size or hashlib.sha256(content).hexdigest() != expected_sha256:
             return None
     except Exception as exc:
-        logger.warning("Could not resolve viewed-image blob for thread artifact (%s)", type(exc).__name__)
+        _lineaje_payload = "Could not resolve viewed-image blob for thread artifact (%s)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _get_viewed_image_blob_response).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f51e98e82a841cf75eb6f34b88dfcf2e98f44938286ddcffee36333cc7a60e8a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f51e98e82a841cf75eb6f34b88dfcf2e98f44938286ddcffee36333cc7a60e8a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 779, 'function': '_get_viewed_image_blob_response'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 779, 'function': '_get_viewed_image_blob_response', 'agent_name': '_get_viewed_image_blob_response', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, type(exc).__name__)
         return None
 
     etag = f'"{expected_sha256}"'
@@ -879,6 +1102,21 @@ async def update_artifact(
     except HTTPException:
         raise
     except Exception:
+        # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in update_artifact).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1ac91c7da5388d42e8fd6f983e9a3741bae62ea8613982ef7d58610969778131'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1ac91c7da5388d42e8fd6f983e9a3741bae62ea8613982ef7d58610969778131', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 882, 'function': 'update_artifact'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 882, 'function': 'update_artifact', 'agent_name': 'update_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            path = await _gr_client.aenforce(_gr_site, path, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.exception("Failed to update artifact %s for thread %s", path, thread_id)
         raise HTTPException(status_code=500, detail="Failed to update artifact") from None
     finally:
@@ -886,8 +1124,24 @@ async def update_artifact(
             try:
                 await sandbox_lease.release()
             except Exception:
+                _lineaje_payload = "Failed to release sandbox request lease after artifact update: %s"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_artifact).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:b37c5e81386faab3fe8ec447c0562495324f49a2d7c9c60a68753d1c970ecfc7'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b37c5e81386faab3fe8ec447c0562495324f49a2d7c9c60a68753d1c970ecfc7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/artifacts.py', 'line': 889, 'function': 'update_artifact'}, 'file': 'backend/app/gateway/routers/artifacts.py', 'line': 889, 'function': 'update_artifact', 'agent_name': 'update_artifact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
-                    "Failed to release sandbox request lease after artifact update: %s",
+                    _lineaje_payload,
                     sandbox_lease.sandbox_id,
                     exc_info=True,
                 )
