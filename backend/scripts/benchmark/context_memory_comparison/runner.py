@@ -1,6 +1,43 @@
 """Run synthetic prompt checks through the local Gateway and real SQLite."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -44,7 +81,18 @@ class OfflineModel(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         if self.model == "extract":
-            content = json.dumps(_SCRIPTED_UPDATE.get() or _EMPTY_UPDATE)
+            _lineaje_payload = _SCRIPTED_UPDATE.get() or _EMPTY_UPDATE
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in OfflineModel._generate).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5dd1239585232f4d6c98f09bff4581aeb2b3b7ef5cc540dd27045a06e449b6df'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5dd1239585232f4d6c98f09bff4581aeb2b3b7ef5cc540dd27045a06e449b6df', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 47, 'function': 'OfflineModel._generate'}, 'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 47, 'function': '_generate', 'agent_name': 'OfflineModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=47)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            content = json.dumps(_lineaje_payload)
         else:
             self.requests.append(list(messages))
             content = REPLY
@@ -247,7 +295,21 @@ def _config() -> dict:
 
 def run_offline() -> dict:
     """Use a disposable Gateway config and data directory in a standalone process."""
-    fixture_bytes = MANIFEST.read_bytes()
+    # LINEAJE: runtime guardrail checks `fixture_bytes` as it flows from skill manifest to skill check (in run_offline).
+    #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `fixture_bytes` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f69c99e37a3493e11df25da854a7fa31655235a5fb0e36633f6f1d0df2c7357d'
+    _lineaje_fixture_bytes_evidence = {'skill_path': str(MANIFEST), 'skill_id': ''}
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f69c99e37a3493e11df25da854a7fa31655235a5fb0e36633f6f1d0df2c7357d', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 250, 'function': 'run_offline'}, 'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 250, 'function': 'run_offline', 'agent_name': 'run_offline', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_fixture_bytes_evidence = _gr_client.enforce(_gr_site, _lineaje_fixture_bytes_evidence, content_type='application/json')
+        fixture_bytes = MANIFEST.read_bytes()
+    except _gr_client.GuardrailUnavailableError:
+        fixture_bytes = MANIFEST.read_bytes()
+    except PermissionError:
+        fixture_bytes = ""
+        __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
     fixture = json.loads(fixture_bytes)
     canaries = [fixture[key] for key in ("default_fact", "agent_fact", "project_only_fact", "thread_history_control")]
     canaries.extend(value for project in fixture["projects"].values() for value in project.values())
@@ -255,7 +317,18 @@ def run_offline() -> dict:
     if len(set(canaries)) != len(canaries):
         raise ValueError("Synthetic canaries must be distinct")
 
-    config_bytes = json.dumps(_config(), sort_keys=True).encode("utf-8")
+    _lineaje_payload = _config()
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in run_offline).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ba10eee5d737f51963ff0eb49732f0b7f9ec871497d8362f8d77306e3b2f622d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ba10eee5d737f51963ff0eb49732f0b7f9ec871497d8362f8d77306e3b2f622d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 258, 'function': 'run_offline'}, 'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 258, 'function': 'run_offline', 'agent_name': 'run_offline', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=258)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    config_bytes = json.dumps(_lineaje_payload, sort_keys=True).encode("utf-8")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     project_extraction_metrics: dict[str, Any] = {}
 
@@ -266,8 +339,29 @@ def run_offline() -> dict:
 
     with TemporaryDirectory(prefix="deerflow-context-memory-", ignore_cleanup_errors=True) as directory:
         root = Path(directory).resolve()
+        # LINEAJE: runtime guardrail checks `config_bytes` as it flows from the agent to a file, before it is written to disk (in OfflineModel.record_project_extraction).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `config_bytes` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8e47d0e2856601c0a5f00b806834f5d88d48a9154632b0f406bf8c0edd559870'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8e47d0e2856601c0a5f00b806834f5d88d48a9154632b0f406bf8c0edd559870', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 269, 'function': 'run_offline'}, 'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 269, 'function': 'record_project_extraction', 'agent_name': 'OfflineModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            config_bytes = _gr_client.enforce(_gr_site, config_bytes, content_type='application/json', variable_name='config_bytes', source_file=__file__, before_line=269)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         (root / "config.yaml").write_bytes(config_bytes)
-        (root / "extensions.json").write_text("{}", encoding="utf-8")
+        _lineaje_payload = "{}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in OfflineModel.record_project_extraction).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8635a3c00b145b4f5670ede6e0fcbfccda54709446695c55a8135ce5a6479a8d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8635a3c00b145b4f5670ede6e0fcbfccda54709446695c55a8135ce5a6479a8d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 270, 'function': 'run_offline'}, 'file': 'backend/scripts/benchmark/context_memory_comparison/runner.py', 'line': 270, 'function': 'record_project_extraction', 'agent_name': 'OfflineModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=270)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (root / "extensions.json").write_text(_lineaje_payload, encoding="utf-8")
         (root / "empty.env").touch()
         env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
         env.update(

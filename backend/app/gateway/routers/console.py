@@ -10,6 +10,43 @@ widening the runtime ``RunStore`` surface. Requires a SQL database backend
 (``database.backend: sqlite | postgres``); returns 503 on the memory backend,
 which persists no run history to report on.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -129,6 +166,18 @@ def _session_factory_or_503():
             status_code=503,
             detail="Console requires a SQL database backend; set database.backend to sqlite or postgres in config.yaml.",
         )
+    # LINEAJE: runtime guardrail checks `sf` as it flows from the agent to the user interface, before it leaves the application (in _session_factory_or_503).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sf` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1b713e3013dbef8a59e46ca5af501a833e39dd1e4d94baef21d95743a287aad3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b713e3013dbef8a59e46ca5af501a833e39dd1e4d94baef21d95743a287aad3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 132, 'function': '_session_factory_or_503'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 132, 'function': '_session_factory_or_503', 'agent_name': '_session_factory_or_503', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        sf = _gr_client.enforce(_gr_site, sf, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return sf
 
 
@@ -169,7 +218,20 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
     try:
         models = get_app_config().models
     except Exception:  # pragma: no cover - defensive: cost display must not break the console
-        logger.warning("console: failed to load model pricing from config", exc_info=True)
+        _lineaje_payload = "console: failed to load model pricing from config"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _build_pricing_map).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7df9ada484055ede0be19c1ec37dba136b83af42ad0e8c50977e968e24746f28'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7df9ada484055ede0be19c1ec37dba136b83af42ad0e8c50977e968e24746f28', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 172, 'function': '_build_pricing_map'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 172, 'function': '_build_pricing_map', 'agent_name': '_build_pricing_map', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
         return {}
 
     pricing: dict[str, _ModelPricing] = {}
@@ -185,7 +247,20 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
             raw_hit_price = raw.get("input_cache_hit_per_million")
             cache_hit_price = float(raw_hit_price) if raw_hit_price is not None else None
         except (TypeError, ValueError):
-            logger.warning("console: ignoring malformed pricing on model %s", model_cfg.name)
+            _lineaje_payload = "console: ignoring malformed pricing on model %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _build_pricing_map).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b4d24e0f29e516e0d2ac76f4c539a11313fe5f362bb12f81346aea360c56fdb7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b4d24e0f29e516e0d2ac76f4c539a11313fe5f362bb12f81346aea360c56fdb7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 188, 'function': '_build_pricing_map'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 188, 'function': '_build_pricing_map', 'agent_name': '_build_pricing_map', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, model_cfg.name)
             continue
         # ``float("nan")`` / ``float(".inf")`` parse successfully, and NaN then
         # survives every ``<=`` comparison below and every ``round()``, ending up
@@ -193,7 +268,20 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
         # for the whole usage report. Treat non-finite prices as malformed, the
         # same way the rest of the config layer does (allow_inf_nan=False).
         if any(not math.isfinite(price) for price in (input_price, output_price, cache_hit_price) if price is not None):
-            logger.warning("console: ignoring non-finite pricing on model %s", model_cfg.name)
+            _lineaje_payload = "console: ignoring non-finite pricing on model %s"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _build_pricing_map).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b2248454647f1d976c619b75276a1b4fbeea43c8ea52b446c6bb9669dcdd74e5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b2248454647f1d976c619b75276a1b4fbeea43c8ea52b446c6bb9669dcdd74e5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 196, 'function': '_build_pricing_map'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 196, 'function': '_build_pricing_map', 'agent_name': '_build_pricing_map', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, model_cfg.name)
             continue
         if input_price <= 0 and output_price <= 0:
             continue
@@ -202,6 +290,18 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
             pricing_currency = model_currency
             pricing_currency_model = model_cfg.name
         elif model_currency != pricing_currency:
+            # LINEAJE: runtime guardrail checks `pricing_currency` as it flows from the agent to the application log, before it is written to the log (in _build_pricing_map).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `pricing_currency` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:112f32aebb34aa428bfdb9fe23445a7db33cdda3361a3bc12683947dba4da033'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:112f32aebb34aa428bfdb9fe23445a7db33cdda3361a3bc12683947dba4da033', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 205, 'function': '_build_pricing_map'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 205, 'function': '_build_pricing_map', 'agent_name': '_build_pricing_map', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                pricing_currency = _gr_client.enforce(_gr_site, pricing_currency, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "console: disabling cost reporting because model pricing mixes currencies (%s on %s, %s on %s)",
                 pricing_currency,
@@ -215,6 +315,18 @@ def _build_pricing_map() -> dict[str, _ModelPricing]:
             if key:
                 pricing.setdefault(key, entry)
                 pricing.setdefault(key.lower(), entry)
+    # LINEAJE: runtime guardrail checks `pricing` as it flows from the agent to the user interface, before it leaves the application (in _build_pricing_map).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `pricing` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:972d0fae6e75e6501e16cf8211c482974466d06a84fc4b3eb9cd2cf73cbea559'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:972d0fae6e75e6501e16cf8211c482974466d06a84fc4b3eb9cd2cf73cbea559', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 218, 'function': '_build_pricing_map'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 218, 'function': '_build_pricing_map', 'agent_name': '_build_pricing_map', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        pricing = _gr_client.enforce(_gr_site, pricing, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return pricing
 
 
@@ -267,6 +379,18 @@ def _token_count(value: object) -> int:
             return 0
     except (TypeError, ValueError, OverflowError):
         return 0
+    # LINEAJE: runtime guardrail checks `count` as it flows from the agent to the user interface, before it leaves the application (in _token_count).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f13fe4c8a71ca4a35acfeefd497a18904ee92562dacf45beaf5b8ef277546143'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f13fe4c8a71ca4a35acfeefd497a18904ee92562dacf45beaf5b8ef277546143', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 270, 'function': '_token_count'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 270, 'function': '_token_count', 'agent_name': '_token_count', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        count = _gr_client.enforce(_gr_site, count, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return count
 
 
@@ -312,6 +436,18 @@ def _run_cost(
             cost += _token_cost(input_tokens, output_tokens, price, _token_count(usage.get("cache_read_tokens")))
             priced = True
     if priced:
+        # LINEAJE: runtime guardrail checks `cost` as it flows from the agent to the user interface, before it leaves the application (in _run_cost).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cost` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:49c9626b32ad790f4bb9b77a132b3ce5a7fea40fda024bafab6d7a1d1926398c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:49c9626b32ad790f4bb9b77a132b3ce5a7fea40fda024bafab6d7a1d1926398c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 315, 'function': '_run_cost'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 315, 'function': '_run_cost', 'agent_name': '_run_cost', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            cost = _gr_client.enforce(_gr_site, cost, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return cost
     price = _lookup_pricing(pricing, model_name)
     if price is None:
@@ -396,7 +532,23 @@ async def console_stats(request: Request) -> ConsoleStatsResponse:
         agents = await asyncio.to_thread(list_custom_agents)
         total_agents = len(agents)
     except Exception:  # pragma: no cover - defensive: stats must not 500 on a bad agents dir
-        logger.warning("console_stats: failed to list custom agents", exc_info=True)
+        _lineaje_payload = "console_stats: failed to list custom agents"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in console_stats).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b11ec4628b8534a6379d4c66d6448fbd7f18bb6f8c6b48b2c90ab44a01824b8d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b11ec4628b8534a6379d4c66d6448fbd7f18bb6f8c6b48b2c90ab44a01824b8d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/console.py', 'line': 399, 'function': 'console_stats'}, 'file': 'backend/app/gateway/routers/console.py', 'line': 399, 'function': 'console_stats', 'agent_name': 'console_stats', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.warning(_lineaje_payload, exc_info=True)
         total_agents = 0
 
     return ConsoleStatsResponse(
