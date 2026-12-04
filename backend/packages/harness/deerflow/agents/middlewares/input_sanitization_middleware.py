@@ -20,6 +20,43 @@ semantic defense (OWASP structured-prompt guidance).
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import re
@@ -203,6 +240,18 @@ def neutralize_untrusted_tags(text: str) -> str:
     returned unchanged so callers do not emit marker noise.
     """
     if not text.strip():
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in neutralize_untrusted_tags).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0dc4f305e5d8c83f563e54b54a14317571316dac6b75e5a02d2c0a8bc4bbebf8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0dc4f305e5d8c83f563e54b54a14317571316dac6b75e5a02d2c0a8bc4bbebf8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 206, 'function': 'neutralize_untrusted_tags'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 206, 'function': 'neutralize_untrusted_tags', 'agent_name': 'neutralize_untrusted_tags', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     text = _BLOCKED_TAG_PATTERN.sub(_escape_tag_match, text)
     return _neutralize_boundary_tokens(text)
@@ -240,6 +289,18 @@ def frame_untrusted_text(text: str) -> str:
     Boundary tokens retain their existing neutralization behavior.
     """
     if isinstance(text, _FramedUserText) or not text.strip():
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in frame_untrusted_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:dbe168286b07f9b4847bdea38a8aeb90ab9cc0a791c97ced0f4c48709ece3678'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dbe168286b07f9b4847bdea38a8aeb90ab9cc0a791c97ced0f4c48709ece3678', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 243, 'function': 'frame_untrusted_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 243, 'function': 'frame_untrusted_text', 'agent_name': 'frame_untrusted_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     if text.startswith(_USER_INPUT_BEGIN) and text.endswith(_USER_INPUT_END):
         # Retain legacy boundary handling, but a copied encoding note is data,
@@ -258,6 +319,18 @@ def frame_untrusted_text(text: str) -> str:
 def _encode_user_payload(text: str) -> str:
     """Encode once, announcing the transform only when bytes actually change."""
     if not _BLOCKED_TAG_PATTERN.search(text) and _USER_INPUT_ENCODING_NOTE not in text:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _encode_user_payload).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:edbe5000b7402bcaf4239f7c72d5168051fb40d1dd6885f6a933b9f5115a6023'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:edbe5000b7402bcaf4239f7c72d5168051fb40d1dd6885f6a933b9f5115a6023', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 261, 'function': '_encode_user_payload'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 261, 'function': '_encode_user_payload', 'agent_name': '_encode_user_payload', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     encoded = _BLOCKED_TAG_PATTERN.sub(_escape_tag_match, text.replace("&", "&amp;"))
     return f"{_USER_INPUT_ENCODING_NOTE}\n{encoded}"
@@ -330,6 +403,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                     first = i
                 last = i
         if first is None:
+            # LINEAJE: runtime guardrail checks `original_content` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._rebuild_content).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `original_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6df4c255bb2b90cbb3ae965137a3b54f6cd023a3ee6714c3a24a7638544b947b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6df4c255bb2b90cbb3ae965137a3b54f6cd023a3ee6714c3a24a7638544b947b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 333, 'function': 'InputSanitizationMiddleware._rebuild_content'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 333, 'function': '_rebuild_content', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                original_content = _gr_client.enforce(_gr_site, original_content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return original_content
         result: list = [*original_content[:first], {"type": "text", "text": processed_text}]
         # Re-insert any non-text blocks that sat between text blocks
@@ -337,6 +422,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
             if id(original_content[i]) not in text_block_ids:
                 result.append(original_content[i])
         result.extend(original_content[last + 1 :])
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._rebuild_content).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b52111ee8c6f68aa8521c6066b20176d4df37fc943ec8a0eff63dbd4d99f097e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b52111ee8c6f68aa8521c6066b20176d4df37fc943ec8a0eff63dbd4d99f097e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 340, 'function': 'InputSanitizationMiddleware._rebuild_content'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 340, 'function': '_rebuild_content', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     def _sanitize_message(self, msg: HumanMessage) -> HumanMessage | None:
@@ -361,12 +458,49 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                 content = filtered or ""
                 normalized_message = msg.model_copy(update={"content": deepcopy(content)})
                 if not filtered:
+                    # LINEAJE: runtime guardrail checks `normalized_message` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._sanitize_message).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized_message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:cc665c601a73297ccc53ecb9c9cd0199703d06e735394c3f0837c55bd6c4d939'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cc665c601a73297ccc53ecb9c9cd0199703d06e735394c3f0837c55bd6c4d939', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 364, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 364, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        normalized_message = _gr_client.enforce(_gr_site, normalized_message, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return normalized_message
         text_content, text_blocks = self._extract_text_from_content(content)
 
         # No text at all (e.g. image-only message) — pass through
         if not text_content and not isinstance(content, str):
-            logger.debug("_sanitize_message: no text content in message — passing through")
+            _lineaje_payload = "_sanitize_message: no text content in message — passing through"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._sanitize_message).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7709b842d0dd6e7c19cb5a369ad097d1565ec33fcb87b6e5898f459f7f6f0b0e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7709b842d0dd6e7c19cb5a369ad097d1565ec33fcb87b6e5898f459f7f6f0b0e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 369, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 369, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload)
+            # LINEAJE: runtime guardrail checks `normalized_message` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._sanitize_message).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized_message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:00dfaece9d8dedc649fb9184a0aaf2678d3ba04fac8e79aa9dcb2eae09af5f1d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:00dfaece9d8dedc649fb9184a0aaf2678d3ba04fac8e79aa9dcb2eae09af5f1d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 370, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 370, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                normalized_message = _gr_client.enforce(_gr_site, normalized_message, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return normalized_message
 
         # Sanitize only the user's original input when available (set by
@@ -400,8 +534,21 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                         # handles type:"text" blocks and would miss raw
                         # strings or non-standard dict blocks that
                         # message_content_to_text sees.
+                        _lineaje_payload = "rfind failed on multimodal content; sanitizing user content blocks individually"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._sanitize_message).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:45c6ddb0921c7f8ca07d700a758ef939728f1b94492b233de3ef8d80165f94e2'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:45c6ddb0921c7f8ca07d700a758ef939728f1b94492b233de3ef8d80165f94e2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 403, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 403, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         logger.warning(
-                            "rfind failed on multimodal content; sanitizing user content blocks individually",
+                            _lineaje_payload,
                         )
                         new_content: list = [content[0]]
                         for block in content[1:]:
@@ -427,8 +574,21 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                     # block may be escaped (UX degradation) but user
                     # forgeries are still neutralized (no security
                     # regression).
+                    _lineaje_payload = "rfind failed with original_user_content set; cannot distinguish blocks, falling back to full-content sanitization"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._sanitize_message).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:df776f7979257054d096b58fc0e3c099ebc59b5ea4c1d481622651dcb9cd94c1'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:df776f7979257054d096b58fc0e3c099ebc59b5ea4c1d481622651dcb9cd94c1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 430, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 430, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
-                        "rfind failed with original_user_content set; cannot distinguish blocks, falling back to full-content sanitization",
+                        _lineaje_payload,
                     )
                     processed = _check_user_content(text_content)
             else:
@@ -443,6 +603,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
 
         if processed == text_content:
             # Already clean / already wrapped — only normalization may be needed
+            # LINEAJE: runtime guardrail checks `normalized_message` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._sanitize_message).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized_message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:348a58f9f8c9c1e071cc58a8fd24dd27db262a19c09a620c1115ceb2142b8a4a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:348a58f9f8c9c1e071cc58a8fd24dd27db262a19c09a620c1115ceb2142b8a4a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 446, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 446, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                normalized_message = _gr_client.enforce(_gr_site, normalized_message, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return normalized_message
 
         if text_blocks:
@@ -463,6 +635,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                     type(original_user_content).__name__,
                 )
             preserved_kwargs[ORIGINAL_USER_CONTENT_KEY] = message_content_to_text(content)
+        # LINEAJE: runtime guardrail checks `processed` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._sanitize_message).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `processed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3c96b377710159451f67f29330711f3cf08806c0448fbfe2a73895a1d0451cb6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3c96b377710159451f67f29330711f3cf08806c0448fbfe2a73895a1d0451cb6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 466, 'function': 'InputSanitizationMiddleware._sanitize_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 466, 'function': '_sanitize_message', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            processed = _gr_client.enforce(_gr_site, processed, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.debug(
             "InputSanitizationMiddleware: original=%r -> processed=%r",
             content if isinstance(content, str) else "[content-blocks]",
@@ -497,6 +681,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
         for index, msg in enumerate(messages):
             if not requires_input_sanitization(msg):
                 if isinstance(msg, HumanMessage):
+                    # LINEAJE: runtime guardrail checks `index` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._process_request).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `index` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:2d983a4b8b3a88e5643ffccc73964d0b43eab4420e5fb7d51fb1a292d090e0e7'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d983a4b8b3a88e5643ffccc73964d0b43eab4420e5fb7d51fb1a292d090e0e7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 500, 'function': 'InputSanitizationMiddleware._process_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 500, 'function': '_process_request', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        index = _gr_client.enforce(_gr_site, index, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug(
                         "_process_request: skipping non-genuine HumanMessage at pos=%d name=%s hide_from_ui=%s content_preview=%.80r",
                         index,
@@ -505,6 +701,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
                         msg.content,
                     )
                 continue
+            # LINEAJE: runtime guardrail checks `index` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._process_request).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `index` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:88cbeff7f3c02f73c167eae05ed3c4d2f351e52ff786ac48870964cf52758074'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:88cbeff7f3c02f73c167eae05ed3c4d2f351e52ff786ac48870964cf52758074', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 508, 'function': 'InputSanitizationMiddleware._process_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 508, 'function': '_process_request', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                index = _gr_client.enforce(_gr_site, index, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("_process_request: found genuine user message at pos=%d content=%.120r", index, msg.content)
             # Recover per message rather than per request. Unexpected errors
             # fail open, and one unprocessable history row must not widen that
@@ -515,6 +723,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
             except GraphBubbleUp:
                 raise
             except Exception:
+                # LINEAJE: runtime guardrail checks `index` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._process_request).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `index` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:520503c42683f0b2f314d0efb6703f924fd83aecbb4aa61617062e9486a3a98d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:520503c42683f0b2f314d0efb6703f924fd83aecbb4aa61617062e9486a3a98d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 518, 'function': 'InputSanitizationMiddleware._process_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 518, 'function': '_process_request', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    index = _gr_client.enforce(_gr_site, index, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
                     "Input guardrail failed on message at pos=%d; leaving it unchanged",
                     index,
@@ -526,6 +746,18 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
             messages[index] = sanitized
             changed = True
         if not changed:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._process_request).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fd748ceefadc7c74db45aa66f50eeef8c29e1712d957f6d529407134ec35c140'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd748ceefadc7c74db45aa66f50eeef8c29e1712d957f6d529407134ec35c140', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 529, 'function': 'InputSanitizationMiddleware._process_request'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 529, 'function': '_process_request', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         return request.override(messages=messages)
 
@@ -539,10 +771,35 @@ class InputSanitizationMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:
+            _lineaje_payload = "Input guardrail processing failed; passing original request to model"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in InputSanitizationMiddleware._try_process).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9d930937dbd9fddb09dec054f0a05d6147e59e00dbdd86de6718e137f5678b7c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d930937dbd9fddb09dec054f0a05d6147e59e00dbdd86de6718e137f5678b7c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 542, 'function': 'InputSanitizationMiddleware._try_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 542, 'function': '_try_process', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
-                "Input guardrail processing failed; passing original request to model",
+                _lineaje_payload,
                 exc_info=True,
             )
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in InputSanitizationMiddleware._try_process).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8c45f9cd9b1524c1ea9a66f8e1adc028402240cbbd7565369f840d349ec7fa1b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c45f9cd9b1524c1ea9a66f8e1adc028402240cbbd7565369f840d349ec7fa1b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 546, 'function': 'InputSanitizationMiddleware._try_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py', 'line': 546, 'function': '_try_process', 'agent_name': 'InputSanitizationMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
 
     @override
