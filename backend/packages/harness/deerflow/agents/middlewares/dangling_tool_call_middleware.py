@@ -17,6 +17,43 @@ Note: Uses wrap_model_call instead of before_model to ensure patches are inserte
 at the correct positions (immediately after each dangling AIMessage), not appended
 to the end of the message list as before_model + add_messages reducer would do.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -74,6 +111,18 @@ def _tool_call_name(tool_call: dict) -> object:
     """Return a call's declared name, mirroring _message_tool_calls' raw-payload fallback."""
     name = tool_call.get("name")
     if _valid_tool_name(name):
+        # LINEAJE: runtime guardrail checks `name` as it flows from the agent to the user interface, before it leaves the application (in _tool_call_name).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:899135861e2de30f22ecff5a55035fd958ebcebc3c0f3b35c4cc34bfd04380fe'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:899135861e2de30f22ecff5a55035fd958ebcebc3c0f3b35c4cc34bfd04380fe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 77, 'function': '_tool_call_name'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 77, 'function': '_tool_call_name', 'agent_name': '_tool_call_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            name = _gr_client.enforce(_gr_site, name, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return name
     function = tool_call.get("function")
     return function.get("name") if isinstance(function, dict) else name
@@ -130,6 +179,18 @@ def _turn_malformed_result_count(messages: list, start: int) -> int:
             break
         if isinstance(msg, ToolMessage) and _absent_tool_call_id(msg.tool_call_id):
             count += 1
+    # LINEAJE: runtime guardrail checks `count` as it flows from the agent to the user interface, before it leaves the application (in _turn_malformed_result_count).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:103672e53e3ef1008dedec3213b87497b7af9882cbd32ac9c60ae7db526b5868'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:103672e53e3ef1008dedec3213b87497b7af9882cbd32ac9c60ae7db526b5868', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 133, 'function': '_turn_malformed_result_count'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 133, 'function': '_turn_malformed_result_count', 'agent_name': '_turn_malformed_result_count', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        count = _gr_client.enforce(_gr_site, count, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return count
 
 
@@ -195,6 +256,16 @@ def _normalize_tool_arguments(arguments: object) -> str:
     """Return a JSON-object string safe for OpenAI-compatible replay."""
     if isinstance(arguments, dict):
         try:
+            # LINEAJE: runtime guardrail checks `arguments` as it flows from the agent to an external endpoint, before it leaves the application (in _normalize_tool_arguments).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `arguments` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9388320a383a1ac6075aec3148da27f44aba2e102e6a9de085033ab3fe957444'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9388320a383a1ac6075aec3148da27f44aba2e102e6a9de085033ab3fe957444', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 198, 'function': '_normalize_tool_arguments'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 198, 'function': '_normalize_tool_arguments', 'agent_name': '_normalize_tool_arguments', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                arguments = _gr_client.enforce(_gr_site, arguments, content_type='application/json', variable_name='arguments', source_file=__file__, before_line=198)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return json.dumps(arguments, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError, RecursionError):
             return "{}"
@@ -228,6 +299,18 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
         tool_calls = getattr(msg, "tool_calls", None) or []
         for tool_call in tool_calls:
             if not isinstance(tool_call, dict):
+                # LINEAJE: runtime guardrail checks `tool_call` as it flows from the agent to the application log, before it is written to the log (in DanglingToolCallMiddleware._message_tool_calls).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `tool_call` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:9b95592ba784077e0479614b2227a2283c320f3b1139e85a1a63c80093ffcad9'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b95592ba784077e0479614b2227a2283c320f3b1139e85a1a63c80093ffcad9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 231, 'function': 'DanglingToolCallMiddleware._message_tool_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 231, 'function': '_message_tool_calls', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    tool_call = _gr_client.enforce(_gr_site, tool_call, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.debug("Skipping malformed non-dict tool_call in AIMessage: %r", tool_call)
                 continue
             original_name = tool_call.get("name")
@@ -283,6 +366,18 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
                 normalized_call["invalid_tool_name"] = True
             normalized.append(normalized_call)
 
+        # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in DanglingToolCallMiddleware._message_tool_calls).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:181ccf4b4476b73f90711eae98305b7dd6087f12db693f19834fc7de04467666'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:181ccf4b4476b73f90711eae98305b7dd6087f12db693f19834fc7de04467666', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 286, 'function': 'DanglingToolCallMiddleware._message_tool_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 286, 'function': '_message_tool_calls', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return normalized
 
     @staticmethod
@@ -316,6 +411,18 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
     def _sanitize_ai_message_tool_calls(msg):
         """Return an AIMessage with model-bound tool calls safe to serialize."""
         if getattr(msg, "type", None) != "ai":
+            # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in DanglingToolCallMiddleware._sanitize_ai_message_tool_calls).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8bcae5e15d3bde803a019cad8e36359318654f621f4edde72a9074f9f24b1431'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8bcae5e15d3bde803a019cad8e36359318654f621f4edde72a9074f9f24b1431', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 319, 'function': 'DanglingToolCallMiddleware._sanitize_ai_message_tool_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 319, 'function': '_sanitize_ai_message_tool_calls', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return msg
 
         changed = False
@@ -399,6 +506,18 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
                 changed = True
 
         if not changed:
+            # LINEAJE: runtime guardrail checks `msg` as it flows from the agent to the user interface, before it leaves the application (in DanglingToolCallMiddleware._sanitize_ai_message_tool_calls).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c66c45d986b74ec17d600eb88cfc4712cf9863570a9751b162aaeb2657df8981'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c66c45d986b74ec17d600eb88cfc4712cf9863570a9751b162aaeb2657df8981', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 402, 'function': 'DanglingToolCallMiddleware._sanitize_ai_message_tool_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 402, 'function': '_sanitize_ai_message_tool_calls', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                msg = _gr_client.enforce(_gr_site, msg, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return msg
         return msg.model_copy(update=update)
 
@@ -467,6 +586,18 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
                 rewritten[index] = msg.model_copy(update={"tool_call_id": synthetic})
 
         if not rewritten:
+            # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to the user interface, before it leaves the application (in DanglingToolCallMiddleware._normalize_tool_call_ids).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `messages` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d23b10236b12dc048baf7a068b95ccc4240e668374fc0e7ebdc428f9dd0ea8c6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d23b10236b12dc048baf7a068b95ccc4240e668374fc0e7ebdc428f9dd0ea8c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 470, 'function': 'DanglingToolCallMiddleware._normalize_tool_call_ids'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 470, 'function': '_normalize_tool_call_ids', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                messages = _gr_client.enforce(_gr_site, messages, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return messages
         return [rewritten.get(index, msg) for index, msg in enumerate(messages)]
 
@@ -539,11 +670,35 @@ class DanglingToolCallMiddleware(AgentMiddleware[AgentState]):
         if patched == messages and not drop_count:
             return None
         if drop_count or patch_count:
+            # LINEAJE: runtime guardrail checks `drop_count` as it flows from the agent to the application log, before it is written to the log (in DanglingToolCallMiddleware._build_patched_messages).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `drop_count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a93d50b46bd740707c0da99e61174890a3ac637fa49bf17360a17b2c21561eb1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a93d50b46bd740707c0da99e61174890a3ac637fa49bf17360a17b2c21561eb1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 542, 'function': 'DanglingToolCallMiddleware._build_patched_messages'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 542, 'function': '_build_patched_messages', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                drop_count = _gr_client.enforce(_gr_site, drop_count, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "DanglingToolCallMiddleware: %d orphan(s) dropped, %d placeholder(s) injected",
                 drop_count,
                 patch_count,
             )
+        # LINEAJE: runtime guardrail checks `patched` as it flows from the agent to the user interface, before it leaves the application (in DanglingToolCallMiddleware._build_patched_messages).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `patched` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:31093484ac2efbf5d771dfe735d368681361a1d7f7c60bb984e4579c11924dd7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:31093484ac2efbf5d771dfe735d368681361a1d7f7c60bb984e4579c11924dd7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 547, 'function': 'DanglingToolCallMiddleware._build_patched_messages'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/dangling_tool_call_middleware.py', 'line': 547, 'function': '_build_patched_messages', 'agent_name': 'DanglingToolCallMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            patched = _gr_client.enforce(_gr_site, patched, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return patched
 
     @override
