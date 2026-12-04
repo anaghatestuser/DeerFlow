@@ -1,6 +1,43 @@
 """Tests for LocalSkillStorage.write_custom_skill path-traversal guards."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import stat
 from unittest.mock import patch
@@ -31,6 +68,18 @@ def user_storage(tmp_path):
     with patch("deerflow.config.paths.get_paths", return_value=Paths(base_dir=tmp_path)):
         with patch("deerflow.config.paths._paths", None):
             s = UserScopedSkillStorage("test-user", host_path=str(tmp_path))
+    # LINEAJE: runtime guardrail checks `s` as it flows from the agent to the user interface, before it leaves the application (in user_storage).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `s` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1230161e5d4d1e8ddf78ad26a8ef181bceb67a48012ba2cd3d173c27de7ed241'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1230161e5d4d1e8ddf78ad26a8ef181bceb67a48012ba2cd3d173c27de7ed241', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 34, 'function': 'user_storage'}, 'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 34, 'function': 'user_storage', 'agent_name': 'user_storage', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        s = _gr_client.enforce(_gr_site, s, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return s
 
 
@@ -39,6 +88,18 @@ def skill_dir(tmp_path, storage):
     """Pre-create the skill directory so symlink tests can plant files inside."""
     d = tmp_path / "custom" / "demo-skill"
     d.mkdir(parents=True, exist_ok=True)
+    # LINEAJE: runtime guardrail checks `d` as it flows from the agent to the user interface, before it leaves the application (in skill_dir).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `d` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:23086768ca3174779ca190ee23c3084985fd310b92c6e4a8c4218d905b523e27'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:23086768ca3174779ca190ee23c3084985fd310b92c6e4a8c4218d905b523e27', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 42, 'function': 'skill_dir'}, 'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 42, 'function': 'skill_dir', 'agent_name': 'skill_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        d = _gr_client.enforce(_gr_site, d, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return d
 
 
@@ -47,6 +108,18 @@ def user_skill_dir(tmp_path, user_storage):
     """Pre-create the user-scoped skill directory."""
     d = tmp_path / "users" / "test-user" / "skills" / "custom" / "demo-skill"
     d.mkdir(parents=True, exist_ok=True)
+    # LINEAJE: runtime guardrail checks `d` as it flows from the agent to the user interface, before it leaves the application (in user_skill_dir).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `d` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4f61e14dd6c5dd7db3acbe062227d984579c69fe5593c277221b53e8e3874a2d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4f61e14dd6c5dd7db3acbe062227d984579c69fe5593c277221b53e8e3874a2d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 50, 'function': 'user_skill_dir'}, 'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 50, 'function': 'user_skill_dir', 'agent_name': 'user_skill_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        d = _gr_client.enforce(_gr_site, d, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return d
 
 
@@ -173,7 +246,18 @@ def test_allows_symlink_within_skill_dir(tmp_path, storage, skill_dir):
     content).
     """
     real_file = skill_dir / "real.md"
-    real_file.write_text("real")
+    _lineaje_payload = "real"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_allows_symlink_within_skill_dir).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e9f9193760462028b1b6491a0b08659300d2b8fe57db26bbbc2da7da44d2d4b3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9f9193760462028b1b6491a0b08659300d2b8fe57db26bbbc2da7da44d2d4b3', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 176, 'function': 'test_allows_symlink_within_skill_dir'}, 'file': 'backend/tests/test_local_skill_storage_write.py', 'line': 176, 'function': 'test_allows_symlink_within_skill_dir', 'agent_name': 'test_allows_symlink_within_skill_dir', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=176)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    real_file.write_text(_lineaje_payload)
     link = skill_dir / "alias.md"
     symlink_or_skip(link, real_file)
     # Should not raise

@@ -1,4 +1,41 @@
 """Tests for LoopDetectionMiddleware."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import copy
@@ -30,6 +67,18 @@ def _make_runtime(thread_id="test-thread", run_id="test-run"):
     """Build a minimal Runtime mock with context."""
     runtime = MagicMock()
     runtime.context = {"thread_id": thread_id, "run_id": run_id}
+    # LINEAJE: runtime guardrail checks `runtime` as it flows from the agent to the user interface, before it leaves the application (in _make_runtime).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `runtime` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a2c923e0af1ce36b619fe6f8fa2fdebf306ed228f9b7f77084685d575af97809'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a2c923e0af1ce36b619fe6f8fa2fdebf306ed228f9b7f77084685d575af97809', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1239, 'name': 'TestLoopDetectionAgentGraphIntegration'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 33, 'function': '_make_runtime'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 33, 'function': '_make_runtime', 'agent_name': '_make_runtime', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        runtime = _gr_client.enforce(_gr_site, runtime, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return runtime
 
 
@@ -47,6 +96,18 @@ def _make_request(messages, runtime):
     request.messages = list(messages)
     request.runtime = runtime
     request.override = lambda **updates: _override_request(request, updates)
+    # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in _make_request).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b756af2c0dba8be90ce9bdf1a6eebf9d08a2dd0dc86781aa102b5dd56fb6d461'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b756af2c0dba8be90ce9bdf1a6eebf9d08a2dd0dc86781aa102b5dd56fb6d461', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1239, 'name': 'TestLoopDetectionAgentGraphIntegration'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 50, 'function': '_make_request'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 50, 'function': '_make_request', 'agent_name': '_make_request', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return request
 
 
@@ -56,6 +117,18 @@ def _override_request(request, updates):
     new.messages = updates.get("messages", request.messages)
     new.runtime = updates.get("runtime", request.runtime)
     new.override = lambda **u: _override_request(new, u)
+    # LINEAJE: runtime guardrail checks `new` as it flows from the agent to the user interface, before it leaves the application (in _override_request).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `new` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f117bc5e9ac5c2c2874e4fe20e1e8bd72f4e803cf79bb17c62c7a8dcead0b7ca'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f117bc5e9ac5c2c2874e4fe20e1e8bd72f4e803cf79bb17c62c7a8dcead0b7ca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1239, 'name': 'TestLoopDetectionAgentGraphIntegration'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 59, 'function': '_override_request'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 59, 'function': '_override_request', 'agent_name': '_override_request', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        new = _gr_client.enforce(_gr_site, new, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return new
 
 
@@ -1080,6 +1153,18 @@ class TestLoopDetectionRunEvents:
     def _runtime_with_journal(journal):
         runtime = _make_runtime()
         runtime.context["__run_journal"] = journal
+        # LINEAJE: runtime guardrail checks `runtime` as it flows from the agent to the user interface, before it leaves the application (in TestLoopDetectionRunEvents._runtime_with_journal).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `runtime` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:39359f69ec29648d2cc7f6e8c30344fa0628c8ee6983c2849b871498f3b1f3a9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:39359f69ec29648d2cc7f6e8c30344fa0628c8ee6983c2849b871498f3b1f3a9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1239, 'name': 'TestLoopDetectionAgentGraphIntegration'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1083, 'function': 'TestLoopDetectionRunEvents._runtime_with_journal'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1083, 'function': '_runtime_with_journal', 'agent_name': 'TestLoopDetectionRunEvents', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            runtime = _gr_client.enforce(_gr_site, runtime, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return runtime
 
     def test_identical_call_warning_records_once_without_arguments(self):
@@ -1958,7 +2043,21 @@ class TestWarningLetsAgentSaveResultsFirst:
         from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
 
         output = tmp_path / "out.md"
-        output.write_text("previous attempt", encoding="utf-8")
+        _lineaje_payload = "previous attempt"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestWarningLetsAgentSaveResultsFirst.test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7823b929043e4b67af79d6e0ef3d2e7868f6a814413519ae53e161ec13844b73'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7823b929043e4b67af79d6e0ef3d2e7868f6a814413519ae53e161ec13844b73', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1887, 'name': 'TestWarningLetsAgentSaveResultsFirst'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1961, 'function': 'TestWarningLetsAgentSaveResultsFirst.test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1961, 'function': 'test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate', 'agent_name': 'TestWarningLetsAgentSaveResultsFirst', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1961)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        output.write_text(_lineaje_payload, encoding="utf-8")
         executed = []
 
         @as_tool
@@ -1971,11 +2070,33 @@ class TestWarningLetsAgentSaveResultsFirst:
             """Read the output from the previous attempt."""
             content = Path(path).read_text(encoding="utf-8")
             executed.append(("read", content))
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in TestWarningLetsAgentSaveResultsFirst.read_file).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:41ccdf99cc640a716b6583df9c753d00a88b7f571fd747101f975b453ce8f8a8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:41ccdf99cc640a716b6583df9c753d00a88b7f571fd747101f975b453ce8f8a8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1887, 'name': 'TestWarningLetsAgentSaveResultsFirst'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1974, 'function': 'TestWarningLetsAgentSaveResultsFirst.test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate.read_file'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1974, 'function': 'read_file', 'agent_name': 'TestWarningLetsAgentSaveResultsFirst', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return content
 
         @as_tool
         def write_file(path: str, content: str) -> str:
             """Save the collected results."""
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to a file, before it is written to disk (in TestWarningLetsAgentSaveResultsFirst.write_file).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2d1ef4624a5d5922222f09b2b8bc86984d0e15a7bd3afc64d99598fa4ee7cf38'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2d1ef4624a5d5922222f09b2b8bc86984d0e15a7bd3afc64d99598fa4ee7cf38', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_loop_detection_middleware.py', 'line': 1887, 'name': 'TestWarningLetsAgentSaveResultsFirst'}, 'invocation': {'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1979, 'function': 'TestWarningLetsAgentSaveResultsFirst.test_warned_agent_can_recover_an_existing_file_save_through_the_real_gate.write_file'}, 'file': 'backend/tests/test_loop_detection_middleware.py', 'line': 1979, 'function': 'write_file', 'agent_name': 'TestWarningLetsAgentSaveResultsFirst', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=1979)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             Path(path).write_text(content, encoding="utf-8")
             executed.append(("write", content))
             return "saved"

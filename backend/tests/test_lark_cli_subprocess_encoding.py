@@ -26,6 +26,43 @@ and turns ``stdout`` into ``None`` before the SID can be read.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import os
@@ -78,18 +115,50 @@ def fake_cli(tmp_path: Path) -> tuple[list[str], str]:
     """
     body = textwrap.dedent(_FAKE_CLI_BODY)
     script = tmp_path / "fake_lark_cli.py"
+    # LINEAJE: runtime guardrail checks `body` as it flows from the agent to a file, before it is written to disk (in fake_cli).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `body` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0a90c789659ace8a8721e19d31c38682f78e42f44068b9fb0597d60995fb62b1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a90c789659ace8a8721e19d31c38682f78e42f44068b9fb0597d60995fb62b1', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 81, 'function': 'fake_cli'}, 'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 81, 'function': 'fake_cli', 'agent_name': 'fake_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        body = _gr_client.enforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=81)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     script.write_text(body, encoding="utf-8")
     argv = [sys.executable, str(script)]
 
     if os.name != "nt":
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
         launcher = tmp_path / "lark-cli"
-        launcher.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        _lineaje_payload = f"#!{sys.executable}\n{body}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in fake_cli).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:56486ac7b0da66f9066751ab128d72496a00e08349747444dfa4ee380f199c7b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:56486ac7b0da66f9066751ab128d72496a00e08349747444dfa4ee380f199c7b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 87, 'function': 'fake_cli'}, 'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 87, 'function': 'fake_cli', 'agent_name': 'fake_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=87)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        launcher.write_text(_lineaje_payload, encoding="utf-8")
         launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC)
         return argv, str(launcher)
 
     launcher = tmp_path / "lark-cli.cmd"
-    launcher.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="mbcs")
+    _lineaje_payload = f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in fake_cli).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:17b037873e9e374b5ddb6534cd7db82965d22478c06f958e1ff62eb2fe3ab429'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:17b037873e9e374b5ddb6534cd7db82965d22478c06f958e1ff62eb2fe3ab429', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 92, 'function': 'fake_cli'}, 'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 92, 'function': 'fake_cli', 'agent_name': 'fake_cli', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=92)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    launcher.write_text(_lineaje_payload, encoding="mbcs")
     return argv, str(launcher)
 
 
@@ -181,6 +250,16 @@ def test_unpinned_capture_corrupts_the_same_output(fake_cli) -> None:
     """
     argv, _launcher = fake_cli
 
+    # LINEAJE: runtime guardrail checks `argv` as it flows from the agent to system, at a security decision (in test_unpinned_capture_corrupts_the_same_output).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `argv` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c95a18bbb14a9eca93b19b04cc375bfefb1b2c8bffc5e00851e789103f0dc612'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c95a18bbb14a9eca93b19b04cc375bfefb1b2c8bffc5e00851e789103f0dc612', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 184, 'function': 'test_unpinned_capture_corrupts_the_same_output'}, 'file': 'backend/tests/test_lark_cli_subprocess_encoding.py', 'line': 184, 'function': 'test_unpinned_capture_corrupts_the_same_output', 'agent_name': 'test_unpinned_capture_corrupts_the_same_output', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        argv = _gr_client.enforce(_gr_site, argv, content_type='application/json', variable_name='argv', source_file=__file__, before_line=184)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     unpinned = subprocess.run(argv, check=False, capture_output=True, text=True)
     raw = unpinned.stdout or ""
     if raw.strip() and json.loads(raw)["userName"] == EXPECTED_USER:

@@ -1,4 +1,41 @@
 """Local grep must distinguish unreadable text from an absent match."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import ctypes
 import errno
@@ -26,7 +63,18 @@ def mounted_search(tmp_path, monkeypatch):
     source = tmp_path / "private-host-mount"
     source.mkdir()
     target = source / "secret.txt"
-    target.write_bytes(b"needle\n")
+    _lineaje_payload = b"needle\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in mounted_search).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1abb341a8d23c00d88ce48f8ef6632b700371cd1a541cff56572678090593ab4'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1abb341a8d23c00d88ce48f8ef6632b700371cd1a541cff56572678090593ab4', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 29, 'function': 'mounted_search'}, 'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 29, 'function': 'mounted_search', 'agent_name': 'mounted_search', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=29)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     config = SimpleNamespace(
         skills=SimpleNamespace(container_path="/mnt/skills", get_skills_path=lambda: tmp_path / "skills", use="deerflow.skills.storage.local_skill_storage:LocalSkillStorage"),
         sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider", mounts=[VolumeMountConfig(host_path=str(source), container_path="/mnt/mounts/data")]),
@@ -145,7 +193,18 @@ def search_file(tmp_path, monkeypatch):
     for name in ("workspace", "uploads", "outputs"):
         (tmp_path / name).mkdir()
     target = tmp_path / "workspace" / "target.txt"
-    target.write_bytes(b"needle\n")
+    _lineaje_payload = b"needle\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in search_file).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8ddc9c7c51fad5c89ec00464bc45315b06112e86598c1cf41baba40f8c2d0d13'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8ddc9c7c51fad5c89ec00464bc45315b06112e86598c1cf41baba40f8c2d0d13', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 148, 'function': 'search_file'}, 'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 148, 'function': 'search_file', 'agent_name': 'search_file', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=148)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     runtime = SimpleNamespace(
         state={
             "sandbox": {"sandbox_id": "local"},
@@ -212,9 +271,31 @@ def test_grep_readable_and_no_match_controls(search_file, single):
 
 def test_grep_still_excludes_binary_and_glob_filtered_files(search_file):
     target, invoke = search_file
-    target.write_bytes(b"\x00needle")
+    _lineaje_payload = b"\x00needle"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_grep_still_excludes_binary_and_glob_filtered_files).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2cb1318f75e7bb3b44433a23565049c9c8041c4783d8f37bd3a45735a2fdc09f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2cb1318f75e7bb3b44433a23565049c9c8041c4783d8f37bd3a45735a2fdc09f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 215, 'function': 'test_grep_still_excludes_binary_and_glob_filtered_files'}, 'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 215, 'function': 'test_grep_still_excludes_binary_and_glob_filtered_files', 'agent_name': 'test_grep_still_excludes_binary_and_glob_filtered_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=215)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     assert "No matches found" in invoke()
-    target.write_bytes(b"needle\n")
+    _lineaje_payload = b"needle\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_grep_still_excludes_binary_and_glob_filtered_files).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ef8f3571d159c2ac6094fa12ebef8bdfa4e56f03b88ba775cbb4a6d2123ff340'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ef8f3571d159c2ac6094fa12ebef8bdfa4e56f03b88ba775cbb4a6d2123ff340', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 217, 'function': 'test_grep_still_excludes_binary_and_glob_filtered_files'}, 'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 217, 'function': 'test_grep_still_excludes_binary_and_glob_filtered_files', 'agent_name': 'test_grep_still_excludes_binary_and_glob_filtered_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=217)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    target.write_bytes(_lineaje_payload)
     assert "No matches found" in invoke(glob="*.py")
 
 
@@ -348,7 +429,18 @@ def test_grep_reports_real_unreadable_directory(search_file, root_unreadable):
     blocked = target.parent if root_unreadable else target.parent / "blocked"
     if not root_unreadable:
         blocked.mkdir()
-        (blocked / "private.txt").write_text("needle\n", encoding="utf-8")
+        _lineaje_payload = "needle\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_grep_reports_real_unreadable_directory).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9ca0490924d1a980a2116a2bc69936827fa6dd0c445bda1a914d15b9606e6d40'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9ca0490924d1a980a2116a2bc69936827fa6dd0c445bda1a914d15b9606e6d40', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 351, 'function': 'test_grep_reports_real_unreadable_directory'}, 'file': 'backend/tests/test_local_grep_io_errors.py', 'line': 351, 'function': 'test_grep_reports_real_unreadable_directory', 'agent_name': 'test_grep_reports_real_unreadable_directory', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=351)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (blocked / "private.txt").write_text(_lineaje_payload, encoding="utf-8")
     blocked.chmod(0)
     try:
         with pytest.raises(PermissionError):

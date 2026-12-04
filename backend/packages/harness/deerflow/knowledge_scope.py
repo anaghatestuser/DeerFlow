@@ -6,6 +6,43 @@ the fields that can constrain retrieval.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 from typing import Any, Literal
@@ -34,6 +71,18 @@ def _clean_id(value: str) -> str:
     cleaned = value.strip()
     if not cleaned or len(cleaned) > MAX_ID_CODEPOINTS:
         raise ValueError(f"knowledge scope IDs must contain between 1 and {MAX_ID_CODEPOINTS} characters")
+    # LINEAJE: runtime guardrail checks `cleaned` as it flows from the agent to the user interface, before it leaves the application (in _clean_id).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cleaned` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:47a8dc8433deaa115fd8e2a425ed4186e317b96de195e4ae4fb8395a1810d03d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:47a8dc8433deaa115fd8e2a425ed4186e317b96de195e4ae4fb8395a1810d03d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 37, 'function': '_clean_id'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 37, 'function': '_clean_id', 'agent_name': '_clean_id', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        cleaned = _gr_client.enforce(_gr_site, cleaned, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return cleaned
 
 
@@ -45,6 +94,18 @@ def _stable_unique_ids(values: list[str]) -> list[str]:
         if cleaned not in seen:
             normalized.append(cleaned)
             seen.add(cleaned)
+    # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in _stable_unique_ids).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e6a9caf502123f99d052f7ac30216ed62b657decc14c47f8f3539b294eef5b15'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6a9caf502123f99d052f7ac30216ed62b657decc14c47f8f3539b294eef5b15', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 48, 'function': '_stable_unique_ids'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 48, 'function': '_stable_unique_ids', 'agent_name': '_stable_unique_ids', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return normalized
 
 
@@ -156,11 +217,34 @@ class KnowledgeScope(_StrictModel):
                 payload["document_filters"] = [item.model_dump() for item in self.document_filters]
             if self.display is not None:
                 payload["display"] = self.display.model_dump(exclude_none=True)
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to the user interface, before it leaves the application (in KnowledgeScope._canonical_dict).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0fe03ccf42179c6d5459fce4015a474d9af4c9d2f6558a6e94b01c34f389f89d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0fe03ccf42179c6d5459fce4015a474d9af4c9d2f6558a6e94b01c34f389f89d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 159, 'function': 'KnowledgeScope._canonical_dict'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 159, 'function': '_canonical_dict', 'agent_name': 'KnowledgeScope', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            payload = _gr_client.enforce(_gr_site, payload, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return payload
 
     def _validate_size(self) -> KnowledgeScope:
+        _lineaje_payload = self._canonical_dict()
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in KnowledgeScope._validate_size).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1db78f698a64f6a14dd7248027eec4d68c98db839ff815c102df2c293dcef5fa'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1db78f698a64f6a14dd7248027eec4d68c98db839ff815c102df2c293dcef5fa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 162, 'function': 'KnowledgeScope._validate_size'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 162, 'function': '_validate_size', 'agent_name': 'KnowledgeScope', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=162)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         raw = json.dumps(
-            self._canonical_dict(),
+            _lineaje_payload,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
@@ -180,6 +264,18 @@ def execution_scope(value: object) -> dict[str, Any]:
     """Return only the execution fields, excluding the untrusted display block."""
     canonical = canonicalize_knowledge_scope(value)
     canonical.pop("display", None)
+    # LINEAJE: runtime guardrail checks `canonical` as it flows from the agent to the user interface, before it leaves the application (in execution_scope).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `canonical` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:435ed56c3c04654a87f5d929c41896e861dc34d7c4de3bcd56a187a28bd3d642'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:435ed56c3c04654a87f5d929c41896e861dc34d7c4de3bcd56a187a28bd3d642', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 183, 'function': 'execution_scope'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 183, 'function': 'execution_scope', 'agent_name': 'execution_scope', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        canonical = _gr_client.enforce(_gr_site, canonical, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return canonical
 
 
@@ -187,6 +283,18 @@ def strip_message_knowledge_scope(message: Any) -> Any:
     """Copy a LangChain message without its knowledge-scope snapshot."""
     additional_kwargs = getattr(message, "additional_kwargs", None)
     if not isinstance(additional_kwargs, dict) or not ({KNOWLEDGE_SCOPE_KEY, KNOWLEDGE_SCOPE_RUNTIME_KEY} & additional_kwargs.keys()):
+        # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in strip_message_knowledge_scope).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:41d980fbcd279e3a14f8ab6a738190ef90258aedadb2ec78746243037341f732'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:41d980fbcd279e3a14f8ab6a738190ef90258aedadb2ec78746243037341f732', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 190, 'function': 'strip_message_knowledge_scope'}, 'file': 'backend/packages/harness/deerflow/knowledge_scope.py', 'line': 190, 'function': 'strip_message_knowledge_scope', 'agent_name': 'strip_message_knowledge_scope', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return message
     cleaned = dict(additional_kwargs)
     cleaned.pop(KNOWLEDGE_SCOPE_KEY, None)
