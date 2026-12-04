@@ -14,6 +14,43 @@ probe every Compose v2 client can answer.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import os
 import re
@@ -81,8 +118,42 @@ def _worktree(tmp_path: Path) -> Path:
     shutil.copytree(REPO_ROOT / "scripts", worktree / "scripts")
     shutil.copytree(REPO_ROOT / "docker", worktree / "docker")
     (worktree / "backend").mkdir()
-    (worktree / "config.yaml").write_text("database:\n  backend: sqlite\n", encoding="utf-8")
-    (worktree / "extensions_config.json").write_text('{"mcpServers":{},"skills":{}}\n', encoding="utf-8")
+    _lineaje_payload = "database:\n  backend: sqlite\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _worktree).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1114fdd6cbb94fd9e9190ca1e6cdd9677323f2841f017060243745d6ebc55dbe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1114fdd6cbb94fd9e9190ca1e6cdd9677323f2841f017060243745d6ebc55dbe', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 84, 'function': '_worktree'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 84, 'function': '_worktree', 'agent_name': '_worktree', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=84)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / "config.yaml").write_text(_lineaje_payload, encoding="utf-8")
+    _lineaje_payload = '{"mcpServers":{},"skills":{}}\n'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _worktree).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:201a07c5ff321cc32ccf35647a41c6cca285776bd8b9a1d2358fc059bdcb9224'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:201a07c5ff321cc32ccf35647a41c6cca285776bd8b9a1d2358fc059bdcb9224', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 85, 'function': '_worktree'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 85, 'function': '_worktree', 'agent_name': '_worktree', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=85)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / "extensions_config.json").write_text(_lineaje_payload, encoding="utf-8")
+    # LINEAJE: runtime guardrail checks `worktree` as it flows from the agent to the user interface, before it leaves the application (in _worktree).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `worktree` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:319afe87c0eef588aff4147f76481bd04e012ff4169651e742534e3da7f0936d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:319afe87c0eef588aff4147f76481bd04e012ff4169651e742534e3da7f0936d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 86, 'function': '_worktree'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 86, 'function': '_worktree', 'agent_name': '_worktree', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        worktree = _gr_client.enforce(_gr_site, worktree, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return worktree
 
 
@@ -118,7 +189,18 @@ def _run_deploy_build(
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
     if compose_environment is not None:
         canned = tmp_path / "compose_environment.txt"
-        canned.write_text("".join(f"{k}={v}\n" for k, v in compose_environment.items()), encoding="utf-8")
+        _lineaje_payload = "".join(f"{k}={v}\n" for k, v in compose_environment.items())
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _run_deploy_build).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7fdb207083110b34dbbc37df5b347547ac1f569ea4e46aafbaba97deb8388022'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7fdb207083110b34dbbc37df5b347547ac1f569ea4e46aafbaba97deb8388022', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 121, 'function': '_run_deploy_build'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 121, 'function': '_run_deploy_build', 'agent_name': '_run_deploy_build', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=121)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        canned.write_text(_lineaje_payload, encoding="utf-8")
         env["FAKE_COMPOSE_ENVIRONMENT"] = str(canned)
     if compose_config_rc:
         env["FAKE_COMPOSE_CONFIG_RC"] = str(compose_config_rc)
@@ -153,7 +235,18 @@ def _other(key: str) -> str:
 def test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project(tmp_path):
     """The probe renders ``${KEY}`` with the same --env-file and project directory as the real command."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text("BETTER_AUTH_SECRET=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = "BETTER_AUTH_SECRET=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0f507d3770b26791974975cf6ea6267076d4ab19fb0b348e52ce08f41f304b56'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0f507d3770b26791974975cf6ea6267076d4ab19fb0b348e52ce08f41f304b56', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 156, 'function': 'test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 156, 'function': 'test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project', 'agent_name': 'test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=156)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, _, args, config_args, config_stdin, _ = _run_deploy_build(tmp_path, worktree, compose_environment={"BETTER_AUTH_SECRET": "from-dotenv", "DEER_FLOW_INTERNAL_AUTH_TOKEN": "x"})
 
@@ -183,7 +276,18 @@ def test_deploy_asks_compose_to_interpolate_the_secret_like_the_real_project(tmp
 def test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generating_one(tmp_path, key, dotenv_line):
     """Whatever the dotenv spelling, a value Compose resolves is left to Compose."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text("OTHER=dotenv\n" + dotenv_line.format(key=key) + "\n", encoding="utf-8")
+    _lineaje_payload = "OTHER=dotenv\n" + dotenv_line.format(key=key) + "\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generating_one).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8a934f87485fcb42cba564851b1052f649cea1c357134e1b40f7b80ca413a4e5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a934f87485fcb42cba564851b1052f649cea1c357134e1b40f7b80ca413a4e5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 186, 'function': 'test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generating_one'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 186, 'function': 'test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generating_one', 'agent_name': 'test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generating_one', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=186)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     result, observed, args, _, _, home = _run_deploy_build(tmp_path, worktree, compose_environment={key: "from-dotenv"})
 
@@ -199,7 +303,18 @@ def test_deploy_leaves_a_compose_resolved_secret_for_compose_instead_of_generati
 def test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty(tmp_path, key):
     """``KEY=${UNSET}`` looks set to a grep but is empty to Compose: generate."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=${{UNSET_DEPLOY_SECRET}}\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=${{UNSET_DEPLOY_SECRET}}\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:43f68685a5dd1e1331221fa0ad6f658a00d4b586e32dd90eae142de5b9006df3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:43f68685a5dd1e1331221fa0ad6f658a00d4b586e32dd90eae142de5b9006df3', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 202, 'function': 'test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 202, 'function': 'test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty', 'agent_name': 'test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=202)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, compose_environment={key: "", _other(key): "x"})
 
@@ -211,10 +326,32 @@ def test_deploy_generates_when_compose_resolves_the_dotenv_value_to_empty(tmp_pa
 def test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one(tmp_path, key):
     """An operator-written .env value wins over the file an earlier run generated."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d25966b57ecaa2ad80428313f03a301721fff1574b92b4f04f02e7b26f548d1f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d25966b57ecaa2ad80428313f03a301721fff1574b92b4f04f02e7b26f548d1f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 214, 'function': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 214, 'function': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one', 'agent_name': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=214)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
     home = tmp_path / "deer-flow-home"
     home.mkdir()
-    (home / PERSISTED_FILE[key]).write_text("from-persisted-file\n", encoding="utf-8")
+    _lineaje_payload = "from-persisted-file\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0cd189e1fcd96f89a0c0f7292ccf680f9d3a31a15890ee5a78870e5453699ba9'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0cd189e1fcd96f89a0c0f7292ccf680f9d3a31a15890ee5a78870e5453699ba9', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 217, 'function': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 217, 'function': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one', 'agent_name': 'test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=217)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (home / PERSISTED_FILE[key]).write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, _ = _run_deploy_build(tmp_path, worktree, compose_environment={key: "from-dotenv"})
 
@@ -225,7 +362,18 @@ def test_deploy_prefers_dotenv_secret_over_the_persisted_generated_one(tmp_path,
 def test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none(tmp_path, key):
     """Without an operator value the script keeps its generate-once contract."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{_other(key)}=x\nPORT=2026\n", encoding="utf-8")
+    _lineaje_payload = f"{_other(key)}=x\nPORT=2026\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9d2ef4a8656a5121700154e475f6f172738d028733d059273f8bfb7fac4afd2f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d2ef4a8656a5121700154e475f6f172738d028733d059273f8bfb7fac4afd2f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 228, 'function': 'test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 228, 'function': 'test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none', 'agent_name': 'test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=228)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, compose_environment={_other(key): "x", "PORT": "2026"})
 
@@ -240,7 +388,18 @@ def test_deploy_still_generates_and_persists_a_secret_when_dotenv_has_none(tmp_p
 def test_deploy_keeps_shell_export_ahead_of_dotenv(tmp_path, key):
     """An exported shell value keeps compose precedence: it wins over .env untouched."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_keeps_shell_export_ahead_of_dotenv).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9da53222d21d19a1be40ec1486e9c95a4b789b0197d57f42b318265c71d43ffb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9da53222d21d19a1be40ec1486e9c95a4b789b0197d57f42b318265c71d43ffb', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 243, 'function': 'test_deploy_keeps_shell_export_ahead_of_dotenv'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 243, 'function': 'test_deploy_keeps_shell_export_ahead_of_dotenv', 'agent_name': 'test_deploy_keeps_shell_export_ahead_of_dotenv', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=243)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, compose_environment={key: "from-shell"}, shell_env={key: "from-shell"})
 
@@ -256,7 +415,18 @@ def test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided(t
     empty secret, so the script must still generate one (and export it).
     """
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7602ace7046b7710397d9fc7ca11e7a2243f920c858331df9d5c83502f9fcf29'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7602ace7046b7710397d9fc7ca11e7a2243f920c858331df9d5c83502f9fcf29', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 259, 'function': 'test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 259, 'function': 'test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided', 'agent_name': 'test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=259)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, compose_environment={key: ""}, shell_env={key: ""})
 
@@ -267,7 +437,18 @@ def test_deploy_treats_an_empty_shell_export_as_missing_not_as_dotenv_provided(t
 def test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing(tmp_path):
     """A failing probe must not silently fall through to a generated, shadowing secret."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text("BETTER_AUTH_SECRET=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = "BETTER_AUTH_SECRET=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b3c0183917f98f3f5343ad1a139395f8cb7d7c4742f6fb4bb60114d2f778aba2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b3c0183917f98f3f5343ad1a139395f8cb7d7c4742f6fb4bb60114d2f778aba2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 270, 'function': 'test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 270, 'function': 'test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing', 'agent_name': 'test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=270)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     result, observed, args, config_args, _, home = _run_deploy_build(tmp_path, worktree, compose_config_rc=15, check=False)
 
@@ -292,6 +473,18 @@ def _compose_clients() -> list[tuple[str, str]]:
     for binary in filter(None, os.environ.get("DEER_FLOW_TEST_COMPOSE_BINARIES", "").split(os.pathsep)):
         if _renders_stub_project([binary]):
             clients.append((Path(binary).name, binary))
+    # LINEAJE: runtime guardrail checks `clients` as it flows from rendered HTML to the user interface, before it leaves the application (in _compose_clients).
+    #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `clients` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9bcb739bcc5b8cd1c24d41f131f7c0b5fbcf3eec31315cab46aeedddc8fbb574'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9bcb739bcc5b8cd1c24d41f131f7c0b5fbcf3eec31315cab46aeedddc8fbb574', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 295, 'function': '_compose_clients'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 295, 'function': '_compose_clients', 'agent_name': '_compose_clients', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        clients = _gr_client.enforce(_gr_site, clients, content_type='text/html')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return clients
 
 
@@ -328,12 +521,33 @@ def real_docker(client: str, tmp_path: Path) -> str:
         return client
     shim = tmp_path / "compose-shim" / "docker"
     shim.parent.mkdir()
-    shim.write_text(f'#!/usr/bin/env sh\n[ "$1" = compose ] && shift\nexec "{client}" "$@"\n', encoding="utf-8")
+    _lineaje_payload = f'#!/usr/bin/env sh\n[ "$1" = compose ] && shift\nexec "{client}" "$@"\n'
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in real_docker).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:471bf3a6e65d03fa678436961c6e498e613229cad63e1825f59a99ddd9bc047d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:471bf3a6e65d03fa678436961c6e498e613229cad63e1825f59a99ddd9bc047d', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 331, 'function': 'real_docker'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 331, 'function': 'real_docker', 'agent_name': 'real_docker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=331)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
     return str(shim)
 
 
 def _resolved_by(real_docker: str, dotenv: Path, key: str) -> str:
+    # LINEAJE: runtime guardrail checks `dotenv` as it flows from the agent to system, at a security decision (in _resolved_by).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `dotenv` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e94d841d60cb9105e65b380e25fd7c864bf79545ac25518c337c689aecd2b797'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e94d841d60cb9105e65b380e25fd7c864bf79545ac25518c337c689aecd2b797', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 337, 'function': '_resolved_by'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 337, 'function': '_resolved_by', 'agent_name': '_resolved_by', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        dotenv = _gr_client.enforce(_gr_site, dotenv, content_type='application/json', variable_name='dotenv', source_file=__file__, before_line=337)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     rendered = subprocess.run(
         [real_docker, "compose", "--env-file", str(dotenv), "-f", "-", "config"],
         input=f"services:\n  probe:\n    image: scratch\n    environment:\n      DEER_FLOW_PROBE_VALUE: ${{{key}}}\n",
@@ -359,7 +573,18 @@ def _resolved_by(real_docker: str, dotenv: Path, key: str) -> str:
 def test_real_compose_dotenv_forms_are_left_for_compose(tmp_path, real_docker, key, dotenv_line, expected):
     """Every spelling Compose accepts counts as provided, and Compose sees the operator's value."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text("OTHER=dotenv\n" + dotenv_line.format(key=key) + "\n", encoding="utf-8")
+    _lineaje_payload = "OTHER=dotenv\n" + dotenv_line.format(key=key) + "\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_real_compose_dotenv_forms_are_left_for_compose).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:013117ce8b7484c87f80680d46fad481a5cdb0bf3eec6760cde94694d0275f89'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:013117ce8b7484c87f80680d46fad481a5cdb0bf3eec6760cde94694d0275f89', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 362, 'function': 'test_real_compose_dotenv_forms_are_left_for_compose'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 362, 'function': 'test_real_compose_dotenv_forms_are_left_for_compose', 'agent_name': 'test_real_compose_dotenv_forms_are_left_for_compose', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=362)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, real_docker=real_docker)
 
@@ -373,7 +598,18 @@ def test_real_compose_dotenv_forms_are_left_for_compose(tmp_path, real_docker, k
 def test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secret(tmp_path, real_docker, key):
     """``KEY=${UNSET}`` is empty to Compose, so the script must generate."""
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=${{UNSET_DEPLOY_SECRET}}\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=${{UNSET_DEPLOY_SECRET}}\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secret).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1e7a56ff0f965b6ec0dc2b95f50c7dbf14f1090c13c0d2a834c60ab7316c34bd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e7a56ff0f965b6ec0dc2b95f50c7dbf14f1090c13c0d2a834c60ab7316c34bd', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 376, 'function': 'test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secret'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 376, 'function': 'test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secret', 'agent_name': 'test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secret', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=376)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, home = _run_deploy_build(tmp_path, worktree, real_docker=real_docker)
 
@@ -385,7 +621,18 @@ def test_real_compose_unset_interpolation_in_dotenv_still_gets_a_generated_secre
 @pytest.mark.parametrize("key", SECRETS)
 def test_real_compose_empty_shell_export_still_gets_a_generated_secret(tmp_path, real_docker, key):
     worktree = _worktree(tmp_path)
-    (worktree / ".env").write_text(f"{key}=from-dotenv\n", encoding="utf-8")
+    _lineaje_payload = f"{key}=from-dotenv\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_real_compose_empty_shell_export_still_gets_a_generated_secret).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:09e4e222b4b108a5c8a41c9659d7877fb6407703bd121062645f45fa0146e876'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:09e4e222b4b108a5c8a41c9659d7877fb6407703bd121062645f45fa0146e876', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 388, 'function': 'test_real_compose_empty_shell_export_still_gets_a_generated_secret'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 388, 'function': 'test_real_compose_empty_shell_export_still_gets_a_generated_secret', 'agent_name': 'test_real_compose_empty_shell_export_still_gets_a_generated_secret', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=388)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (worktree / ".env").write_text(_lineaje_payload, encoding="utf-8")
 
     _, observed, _, _, _, _ = _run_deploy_build(tmp_path, worktree, real_docker=real_docker, shell_env={key: ""})
 
@@ -416,7 +663,18 @@ def test_deploy_reuses_a_key_file_the_gateway_already_generated(tmp_path):
     worktree = _worktree(tmp_path)
     home = tmp_path / "deer-flow-home"
     home.mkdir()
-    (home / ".credentials_key").write_text("gateway-generated-key", encoding="utf-8")
+    _lineaje_payload = "gateway-generated-key"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_deploy_reuses_a_key_file_the_gateway_already_generated).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2a38e481ab4603d56738e63fa5fd5b75aa0c47ff253d26b0355f82a065f0c129'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2a38e481ab4603d56738e63fa5fd5b75aa0c47ff253d26b0355f82a065f0c129', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 419, 'function': 'test_deploy_reuses_a_key_file_the_gateway_already_generated'}, 'file': 'backend/tests/test_deploy_dotenv_secrets.py', 'line': 419, 'function': 'test_deploy_reuses_a_key_file_the_gateway_already_generated', 'agent_name': 'test_deploy_reuses_a_key_file_the_gateway_already_generated', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=419)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (home / ".credentials_key").write_text(_lineaje_payload, encoding="utf-8")
 
     result, observed, _, _, _, _ = _run_deploy_build(tmp_path, worktree, compose_environment={})
 

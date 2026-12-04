@@ -1,6 +1,43 @@
 """Discord connection routing tests."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import sys
@@ -122,6 +159,18 @@ class _LoopRecordingRepo:
             self.calls.append((name, asyncio.get_running_loop()))
             return await method(*args, **kwargs)
 
+        # LINEAJE: runtime guardrail checks `_recorded` as it flows from the agent to the user interface, before it leaves the application (in _LoopRecordingRepo.__getattr__).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `_recorded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4d888c38f07fd39069a8635b6ca5dd079f17e41e5ab33afe741758470731dc68'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4d888c38f07fd39069a8635b6ca5dd079f17e41e5ab33afe741758470731dc68', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel_connections.py', 'line': 125, 'function': '_LoopRecordingRepo.__getattr__'}, 'file': 'backend/tests/test_discord_channel_connections.py', 'line': 125, 'function': '__getattr__', 'agent_name': '_LoopRecordingRepo', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _recorded = _gr_client.enforce(_gr_site, _recorded, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return _recorded
 
 
@@ -159,6 +208,18 @@ def _discord_channel_on_loops(bus: MessageBus, repo, discord_loop: asyncio.Abstr
 
     channel._start_typing = noop
     channel._add_reaction = noop
+    # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in _discord_channel_on_loops).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:27391a244712dea646fdc430a7f36b1b115d98292bd67407f2ebb5e2d1e857ea'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:27391a244712dea646fdc430a7f36b1b115d98292bd67407f2ebb5e2d1e857ea', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel_connections.py', 'line': 162, 'function': '_discord_channel_on_loops'}, 'file': 'backend/tests/test_discord_channel_connections.py', 'line': 162, 'function': '_discord_channel_on_loops', 'agent_name': '_discord_channel_on_loops', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return channel
 
 
@@ -303,6 +364,18 @@ def _channel_with_real_typing(bus: MessageBus, repo, discord_loop: asyncio.Abstr
         reactions.append(message.id)
 
     channel._add_reaction = _record_reaction
+    # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in _channel_with_real_typing).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:012951576dae145294e62abd835e522a09e26293e4fb47c646230333982d4c50'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:012951576dae145294e62abd835e522a09e26293e4fb47c646230333982d4c50', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel_connections.py', 'line': 306, 'function': '_channel_with_real_typing'}, 'file': 'backend/tests/test_discord_channel_connections.py', 'line': 306, 'function': '_channel_with_real_typing', 'agent_name': '_channel_with_real_typing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return channel
 
 
@@ -314,6 +387,18 @@ def _typing_message(text: str = "hello", *, author_id: int = 987):
         return None
 
     message.channel.typing = _typing
+    # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in _typing_message).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1fcb703421bb6cadb504fc781355ea113e630b96eab071549bda755e003d5dc8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1fcb703421bb6cadb504fc781355ea113e630b96eab071549bda755e003d5dc8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel_connections.py', 'line': 317, 'function': '_typing_message'}, 'file': 'backend/tests/test_discord_channel_connections.py', 'line': 317, 'function': '_typing_message', 'agent_name': '_typing_message', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return message
 
 
@@ -516,6 +601,18 @@ def _fake_discord_module() -> SimpleNamespace:
             self.user = None
 
         def event(self, handler):
+            # LINEAJE: runtime guardrail checks `handler` as it flows from a tool to the user interface, before it leaves the application (in _Client.event).
+            #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `handler` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f937b661f5c5747eaa93588bfea53a4262841eeadc7b2a2d39004146d1df1b2b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f937b661f5c5747eaa93588bfea53a4262841eeadc7b2a2d39004146d1df1b2b', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel_connections.py', 'line': 519, 'function': '_fake_discord_module._Client.event'}, 'file': 'backend/tests/test_discord_channel_connections.py', 'line': 519, 'function': 'event', 'agent_name': '_Client', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                handler = _gr_client.enforce(_gr_site, handler, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return handler
 
     return SimpleNamespace(

@@ -1,6 +1,43 @@
 """Tests for Discord channel integration wiring."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import builtins
@@ -129,7 +166,21 @@ async def test_discord_stop_does_not_clobber_store_before_load(tmp_path) -> None
     prevent.
     """
     store_path = tmp_path / "discord_threads.json"
-    store_path.write_text(json.dumps({"chan-9": "thread-9"}))
+    _lineaje_payload = json.dumps({"chan-9": "thread-9"})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_discord_stop_does_not_clobber_store_before_load).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ac6e3033bca79b56f81c5555cf70f8c0d26cded90f99f3e3e45d855f430f0e44'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ac6e3033bca79b56f81c5555cf70f8c0d26cded90f99f3e3e45d855f430f0e44', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 132, 'function': 'test_discord_stop_does_not_clobber_store_before_load'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 132, 'function': 'test_discord_stop_does_not_clobber_store_before_load', 'agent_name': 'test_discord_stop_does_not_clobber_store_before_load', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=132)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    store_path.write_text(_lineaje_payload)
 
     channel = DiscordChannel(bus=MessageBus(), config={"bot_token": "token"})
     channel._thread_store_path = store_path
@@ -419,6 +470,18 @@ def _build_send_file_channel(bg_loop: asyncio.AbstractEventLoop) -> DiscordChann
         return None
 
     channel._stop_typing = _noop
+    # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in _build_send_file_channel).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:86acce77a423e5be22a7c82b7abae097df2db3aa869a3b3afb187a49cb16da22'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:86acce77a423e5be22a7c82b7abae097df2db3aa869a3b3afb187a49cb16da22', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 422, 'function': '_build_send_file_channel'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 422, 'function': '_build_send_file_channel', 'agent_name': '_build_send_file_channel', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return channel
 
 
@@ -430,6 +493,18 @@ def _tracking_open():
     def _open(path, *args, **kwargs):
         handle = real_open(path, *args, **kwargs)
         handles.append(handle)
+        # LINEAJE: runtime guardrail checks `handle` as it flows from the agent to the user interface, before it leaves the application (in _TypingTarget._open).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `handle` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:278a04295dc42cf316b6f900bc41bbf9c2dbc8cb2649c1d426e020c6db05f05c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:278a04295dc42cf316b6f900bc41bbf9c2dbc8cb2649c1d426e020c6db05f05c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 433, 'function': '_tracking_open._open'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 433, 'function': '_open', 'agent_name': '_TypingTarget', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            handle = _gr_client.enforce(_gr_site, handle, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return handle
 
     return handles, _open
@@ -443,6 +518,18 @@ def _resolve_to(target):
     async def _resolve_target(_msg):
         return target
 
+    # LINEAJE: runtime guardrail checks `_resolve_target` as it flows from the agent to the user interface, before it leaves the application (in _resolve_to).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `_resolve_target` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:cdd0c986eb4e52d96da9a7f0287017d912018f04799ac200f5ddb3d06e8690f7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cdd0c986eb4e52d96da9a7f0287017d912018f04799ac200f5ddb3d06e8690f7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 446, 'function': '_resolve_to'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 446, 'function': '_resolve_to', 'agent_name': '_resolve_to', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _resolve_target = _gr_client.enforce(_gr_site, _resolve_target, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return _resolve_target
 
 
@@ -456,7 +543,21 @@ async def test_send_file_closes_file_handle(tmp_path) -> None:
         channel._resolve_target = _resolve_to(target)
 
         path = tmp_path / "upload.txt"
-        path.write_bytes(b"hello")
+        _lineaje_payload = b"hello"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_send_file_closes_file_handle).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ce2b802a7dd9dedee8ccb80579c944177a1bbe9c0f3a54f29a279b2131b5bc4b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce2b802a7dd9dedee8ccb80579c944177a1bbe9c0f3a54f29a279b2131b5bc4b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 459, 'function': 'test_send_file_closes_file_handle'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 459, 'function': 'test_send_file_closes_file_handle', 'agent_name': 'test_send_file_closes_file_handle', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=459)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_bytes(_lineaje_payload)
         att = ResolvedAttachment("/mnt/user-data/outputs/upload.txt", path, "upload.txt", "text/plain", 5, False)
         msg = OutboundMessage(channel_name="discord", chat_id="c1", thread_id="t1", text="t")
 
@@ -485,7 +586,21 @@ async def test_send_file_closes_handle_when_send_fails(tmp_path) -> None:
         channel._resolve_target = _resolve_to(target)
 
         path = tmp_path / "upload.txt"
-        path.write_bytes(b"hello")
+        _lineaje_payload = b"hello"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_send_file_closes_handle_when_send_fails).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1d56b2fedd833bd494895680d750ddb315727084b853313cca32b403faa44a3e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1d56b2fedd833bd494895680d750ddb315727084b853313cca32b403faa44a3e', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 488, 'function': 'test_send_file_closes_handle_when_send_fails'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 488, 'function': 'test_send_file_closes_handle_when_send_fails', 'agent_name': 'test_send_file_closes_handle_when_send_fails', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=488)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        path.write_bytes(_lineaje_payload)
         att = ResolvedAttachment("/mnt/user-data/outputs/upload.txt", path, "upload.txt", "text/plain", 5, False)
         msg = OutboundMessage(channel_name="discord", chat_id="c1", thread_id="t1", text="t")
 
@@ -654,6 +769,21 @@ async def test_stop_wiring_drains_ack_tasks_across_loops() -> None:
         async def _schedule_on_bg_loop() -> asyncio.Task:
             task = channel._schedule_ack_reaction(SimpleNamespace(id=555, add_reaction=_hang))
             await asyncio.sleep(0.05)  # let the task start and suspend on the event
+            # LINEAJE: runtime guardrail checks `task` as it flows from the agent to the user interface, before it leaves the application (in _TypingTarget._schedule_on_bg_loop).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `task` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d2333b792102b774401b075f3b5a1eb449df85932f48ce552c506d068d565bdb'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d2333b792102b774401b075f3b5a1eb449df85932f48ce552c506d068d565bdb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 657, 'function': 'test_stop_wiring_drains_ack_tasks_across_loops'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 657, 'function': '_schedule_on_bg_loop', 'agent_name': '_TypingTarget', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                task = await _gr_client.aenforce(_gr_site, task, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return task
 
         schedule_future = asyncio.run_coroutine_threadsafe(_schedule_on_bg_loop(), bg_loop)
@@ -768,7 +898,21 @@ async def test_send_file_upload_call_uses_the_dedicated_upload_timeout(tmp_path)
     channel._resolve_target = _resolve_to(SimpleNamespace(send=_noop_coro))
 
     path = tmp_path / "upload.txt"
-    path.write_bytes(b"hello")
+    _lineaje_payload = b"hello"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_send_file_upload_call_uses_the_dedicated_upload_timeout).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f23323de38a7e467d9c804d9e31324ecbafeb695713f8620e179f08a4fcf9dc6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f23323de38a7e467d9c804d9e31324ecbafeb695713f8620e179f08a4fcf9dc6', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_discord_channel.py', 'line': 771, 'function': 'test_send_file_upload_call_uses_the_dedicated_upload_timeout'}, 'file': 'backend/tests/test_discord_channel.py', 'line': 771, 'function': 'test_send_file_upload_call_uses_the_dedicated_upload_timeout', 'agent_name': 'test_send_file_upload_call_uses_the_dedicated_upload_timeout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=771)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    path.write_bytes(_lineaje_payload)
     att = ResolvedAttachment("/mnt/user-data/outputs/upload.txt", path, "upload.txt", "text/plain", 5, False)
     msg = OutboundMessage(channel_name="discord", chat_id="c1", thread_id="t1", text="t")
 

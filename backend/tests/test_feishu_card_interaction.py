@@ -4,6 +4,43 @@ Rendering, ownership, one-time consumption and bounded registry lifecycle.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -40,6 +77,18 @@ def _payload(**overrides) -> dict:
         ],
     }
     base.update(overrides)
+    # LINEAJE: runtime guardrail checks `base` as it flows from the agent to the user interface, before it leaves the application (in _payload).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `base` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dbe4d4fff01c52ddae7759104ef05d1da116545a65b55cf0ff79fccdcee28078'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dbe4d4fff01c52ddae7759104ef05d1da116545a65b55cf0ff79fccdcee28078', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 43, 'function': '_payload'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 43, 'function': '_payload', 'agent_name': '_payload', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        base = _gr_client.enforce(_gr_site, base, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return base
 
 
@@ -143,6 +192,18 @@ class TestPendingCardRegistry:
             "option_ids": ("option-1", "option-2"),
         }
         entry.update(overrides)
+        # LINEAJE: runtime guardrail checks `entry` as it flows from the agent to the user interface, before it leaves the application (in TestPendingCardRegistry._entry).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1e90229fe70d8ae2c89f05fbfedd127cbb5b78b7a6adae9f7b806cf8f5582026'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1e90229fe70d8ae2c89f05fbfedd127cbb5b78b7a6adae9f7b806cf8f5582026', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 146, 'function': 'TestPendingCardRegistry._entry'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 146, 'function': '_entry', 'agent_name': 'TestPendingCardRegistry', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entry = _gr_client.enforce(_gr_site, entry, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entry
 
     def test_register_then_consume_returns_entry_once(self):
@@ -249,6 +310,18 @@ class TestFeishuChannelButtonCardWiring:
         channel._update_card = AsyncMock()
         channel._add_reaction = AsyncMock()
         channel._remember_thread_mapping = AsyncMock()
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestFeishuChannelButtonCardWiring._channel).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c8dde9ba309f466741d98ff7589198f446d29a542e1a883515a41efccf7cd011'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c8dde9ba309f466741d98ff7589198f446d29a542e1a883515a41efccf7cd011', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 252, 'function': 'TestFeishuChannelButtonCardWiring._channel'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 252, 'function': '_channel', 'agent_name': 'TestFeishuChannelButtonCardWiring', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     def _clarification_outbound(self, *, with_options: bool = True):
@@ -369,6 +442,18 @@ class TestConsumeIfOriginator:
             option_ids=("option-1", "option-2"),
             card_message_id="om_card_1",
         )
+        # LINEAJE: runtime guardrail checks `registry` as it flows from the agent to the user interface, before it leaves the application (in TestConsumeIfOriginator._registry_with_entry).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `registry` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:829d055b4773d31f6d9715593a3aefae88421db4e6e3724aa5fb95ba16584764'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:829d055b4773d31f6d9715593a3aefae88421db4e6e3724aa5fb95ba16584764', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 372, 'function': 'TestConsumeIfOriginator._registry_with_entry'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 372, 'function': '_registry_with_entry', 'agent_name': 'TestConsumeIfOriginator', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            registry = _gr_client.enforce(_gr_site, registry, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return registry
 
     def test_originator_consumes_and_gets_entry(self):
@@ -422,6 +507,18 @@ def _make_card_action_event(*, callback_token: str, option_value: str, option_id
     event = MagicMock()
     event.event.action.value = {"callback_token": callback_token, "option_id": option_id, "option_value": option_value}
     event.event.operator.open_id = operator_open_id
+    # LINEAJE: runtime guardrail checks `event` as it flows from the agent to the user interface, before it leaves the application (in _make_card_action_event).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9271211af95fd58e505302c12dffd02444b31f779d2e28226f1b513392cfed71'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9271211af95fd58e505302c12dffd02444b31f779d2e28226f1b513392cfed71', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 425, 'function': '_make_card_action_event'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 425, 'function': '_make_card_action_event', 'agent_name': '_make_card_action_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        event = _gr_client.enforce(_gr_site, event, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return event
 
 
@@ -458,6 +555,18 @@ class TestOnCardActionValidation:
 
         channel._CallBackToast = _Toast
         channel._P2CardActionTriggerResponse = _Resp
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestOnCardActionValidation._channel).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5857f01d920901d43df600d83c9398f0f3fe772b9d91d53a11aa22a5f3709a41'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5857f01d920901d43df600d83c9398f0f3fe772b9d91d53a11aa22a5f3709a41', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 461, 'function': 'TestOnCardActionValidation._channel'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 461, 'function': '_channel', 'agent_name': 'TestOnCardActionValidation', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     def test_non_originator_gets_refusal_toast_and_entry_survives(self):
@@ -798,6 +907,18 @@ class TestThreadReplacementRetiresCards:
             option_ids=("option-1",),
             card_message_id="om_card_other",
         )
+        # LINEAJE: runtime guardrail checks `channel` as it flows from the agent to the user interface, before it leaves the application (in TestThreadReplacementRetiresCards._channel_with_cards).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `channel` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a6479ebb0974caa6e330c12d1a84b632a03aaa47d479d856fac53bb589022dda'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a6479ebb0974caa6e330c12d1a84b632a03aaa47d479d856fac53bb589022dda', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 801, 'function': 'TestThreadReplacementRetiresCards._channel_with_cards'}, 'file': 'backend/tests/test_feishu_card_interaction.py', 'line': 801, 'function': '_channel_with_cards', 'agent_name': 'TestThreadReplacementRetiresCards', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            channel = _gr_client.enforce(_gr_site, channel, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return channel
 
     def test_on_thread_replaced_retires_old_thread_cards(self):

@@ -2,6 +2,43 @@
 
 Uses temp SQLite DB for ORM tests.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import pytest
 from _repository_race_helpers import miss_select_factory
@@ -121,6 +158,19 @@ class TestFeedbackRepository:
         repo = await _make_feedback_repo(tmp_path)
         created = await repo.create(run_id="r1", thread_id="t1", rating=1)
         fetched = await repo.get(created["feedback_id"])
+        # LINEAJE: runtime guardrail checks `fetched` as it flows from an external API to the agent, after the tool returns (in TestFeedbackRepository.test_get).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `fetched` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:77d92fe33c18e0af03f9e791bf7ab9cad6978c44436210786833a8b9dcbbcd18'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:77d92fe33c18e0af03f9e791bf7ab9cad6978c44436210786833a8b9dcbbcd18', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_feedback.py', 'line': 123, 'function': 'TestFeedbackRepository.test_get'}, 'file': 'backend/tests/test_feedback.py', 'line': 123, 'function': 'test_get', 'agent_name': 'TestFeedbackRepository', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            fetched = await _gr_client.aenforce(_gr_site, fetched, content_type='application/json', variable_name='fetched', source_file=__file__, before_line=123)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert fetched is not None
         assert fetched["feedback_id"] == created["feedback_id"]
         assert fetched["rating"] == 1
@@ -159,6 +209,19 @@ class TestFeedbackRepository:
         repo = await _make_feedback_repo(tmp_path)
         created = await repo.create(run_id="r1", thread_id="t1", rating=1)
         deleted = await repo.delete(created["feedback_id"])
+        # LINEAJE: runtime guardrail checks `deleted` as it flows from an external API to the agent, after the tool returns (in TestFeedbackRepository.test_delete).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `deleted` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b5beb3a308dc5ed2e8aa2a15677c2e66d2b86743a80b4fe4f8db00a67aea7f59'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b5beb3a308dc5ed2e8aa2a15677c2e66d2b86743a80b4fe4f8db00a67aea7f59', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_feedback.py', 'line': 161, 'function': 'TestFeedbackRepository.test_delete'}, 'file': 'backend/tests/test_feedback.py', 'line': 161, 'function': 'test_delete', 'agent_name': 'TestFeedbackRepository', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            deleted = await _gr_client.aenforce(_gr_site, deleted, content_type='application/json', variable_name='deleted', source_file=__file__, before_line=161)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert deleted is True
         assert await repo.get(created["feedback_id"]) is None
         await _cleanup()
@@ -167,6 +230,19 @@ class TestFeedbackRepository:
     async def test_delete_nonexistent(self, tmp_path):
         repo = await _make_feedback_repo(tmp_path)
         deleted = await repo.delete("nonexistent")
+        # LINEAJE: runtime guardrail checks `deleted` as it flows from an external API to the agent, after the tool returns (in TestFeedbackRepository.test_delete_nonexistent).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `deleted` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e8375e23fc95ec3225cc610aa49f8b25b35cf24cb220d8247df6ba163ac83a44'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e8375e23fc95ec3225cc610aa49f8b25b35cf24cb220d8247df6ba163ac83a44', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_feedback.py', 'line': 169, 'function': 'TestFeedbackRepository.test_delete_nonexistent'}, 'file': 'backend/tests/test_feedback.py', 'line': 169, 'function': 'test_delete_nonexistent', 'agent_name': 'TestFeedbackRepository', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            deleted = await _gr_client.aenforce(_gr_site, deleted, content_type='application/json', variable_name='deleted', source_file=__file__, before_line=169)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         assert deleted is False
         await _cleanup()
 

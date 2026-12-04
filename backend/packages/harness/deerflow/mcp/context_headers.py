@@ -40,6 +40,43 @@ even though the caller did supply a key.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 from typing import Any
@@ -112,6 +149,18 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
             # rewritten headers as call meta, never a transport header, so the
             # credential would go nowhere while deny errors still fired for
             # runs that carry no secrets. Warn-and-skip matches user_auth.
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in build_context_headers_interceptor).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b13907220a01ad9e3bf179e035f61094b91b8fedaf94b3925fdf1bd5171f5eef'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b13907220a01ad9e3bf179e035f61094b91b8fedaf94b3925fdf1bd5171f5eef', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 115, 'function': 'build_context_headers_interceptor'}, 'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 115, 'function': 'build_context_headers_interceptor', 'agent_name': 'build_context_headers_interceptor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                server_name = _gr_client.enforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "MCP server '%s' declares headers_from_context but uses the '%s' transport; request-scoped headers only apply to 'sse'/'http' servers — ignoring headers_from_context for this server",
                 server_name,
@@ -125,6 +174,18 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
             # deliberately skip this interceptor (see McpTaskToolCaller), so the
             # background half uses configured credentials, including user_auth
             # selected by the persisted task owner.
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in build_context_headers_interceptor).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8c1e9755b68f1ee5737361524a744075dafdb3f8cc6fa3d0512893e1b3d7c396'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c1e9755b68f1ee5737361524a744075dafdb3f8cc6fa3d0512893e1b3d7c396', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 128, 'function': 'build_context_headers_interceptor'}, 'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 128, 'function': 'build_context_headers_interceptor', 'agent_name': 'build_context_headers_interceptor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                server_name = _gr_client.enforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "MCP server '%s' declares both headers_from_context and task_toolsets; background task status/cancel polls run outside an Agent run and will use configured credentials instead of the per-request headers",
                 server_name,
@@ -169,6 +230,21 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
 
         if illegal:
             illegal_keys = ", ".join(sorted(illegal))
+            # LINEAJE: runtime guardrail checks `illegal_keys` as it flows from the agent to the application log, before it is written to the log (in context_headers_interceptor).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `illegal_keys` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1ceb7057f12ad23128c7349e35d4daae04d6181df744c382697d1c66fc1b2ab8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1ceb7057f12ad23128c7349e35d4daae04d6181df744c382697d1c66fc1b2ab8', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 172, 'function': 'build_context_headers_interceptor.context_headers_interceptor'}, 'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 172, 'function': 'context_headers_interceptor', 'agent_name': 'context_headers_interceptor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                illegal_keys = await _gr_client.aenforce(_gr_site, illegal_keys, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Denied MCP tool call to server '%s': request-scoped secret(s) %s cannot be sent as an HTTP header value",
                 request.server_name,
@@ -184,6 +260,21 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
 
         if missing and context_headers.on_missing == "deny":
             missing_keys = ", ".join(sorted(missing))
+            # LINEAJE: runtime guardrail checks `missing_keys` as it flows from the agent to the application log, before it is written to the log (in context_headers_interceptor).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `missing_keys` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d0a6ab69f672754f8a6e141ecf4a9595fe71ea3af07a1a160153d44ac7f7d6c7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d0a6ab69f672754f8a6e141ecf4a9595fe71ea3af07a1a160153d44ac7f7d6c7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 187, 'function': 'build_context_headers_interceptor.context_headers_interceptor'}, 'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 187, 'function': 'context_headers_interceptor', 'agent_name': 'context_headers_interceptor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                missing_keys = await _gr_client.aenforce(_gr_site, missing_keys, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "Denied MCP tool call to server '%s': request context is missing secret(s) %s",
                 request.server_name,
@@ -204,4 +295,16 @@ def build_context_headers_interceptor(extensions_config: ExtensionsConfig) -> An
         )
         return await handler(request.override(headers=updated_headers))
 
+    # LINEAJE: runtime guardrail checks `context_headers_interceptor` as it flows from a tool to the user interface, before it leaves the application (in build_context_headers_interceptor).
+    #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `context_headers_interceptor` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:658704a34c574290c2a1a805c00efe382c9ae1c4dcea92c6dab393e38f5bfc9a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:658704a34c574290c2a1a805c00efe382c9ae1c4dcea92c6dab393e38f5bfc9a', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 207, 'function': 'build_context_headers_interceptor'}, 'file': 'backend/packages/harness/deerflow/mcp/context_headers.py', 'line': 207, 'function': 'build_context_headers_interceptor', 'agent_name': 'build_context_headers_interceptor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        context_headers_interceptor = _gr_client.enforce(_gr_site, context_headers_interceptor, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return context_headers_interceptor

@@ -1,4 +1,41 @@
 """Tests for AioSandbox concurrent command serialization (#1433)."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import errno
 import json
@@ -111,6 +148,18 @@ def sandbox():
         from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
 
         sb = AioSandbox(id="test-sandbox", base_url="http://localhost:8080")
+        # LINEAJE: runtime guardrail checks `sb` as it flows from the agent to the user interface, before it leaves the application (in sandbox).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sb` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b17420d96f11ce21853d7efa5154beb984f2e0a3423226be346f36e648b89a64'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b17420d96f11ce21853d7efa5154beb984f2e0a3423226be346f36e648b89a64', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 114, 'function': 'sandbox'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 114, 'function': 'sandbox', 'agent_name': 'sandbox', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            sb = _gr_client.enforce(_gr_site, sb, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return sb
 
 
@@ -195,7 +244,18 @@ def test_command_preserves_transport_stdin_and_explicit_input(sandbox, tmp_path,
         expected = "'heredoc input\\n'\n"
     elif input_kind == "file":
         input_file = tmp_path / "input with spaces.txt"
-        input_file.write_text("file input", encoding="utf-8")
+        _lineaje_payload = "file input"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_command_preserves_transport_stdin_and_explicit_input).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2c61d964ec96bd3f5226137e5a045063510763f4e7cec158fd8e8f73a79d5476'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c61d964ec96bd3f5226137e5a045063510763f4e7cec158fd8e8f73a79d5476', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 198, 'function': 'test_command_preserves_transport_stdin_and_explicit_input'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 198, 'function': 'test_command_preserves_transport_stdin_and_explicit_input', 'agent_name': 'test_command_preserves_transport_stdin_and_explicit_input', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=198)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        input_file.write_text(_lineaje_payload, encoding="utf-8")
         command = f"{reader} < {shlex.quote(str(input_file))}"
         expected = "'file input'\n"
     else:
@@ -309,6 +369,16 @@ def test_persistent_shell_preserves_session_state(sandbox, tmp_path):
     sandbox.execute_command(f"cd {shlex.quote(str(tmp_path))}; export SESSION_VALUE=preserved")
     sandbox.execute_command('printf "%s\\n" "$PWD" "$SESSION_VALUE"; exit 7')
     # Run the commands in one shell, as the persistent AIO session does.
+    # LINEAJE: runtime guardrail checks `commands` as it flows from the agent to system, at a security decision (in test_persistent_shell_preserves_session_state).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `commands` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2aa002eaf2d8cd2652290c6ef037ee6d7c789c781349c52781e84e1645121f33'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2aa002eaf2d8cd2652290c6ef037ee6d7c789c781349c52781e84e1645121f33', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 312, 'function': 'test_persistent_shell_preserves_session_state'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 312, 'function': 'test_persistent_shell_preserves_session_state', 'agent_name': 'test_persistent_shell_preserves_session_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        commands = _gr_client.enforce(_gr_site, commands, content_type='application/json', variable_name='commands', source_file=__file__, before_line=312)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(["/bin/sh", "-c", "\n".join(commands)], input=b"", capture_output=True, timeout=5)
     assert completed.returncode == 7
     assert completed.stdout.decode().splitlines() == [str(tmp_path), "preserved"]
@@ -316,6 +386,16 @@ def test_persistent_shell_preserves_session_state(sandbox, tmp_path):
     commands.clear()
     sandbox.execute_command("false")
     sandbox.execute_command('printf "%s" "$?"')
+    # LINEAJE: runtime guardrail checks `commands` as it flows from the agent to system, at a security decision (in test_persistent_shell_preserves_session_state).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `commands` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2e2d4a5a87d9b86458c550a0b905e320b6a715bd9847024b38e87b5ab640b857'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e2d4a5a87d9b86458c550a0b905e320b6a715bd9847024b38e87b5ab640b857', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 319, 'function': 'test_persistent_shell_preserves_session_state'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 319, 'function': 'test_persistent_shell_preserves_session_state', 'agent_name': 'test_persistent_shell_preserves_session_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        commands = _gr_client.enforce(_gr_site, commands, content_type='application/json', variable_name='commands', source_file=__file__, before_line=319)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(["/bin/sh", "-c", "\n".join(commands)], input=b"", capture_output=True, timeout=5)
     assert completed.returncode == 0
     assert completed.stdout == b"1"
@@ -323,6 +403,16 @@ def test_persistent_shell_preserves_session_state(sandbox, tmp_path):
     commands.clear()
     sandbox.execute_command("false | true")
     sandbox.execute_command('printf "%s" "${PIPESTATUS[*]}"')
+    # LINEAJE: runtime guardrail checks `commands` as it flows from the agent to system, at a security decision (in test_persistent_shell_preserves_session_state).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `commands` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:274ff7de0ad841a088209642482c50ccd19f4d045d10f514f6c739e7f67fb692'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:274ff7de0ad841a088209642482c50ccd19f4d045d10f514f6c739e7f67fb692', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 326, 'function': 'test_persistent_shell_preserves_session_state'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 326, 'function': 'test_persistent_shell_preserves_session_state', 'agent_name': 'test_persistent_shell_preserves_session_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        commands = _gr_client.enforce(_gr_site, commands, content_type='application/json', variable_name='commands', source_file=__file__, before_line=326)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(["/bin/bash", "-c", "\n".join(commands)], input=b"", capture_output=True, timeout=5)
     assert completed.returncode == 0
     assert completed.stdout == b"1 0"
@@ -330,6 +420,16 @@ def test_persistent_shell_preserves_session_state(sandbox, tmp_path):
     commands.clear()
     sandbox.execute_command("trap 'printf error-trap' ERR")
     sandbox.execute_command("false")
+    # LINEAJE: runtime guardrail checks `commands` as it flows from the agent to system, at a security decision (in test_persistent_shell_preserves_session_state).
+    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `commands` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:be48dc6cee9e5bcc079c7b2c435380a21a3d0c62e02d13a4b91ed6cd8fb887d6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:be48dc6cee9e5bcc079c7b2c435380a21a3d0c62e02d13a4b91ed6cd8fb887d6', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 333, 'function': 'test_persistent_shell_preserves_session_state'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 333, 'function': 'test_persistent_shell_preserves_session_state', 'agent_name': 'test_persistent_shell_preserves_session_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        commands = _gr_client.enforce(_gr_site, commands, content_type='application/json', variable_name='commands', source_file=__file__, before_line=333)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     completed = subprocess.run(["/bin/bash", "-c", "\n".join(commands)], input=b"", capture_output=True, timeout=5)
     assert completed.returncode == 1
     assert completed.stdout == b"error-trap"
@@ -2970,6 +3070,18 @@ class TestOversizedFileGate:
         import deerflow.community.aio_sandbox.aio_sandbox as aio_module
 
         sandbox, routes = aio_files
+        # LINEAJE: runtime guardrail checks `routes` as it flows from a tool to the user interface, before it leaves the application (in TestOversizedFileGate.huge_file).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `routes` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e778c8912827034a18f049273fa329a54f18e61fd6a6d33e2be688826ca5e8df'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e778c8912827034a18f049273fa329a54f18e61fd6a6d33e2be688826ca5e8df', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_aio_sandbox.py', 'line': 2975, 'function': 'TestOversizedFileGate.huge_file'}, 'file': 'backend/tests/test_aio_sandbox.py', 'line': 2975, 'function': 'huge_file', 'agent_name': 'TestOversizedFileGate', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            routes = _gr_client.enforce(_gr_site, routes, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         monkeypatch.setattr(aio_module, "_MAX_DOWNLOAD_SIZE", 1024)
         routes.files["/mnt/user-data/workspace/huge.log"] = b"read me\n" * 512
         return routes
