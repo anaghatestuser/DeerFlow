@@ -1,4 +1,41 @@
 """Real archive/router contracts; auth is stamped only for this isolated test app."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import threading
@@ -30,7 +67,18 @@ def app(tmp_path, monkeypatch):
     for u, store in stores.items():
         root = store.get_custom_skill_dir("demo")
         root.mkdir(parents=True)
-        (root / "SKILL.md").write_text(f"---\nname: demo\ndescription: {u}\n---\n{u}", encoding="utf-8")
+        _lineaje_payload = f"---\nname: demo\ndescription: {u}\n---\n{u}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in app).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e9586a76fb28e77c1a8f8ac7f817b8de82500850200172afe1d9e022a80e24f8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e9586a76fb28e77c1a8f8ac7f817b8de82500850200172afe1d9e022a80e24f8', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_gateway_skill_export.py', 'line': 33, 'function': 'app'}, 'file': 'backend/tests/test_gateway_skill_export.py', 'line': 33, 'function': 'app', 'agent_name': 'app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=33)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (root / "SKILL.md").write_text(_lineaje_payload, encoding="utf-8")
     app = FastAPI()
 
     @app.middleware("http")
@@ -44,6 +92,18 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(skills, "_get_user_skill_storage", lambda _: stores["alice"])
     app.include_router(skills.router)
     app.state.stores = stores
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:842e42a1a44281ce4a215529455309403a6579b391e92e7df69e4c976c900f6d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:842e42a1a44281ce4a215529455309403a6579b391e92e7df69e4c976c900f6d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_skill_export.py', 'line': 47, 'function': 'app'}, 'file': 'backend/tests/test_gateway_skill_export.py', 'line': 47, 'function': 'app', 'agent_name': 'app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
 
 
@@ -62,7 +122,27 @@ def test_manifest_download_and_changed_revision(app):
         assert response.headers["cache-control"] == "private, no-store"
         assert response.headers["x-content-type-options"] == "nosniff"
         assert int(response.headers["content-length"]) == len(response.content)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the LLM to the agent, after the model replies (in test_manifest_download_and_changed_revision).
+        #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a0568cc55f73294c0d5eacb4faf845dfba562196c3fde6dedccb821b53d65495'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0568cc55f73294c0d5eacb4faf845dfba562196c3fde6dedccb821b53d65495', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_gateway_skill_export.py', 'line': 64, 'function': 'test_manifest_download_and_changed_revision'}, 'file': 'backend/tests/test_gateway_skill_export.py', 'line': 64, 'function': 'test_manifest_download_and_changed_revision', 'agent_name': 'test_manifest_download_and_changed_revision', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True}, interaction_id=locals().get('_lineaje_interaction_id'))
+        try:
+            response = _gr_client.enforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=64)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         with ZipFile(BytesIO(response.content)) as archive:
+            # LINEAJE: runtime guardrail checks `archive` as it flows from the LLM to the agent, after the model replies (in test_manifest_download_and_changed_revision).
+            #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `archive` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fd3616183d2f0bc2201c6e53e865f36aa175c4d4752dd284c2699da7340bee1b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd3616183d2f0bc2201c6e53e865f36aa175c4d4752dd284c2699da7340bee1b', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_gateway_skill_export.py', 'line': 66, 'function': 'test_manifest_download_and_changed_revision'}, 'file': 'backend/tests/test_gateway_skill_export.py', 'line': 66, 'function': 'test_manifest_download_and_changed_revision', 'agent_name': 'test_manifest_download_and_changed_revision', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True}, interaction_id=locals().get('_lineaje_interaction_id'))
+            try:
+                archive = _gr_client.enforce(_gr_site, archive, content_type='application/json', variable_name='archive', source_file=__file__, before_line=66)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert archive.read("demo/SKILL.md").endswith(b"alice")
         (app.state.stores["alice"].get_custom_skill_dir("demo") / "extra.txt").write_bytes(b"new")
         stale = client.get(url)

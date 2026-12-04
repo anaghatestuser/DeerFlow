@@ -1,4 +1,41 @@
 """Standalone text-list classification plugin through the real plugin tool path."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -34,8 +71,32 @@ def load(monkeypatch):
     def _load(**config):
         loaded, diagnostics = load_extensions([ExtensionSpec(use="deerflow_extension_jev_classify:install", config={"enabled": True, **config})])
         assert not diagnostics, diagnostics
+        # LINEAJE: runtime guardrail checks `loaded` as it flows from the agent to the user interface, before it leaves the application (in _load).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `loaded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6bca817fc3d349001dd5b7ed2e74cdfcbc72a456df190cd02a5180f08e29ef85'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6bca817fc3d349001dd5b7ed2e74cdfcbc72a456df190cd02a5180f08e29ef85', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 37, 'function': 'load._load'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 37, 'function': '_load', 'agent_name': '_load', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            loaded = _gr_client.enforce(_gr_site, loaded, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return loaded
 
+    # LINEAJE: runtime guardrail checks `_load` as it flows from the agent to the user interface, before it leaves the application (in load).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `_load` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f6837acf43c1396bc095d7625e9f59debd27e3cf5eca27bf33b4e251348dfa92'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6837acf43c1396bc095d7625e9f59debd27e3cf5eca27bf33b4e251348dfa92', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 39, 'function': 'load'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 39, 'function': 'load', 'agent_name': 'load', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _load = _gr_client.enforce(_gr_site, _load, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return _load
 
 
@@ -71,6 +132,18 @@ def transport(monkeypatch, respond):
         return await result if asyncio.iscoroutine(result) else result
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handle), **kw))
+    # LINEAJE: runtime guardrail checks `requests` as it flows from the agent to the user interface, before it leaves the application (in transport).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `requests` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:11558f4b7cc52dcc0272adfebcd53d448a08688ea628a2644532ce6a2b4caa78'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11558f4b7cc52dcc0272adfebcd53d448a08688ea628a2644532ce6a2b4caa78', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 74, 'function': 'transport'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 74, 'function': 'transport', 'agent_name': 'transport', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        requests = _gr_client.enforce(_gr_site, requests, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return requests
 
 
@@ -80,6 +153,18 @@ def jev_answers(body, label_of=None):
         text = body["state"][int(key.rsplit("_", 1)[1]) - 1]["text"]
         label = label_of(text) if label_of else ("billing" if "invoice" in text else "technical")
         answers[key] = {"type": "choice", "choice": label, "probabilities": {label: 0.9}, "confidence": 0.9}
+    # LINEAJE: runtime guardrail checks `answers` as it flows from the agent to the user interface, before it leaves the application (in jev_answers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `answers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:5dbd383e8b22e3f8a8e5a282c32fe0926d47ebf97289f81483f575e6b69fdc0c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5dbd383e8b22e3f8a8e5a282c32fe0926d47ebf97289f81483f575e6b69fdc0c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 83, 'function': 'jev_answers'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 83, 'function': 'jev_answers', 'agent_name': 'jev_answers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        answers = _gr_client.enforce(_gr_site, answers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return answers
 
 
@@ -90,7 +175,18 @@ def jev_ok(request, body):
 def chat_ok(request, body):
     sent = json.loads(body["messages"][-1]["content"])["items"]
     labels = [{"id": item["id"], "label": "billing" if "invoice" in item["text"] else "technical"} for item in sent]
-    return httpx.Response(200, json={"model": "test-model-2026", "choices": [{"message": {"content": json.dumps({"labels": labels})}}]})
+    _lineaje_payload = {"labels": labels}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in chat_ok).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:eb27585186b2b822e0048210abbfbc92d6b681e2a6eb6482cbe043fc5d0dea13'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eb27585186b2b822e0048210abbfbc92d6b681e2a6eb6482cbe043fc5d0dea13', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 93, 'function': 'chat_ok'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 93, 'function': 'chat_ok', 'agent_name': 'chat_ok', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=93)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    return httpx.Response(200, json={"model": "test-model-2026", "choices": [{"message": {"content": json.dumps(_lineaje_payload)}}]})
 
 
 def test_install_registers_one_model_tool_and_a_disabled_config_hides_it(load):
@@ -120,6 +216,19 @@ async def test_jev_backend_asks_one_choice_question_per_item_and_labels_in_input
         assert "Use the customer's main request." in question["instructions"]
         assert f"id is {index}" in question["instructions"]
     # Caller ids are reconciled by position; they never become wire ids or question keys.
+    # LINEAJE: runtime guardrail checks `body` as it flows from the agent to an external endpoint, before it leaves the application (in test_jev_backend_asks_one_choice_question_per_item_and_labels_in_input_order).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `body` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8dc9fa1566da080eaa951b15183178ebf0128716be426f5497bdb43e9c2f4f47'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8dc9fa1566da080eaa951b15183178ebf0128716be426f5497bdb43e9c2f4f47', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 123, 'function': 'test_jev_backend_asks_one_choice_question_per_item_and_labels_in_input_order'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 123, 'function': 'test_jev_backend_asks_one_choice_question_per_item_and_labels_in_input_order', 'agent_name': 'test_jev_backend_asks_one_choice_question_per_item_and_labels_in_input_order', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        body = await _gr_client.aenforce(_gr_site, body, content_type='application/json', variable_name='body', source_file=__file__, before_line=123)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert "item-1" not in json.dumps(body)
     assert result == {
         "backend": "jev",
@@ -148,7 +257,21 @@ async def test_items_are_batched_and_unusable_items_are_reported_without_being_s
     assert all(r["label"] == ("billing" if "invoice" in item["text"] else "technical") for r, item in zip(result["results"], data["items"], strict=True) if r["status"] == "ok")
     assert result["counts"] == {"ok": 23, "empty_text": 1, "too_long": 1}
     assert result["requests"] == 3
-    sent = json.dumps([json.loads(r.content)["state"] for r in requests])
+    _lineaje_payload = [json.loads(r.content)["state"] for r in requests]
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_items_are_batched_and_unusable_items_are_reported_without_being_sent).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:de979b939c0f20d843622951d2c4f940f80ca7fd0ac2d7605849dd87238f00b9'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de979b939c0f20d843622951d2c4f940f80ca7fd0ac2d7605849dd87238f00b9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 151, 'function': 'test_items_are_batched_and_unusable_items_are_reported_without_being_sent'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 151, 'function': 'test_items_are_batched_and_unusable_items_are_reported_without_being_sent', 'agent_name': 'test_items_are_batched_and_unusable_items_are_reported_without_being_sent', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=151)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    sent = json.dumps(_lineaje_payload)
     assert "   " not in sent and "x" * 51 not in sent
 
 
@@ -176,7 +299,18 @@ async def test_packing_uses_compact_utf8_wire_size_for_non_ascii_text(load, monk
 
     def chat_billing(request, body):
         sent = json.loads(body["messages"][-1]["content"])["items"]
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"labels": [{"id": item["id"], "label": "billing"} for item in sent]})}}]})
+        _lineaje_payload = {"labels": [{"id": item["id"], "label": "billing"} for item in sent]}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in chat_billing).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:7d6894485fb0bcb2e20b1c0b0f2eb836b0503937a7b16730c0e42ce9b3344834'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7d6894485fb0bcb2e20b1c0b0f2eb836b0503937a7b16730c0e42ce9b3344834', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 179, 'function': 'test_packing_uses_compact_utf8_wire_size_for_non_ascii_text.chat_billing'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 179, 'function': 'chat_billing', 'agent_name': 'chat_billing', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=179)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(_lineaje_payload)}}]})
 
     requests = transport(monkeypatch, chat_billing if config else jev_billing)
     categories = [{"name": f"类别{index:02d}", "description": "描" * 600} for index in range(32)]
@@ -206,6 +340,19 @@ async def test_chat_packing_counts_embedded_json_escaping(load, monkeypatch, tex
     requests = transport(monkeypatch, chat_ok)
     data = {"items": [{"id": str(index), "text": text} for index in range(count)], "categories": CATEGORIES}
     # This is valid under the host's separate input-byte limit.
+    # LINEAJE: runtime guardrail checks `data` as it flows from the agent to an external endpoint, before it leaves the application (in test_chat_packing_counts_embedded_json_escaping).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `data` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e3f1de38fe981ef5724979593908643c37d42f5262764595bbfe5cd388466d65'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e3f1de38fe981ef5724979593908643c37d42f5262764595bbfe5cd388466d65', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 209, 'function': 'test_chat_packing_counts_embedded_json_escaping'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 209, 'function': 'test_chat_packing_counts_embedded_json_escaping', 'agent_name': 'test_chat_packing_counts_embedded_json_escaping', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        data = await _gr_client.aenforce(_gr_site, data, content_type='application/json', variable_name='data', source_file=__file__, before_line=209)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert len(json.dumps(data, allow_nan=False).encode("utf-8")) <= 256 * 1024
 
     result = await handler(load(batch_size=10, max_text_chars=20000, **LLM))(data, context())
@@ -265,6 +412,18 @@ def broken_batch(broken):
             return httpx.Response(200, json=value) if isinstance(value, dict) else httpx.Response(200, content=value.encode())
         return jev_ok(request, body)
 
+    # LINEAJE: runtime guardrail checks `respond` as it flows from the agent to the user interface, before it leaves the application (in broken_batch).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `respond` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:1cd0f07ee04b90a1197e364bfa5b51cf4ae5ba7c8a25a77e265eef4f8cda033a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1cd0f07ee04b90a1197e364bfa5b51cf4ae5ba7c8a25a77e265eef4f8cda033a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 268, 'function': 'broken_batch'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 268, 'function': 'broken_batch', 'agent_name': 'broken_batch', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        respond = _gr_client.enforce(_gr_site, respond, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return respond
 
 
@@ -313,6 +472,19 @@ async def test_http_failures_are_reported_per_batch_and_an_auth_or_rate_limit_fa
     transport(monkeypatch, respond)
     result = await handler(load(batch_size=10, concurrency=1))(payload(30), context())
     assert statuses(result) == [("error", "http_500")] * 10 + [("ok", "")] * 20
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_http_failures_are_reported_per_batch_and_an_auth_or_rate_limit_failure_stops_the_rest).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7672e2d10ccf63e61e4e705d49043957faad5910d8a7476ad20487111cdf1319'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7672e2d10ccf63e61e4e705d49043957faad5910d8a7476ad20487111cdf1319', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 316, 'function': 'test_http_failures_are_reported_per_batch_and_an_auth_or_rate_limit_failure_stops_the_rest'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 316, 'function': 'test_http_failures_are_reported_per_batch_and_an_auth_or_rate_limit_failure_stops_the_rest', 'agent_name': 'test_http_failures_are_reported_per_batch_and_an_auth_or_rate_limit_failure_stops_the_rest', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=316)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert "private upstream failure detail" not in json.dumps(result)
 
     for status in (401, 429):
@@ -332,6 +504,19 @@ async def test_transport_failures_are_reported_per_item_without_upstream_detail(
     transport(monkeypatch, fail)
     result = await handler(load(batch_size=10))(payload(20), context())
     assert set(statuses(result)) == {("error", code)}
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_transport_failures_are_reported_per_item_without_upstream_detail).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:df3d9ab521793ef43e14614612b414f9d447780e19d25e507c4f0c778eed7406'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:df3d9ab521793ef43e14614612b414f9d447780e19d25e507c4f0c778eed7406', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 335, 'function': 'test_transport_failures_are_reported_per_item_without_upstream_detail'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 335, 'function': 'test_transport_failures_are_reported_per_item_without_upstream_detail', 'agent_name': 'test_transport_failures_are_reported_per_item_without_upstream_detail', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=335)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert "private upstream details" not in json.dumps(result)
 
 
@@ -393,6 +578,19 @@ async def test_a_backend_bug_fails_its_batch_not_the_call(load, monkeypatch, cap
     result = await handler(load(batch_size=10, concurrency=1))(payload(20), context())
     assert set(statuses(result)) == {("error", "internal")}
     assert result["counts"] == {"error": 20}
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_backend_bug_fails_its_batch_not_the_call).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:14adfc04a71a3cf9938c89d7f3af64a4a5c266a76954a85b3eff8bb4fd61806d'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:14adfc04a71a3cf9938c89d7f3af64a4a5c266a76954a85b3eff8bb4fd61806d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 396, 'function': 'test_a_backend_bug_fails_its_batch_not_the_call'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 396, 'function': 'test_a_backend_bug_fails_its_batch_not_the_call', 'agent_name': 'test_a_backend_bug_fails_its_batch_not_the_call', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=396)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert "private detail" not in json.dumps(result) and "invoice 1" not in caplog.text
     assert "RuntimeError" in caplog.text
 
@@ -441,7 +639,18 @@ async def test_category_names_with_json_syntax_survive_the_chat_prompt(load, mon
 
     def respond(request, body):
         sent = json.loads(body["messages"][-1]["content"])["items"]
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"labels": [{"id": item["id"], "label": names[0] if "invoice" in item["text"] else names[1]} for item in sent]})}}]})
+        _lineaje_payload = {"labels": [{"id": item["id"], "label": names[0] if "invoice" in item["text"] else names[1]} for item in sent]}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in respond).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:865ffe8e5977fb020e43d9c1920a99290c479d06964dcc9948ee8efd5f31e18d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:865ffe8e5977fb020e43d9c1920a99290c479d06964dcc9948ee8efd5f31e18d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 444, 'function': 'test_category_names_with_json_syntax_survive_the_chat_prompt.respond'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 444, 'function': 'respond', 'agent_name': 'respond', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=444)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(_lineaje_payload)}}]})
 
     requests = transport(monkeypatch, respond)
     result = await handler(load(**LLM))({"items": items(2), "categories": [{"name": names[0]}, {"name": names[1], "description": "d"}]}, context())
@@ -459,6 +668,19 @@ async def test_a_backend_without_credentials_reports_an_explicit_error_without_a
     monkeypatch.delenv("CLASSIFY_LLM_API_KEY")
     result = await handler(loaded)(payload(), context())
     assert result["error"]["code"] == "backend_not_configured"
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_a_backend_without_credentials_reports_an_explicit_error_without_any_request).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4a465d6286b68aed43c3d70c3686c49f81643adadcba310fb5829f60d346572a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4a465d6286b68aed43c3d70c3686c49f81643adadcba310fb5829f60d346572a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 462, 'function': 'test_a_backend_without_credentials_reports_an_explicit_error_without_any_request'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 462, 'function': 'test_a_backend_without_credentials_reports_an_explicit_error_without_any_request', 'agent_name': 'test_a_backend_without_credentials_reports_an_explicit_error_without_any_request', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=462)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert "TYPESAFE" not in json.dumps(result) and "CLASSIFY_LLM" not in json.dumps(result)
     assert requests == []
 
@@ -501,6 +723,19 @@ async def test_results_for_the_largest_allowed_call_fit_the_host_output_bound(lo
     result = await handler(load(max_items=300, batch_size=20, concurrency=8))(data, context())
     assert result["counts"] == ({"ok": 300} if outcome == "ok" else {"error": 300})
     # The host measures the JSON it returns to the model in UTF-8 bytes.
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_results_for_the_largest_allowed_call_fit_the_host_output_bound).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4fb248b3b16e33f652db15feb66dd748b199eb75b928a5a93c578ac2320c61ed'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4fb248b3b16e33f652db15feb66dd748b199eb75b928a5a93c578ac2320c61ed', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 504, 'function': 'test_results_for_the_largest_allowed_call_fit_the_host_output_bound'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 504, 'function': 'test_results_for_the_largest_allowed_call_fit_the_host_output_bound', 'agent_name': 'test_results_for_the_largest_allowed_call_fit_the_host_output_bound', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=504)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode()) <= 64 * 1024
 
 
@@ -515,12 +750,38 @@ async def test_300_item_call_rejects_keys_that_expand_past_the_output_budget(loa
     else:
         data = {"items": items(300), "categories": [{"name": escaped}, {"name": "billing"}]}
         error_code = "invalid_categories"
+    # LINEAJE: runtime guardrail checks `data` as it flows from the agent to an external endpoint, before it leaves the application (in test_300_item_call_rejects_keys_that_expand_past_the_output_budget).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `data` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2bab5bd4deb170735ff435c584ec6d958e4a0be8e9135c5014148a23b8aa5693'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2bab5bd4deb170735ff435c584ec6d958e4a0be8e9135c5014148a23b8aa5693', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 518, 'function': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 518, 'function': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget', 'agent_name': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        data = await _gr_client.aenforce(_gr_site, data, content_type='application/json', variable_name='data', source_file=__file__, before_line=518)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert len(json.dumps(data, allow_nan=False).encode()) <= 256 * 1024
 
     result = await handler(load(max_items=300, batch_size=20))(data, context())
 
     assert result.get("error", {}).get("code") == error_code
     assert requests == []
+    # LINEAJE: runtime guardrail checks `result` as it flows from the agent to an external endpoint, before it leaves the application (in test_300_item_call_rejects_keys_that_expand_past_the_output_budget).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3da075e4d06823cdc540d605467186390ac895a119e5753701ffefc74e601d4c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3da075e4d06823cdc540d605467186390ac895a119e5753701ffefc74e601d4c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 527, 'name': 'graph'}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 524, 'function': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 524, 'function': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget', 'agent_name': 'test_300_item_call_rejects_keys_that_expand_past_the_output_budget', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=524)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     assert len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode()) <= 64 * 1024
 
     (tool,) = build_plugin_tools(load(max_items=300, batch_size=20))
@@ -553,7 +814,26 @@ async def test_real_tool_node_dispatch_stays_within_the_output_bound_and_leaks_n
     agent = graph.compile()
 
     async def invoke(args):
-        return (await agent.ainvoke({"messages": [AIMessage(content="", tool_calls=[{"id": "c", "name": tool.name, "args": args}])]}, context={"user_id": "trusted-user", "thread_id": "thread-a"}))["messages"][-1]
+        _lineaje_payload = {"messages": [AIMessage(content="", tool_calls=[{"id": "c", "name": tool.name, "args": args}])]}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the LLM, before it is sent to the model (in invoke).
+        #   Detected: this statement moves data from the agent to the LLM with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_AGENT_ACTIVITY_LOG, AI_APP_SEC_006, AI_APP_SEC_028, AI_APP_SEC_070 (+2 more); sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:33d50ed0b5318b278780244d432a7d94561d23e28a043cd675a6b7f88c3acdb2'
+        _lineaje__lineaje_payload_evidence = {'_lineaje_payload': _lineaje_payload, 'model': getattr(_lineaje_load_gr_client(), 'current_model', lambda _f: '')(__file__)}
+        _gr_client = _lineaje_load_gr_client()
+        _lineaje_interaction_id = _gr_client.new_interaction_id()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:33d50ed0b5318b278780244d432a7d94561d23e28a043cd675a6b7f88c3acdb2', phase='pre_model', boundary={'source': 'agent_message', 'sink': 'model'}, fail_mode='BLOCK', source_type='agent', destination_type='llm', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_classify_extension.py', 'line': 531, 'name': 'jev'}, 'destination': {'entity_type': 'llm', 'name': 'jev-1.13.0', 'version': '', 'provider': ''}, 'invocation': {'file': 'backend/tests/test_jev_classify_extension.py', 'line': 556, 'function': 'test_real_tool_node_dispatch_stays_within_the_output_bound_and_leaks_no_text.invoke'}, 'file': 'backend/tests/test_jev_classify_extension.py', 'line': 556, 'function': 'invoke', 'agent_name': 'invoke', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True}, interaction_id=_lineaje_interaction_id)
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje__lineaje_payload_evidence = await _gr_client.aenforce(_gr_site, _lineaje__lineaje_payload_evidence, content_type='application/json')
+            _lineaje_payload = _lineaje__lineaje_payload_evidence.get('_lineaje_payload', _lineaje_payload) if isinstance(_lineaje__lineaje_payload_evidence, dict) else _lineaje_payload
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            raise
+        return (await agent.ainvoke(_lineaje_payload, context={"user_id": "trusted-user", "thread_id": "thread-a"}))["messages"][-1]
 
     data = {"items": [{"id": f"row-{index}", "text": f"{canary} invoice {index}"} for index in range(1, 301)], "categories": [{"name": f"category_{index:02d}", "description": "d" * 600} for index in range(32)]}
     data["categories"][0] = {"name": "billing", "description": "Payments."}

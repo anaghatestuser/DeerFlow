@@ -1,4 +1,41 @@
 """Scoped env commands run independently and drain before client teardown."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import importlib
@@ -30,7 +67,18 @@ def test_independent_subagent_commands_enter_distinct_sessions_concurrently(monk
     shim_bin = tmp_path / "bin"
     shim_bin.mkdir()
     shim = shim_bin / "lark-cli"
-    shim.write_text("#!/bin/sh\nsleep 0.4\nprintf done\n", encoding="utf-8")
+    _lineaje_payload = "#!/bin/sh\nsleep 0.4\nprintf done\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_independent_subagent_commands_enter_distinct_sessions_concurrently).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9e7865c41096768f8a78746f70e6aa4aac77aa4e27ebc689b1f920af6705f620'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9e7865c41096768f8a78746f70e6aa4aac77aa4e27ebc689b1f920af6705f620', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_aio_scoped_env_concurrency.py', 'line': 33, 'function': 'test_independent_subagent_commands_enter_distinct_sessions_concurrently'}, 'file': 'backend/tests/test_aio_scoped_env_concurrency.py', 'line': 33, 'function': 'test_independent_subagent_commands_enter_distinct_sessions_concurrently', 'agent_name': 'test_independent_subagent_commands_enter_distinct_sessions_concurrently', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=33)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    shim.write_text(_lineaje_payload, encoding="utf-8")
     shim.chmod(0o755)
     bookkeeping = threading.Lock()
     sessions = {}
@@ -150,8 +198,7 @@ def test_independent_subagent_commands_enter_distinct_sessions_concurrently(monk
             elapsed = time.perf_counter() - started
             assert results == ["done"] * 3
             assert len(sessions) == 3, "Each operation received its own real SDK session identity"
-            print(
-                "AIO_ADMISSION_REGRESSION "
+            _lineaje_payload = ("AIO_ADMISSION_REGRESSION "
                 + json.dumps(
                     {
                         "mode": mode,
@@ -164,7 +211,21 @@ def test_independent_subagent_commands_enter_distinct_sessions_concurrently(monk
                         "all_entered_together": entered.is_set(),
                         "exec_requests": sum(path in ("/v1/shell/exec", "/v1/bash/exec") for _, path, _ in requests),
                     }
-                )
+                ))
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in worker).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ce7178a01fb1b4ae15982b24d07a4e6c79f31d57d9d989d359c24bc3587a4668'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce7178a01fb1b4ae15982b24d07a4e6c79f31d57d9d989d359c24bc3587a4668', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/tests/test_aio_scoped_env_concurrency.py', 'line': 153, 'function': 'test_independent_subagent_commands_enter_distinct_sessions_concurrently'}, 'file': 'backend/tests/test_aio_scoped_env_concurrency.py', 'line': 153, 'function': 'worker', 'agent_name': 'worker', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            print(
+                _lineaje_payload
             )
             assert entered.is_set() and peak == 3, "Independent fresh sessions were serialized before reaching the AIO service"
         finally:

@@ -1,4 +1,41 @@
 """History seed grants retain thread lifecycle and reservation fencing."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import os
@@ -233,6 +270,19 @@ async def test_cross_process_first_run_cannot_overtake_seed_reservation(seed_db)
     record = await db.manager.create_or_reject("thread", user_id="alice")
     with producer.producer_scope(producer.producer_authority(record)):
         result = await db.events.put(thread_id="thread", run_id=record.run_id, event_type="llm.human.input", category="message", content={"type": "human", "id": "new"})
+        # LINEAJE: runtime guardrail checks `result` as it flows from an external API to the agent, after the tool returns (in test_cross_process_first_run_cannot_overtake_seed_reservation).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `result` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:636f68b80660e283d519aac0d37ba8e750f8234b6b6a1cdfc832e87163c804b3'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:636f68b80660e283d519aac0d37ba8e750f8234b6b6a1cdfc832e87163c804b3', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_history_seed_fencing.py', 'line': 235, 'function': 'test_cross_process_first_run_cannot_overtake_seed_reservation'}, 'file': 'backend/tests/test_history_seed_fencing.py', 'line': 235, 'function': 'test_cross_process_first_run_cannot_overtake_seed_reservation', 'agent_name': 'test_cross_process_first_run_cannot_overtake_seed_reservation', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            result = await _gr_client.aenforce(_gr_site, result, content_type='application/json', variable_name='result', source_file=__file__, before_line=235)
+        except _gr_client.GuardrailUnavailableError:
+            pass
     assert result["seq"] == 5
 
 
@@ -263,6 +313,19 @@ async def test_strict_trigger_rejects_forged_or_overbroad_seed_grants(seed_db, m
             del grant["thread_incarnation"]
         with pytest.raises(DBAPIError):
             async with db.sf() as session, session.begin():
+                # LINEAJE: runtime guardrail checks `grant` as it flows from the agent to an external endpoint, before it leaves the application (in test_strict_trigger_rejects_forged_or_overbroad_seed_grants).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `grant` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:16e3aa7488ef98e38b8e65f1c88d93880e7c3efe4a0946c3a463a13352288286'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:16e3aa7488ef98e38b8e65f1c88d93880e7c3efe4a0946c3a463a13352288286', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_history_seed_fencing.py', 'line': 266, 'function': 'test_strict_trigger_rejects_forged_or_overbroad_seed_grants'}, 'file': 'backend/tests/test_history_seed_fencing.py', 'line': 266, 'function': 'test_strict_trigger_rejects_forged_or_overbroad_seed_grants', 'agent_name': 'test_strict_trigger_rejects_forged_or_overbroad_seed_grants', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    grant = await _gr_client.aenforce(_gr_site, grant, content_type='application/json', variable_name='grant', source_file=__file__, before_line=266)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 await session.execute(text("SELECT set_config('deerflow.event_authority', :value, true)"), {"value": json.dumps(grant)})
                 session.add(RunEventRow(**event, seq=1))
     assert await db.events.list_messages("thread", user_id=None) == []
@@ -342,6 +405,19 @@ async def test_thread_create_returns_its_committed_incarnation_after_recreation(
         async with asyncio.timeout(5):
             await committed.wait()
         original = await db.threads.get("branch", user_id="alice")
+        # LINEAJE: runtime guardrail checks `original` as it flows from an external API to the agent, after the tool returns (in pause_after_commit).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `original` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8605cef6222f5fca7301c7054b5414f9906e51636c2077dfe06dd8d952e19463'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8605cef6222f5fca7301c7054b5414f9906e51636c2077dfe06dd8d952e19463', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_history_seed_fencing.py', 'line': 344, 'function': 'test_thread_create_returns_its_committed_incarnation_after_recreation'}, 'file': 'backend/tests/test_history_seed_fencing.py', 'line': 344, 'function': 'pause_after_commit', 'agent_name': 'pause_after_commit', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            original = await _gr_client.aenforce(_gr_site, original, content_type='application/json', variable_name='original', source_file=__file__, before_line=344)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         await db.threads.delete("branch", user_id="alice")
         replacement = await db.threads.create("branch", user_id="alice")
         assert replacement["incarnation"] != original["incarnation"]

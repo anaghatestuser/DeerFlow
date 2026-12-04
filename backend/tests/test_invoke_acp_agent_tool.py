@@ -1,4 +1,41 @@
 """Tests for the built-in ACP invocation tool."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import contextlib
@@ -900,8 +937,19 @@ def test_get_available_tools_sync_invoke_acp_agent_preserves_thread_workspace(mo
     tool = next(tool for tool in tools if tool.name == "invoke_acp_agent")
 
     thread_id = "thread-sync-123"
+    _lineaje_payload = {"agent": "codex", "prompt": "Do something"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a tool, after the tool returns (in test_get_available_tools_sync_invoke_acp_agent_preserves_thread_workspace).
+    #   Detected: this statement moves data from the agent to a tool with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7291c970cf5506a3dae06eb0064b562aff47ba6f77aa4631199a1607210bf99a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7291c970cf5506a3dae06eb0064b562aff47ba6f77aa4631199a1607210bf99a', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='tool', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 903, 'function': 'test_get_available_tools_sync_invoke_acp_agent_preserves_thread_workspace'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 903, 'function': 'test_get_available_tools_sync_invoke_acp_agent_preserves_thread_workspace', 'agent_name': 'test_get_available_tools_sync_invoke_acp_agent_preserves_thread_workspace', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=903)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     tool.invoke(
-        {"agent": "codex", "prompt": "Do something"},
+        _lineaje_payload,
         config={"configurable": {"thread_id": thread_id}},
     )
 
@@ -1076,6 +1124,18 @@ def acp_subprocess_tool(monkeypatch, tmp_path):
                 )
             }
         )
+        # LINEAJE: runtime guardrail checks `tool` as it flows from the agent to the user interface, before it leaves the application (in _TestAgent.build_tool).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tool` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ad7d7c81951d1d310b0a25e6a7783c009d426514912618d4727843780398f484'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ad7d7c81951d1d310b0a25e6a7783c009d426514912618d4727843780398f484', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1079, 'function': 'acp_subprocess_tool.build_tool'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1079, 'function': 'build_tool', 'agent_name': '_TestAgent', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            tool = _gr_client.enforce(_gr_site, tool, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return tool
 
     return SimpleNamespace(build_tool=build_tool, captured=captured, phase_entered=phase_entered, phase_path=phase_path)
@@ -1100,7 +1160,21 @@ def acp_subprocess_tool(monkeypatch, tmp_path):
 )
 async def test_invoke_acp_agent_selects_model_before_prompt(acp_subprocess_tool, model_api, model, rejected_phase):
     tool = acp_subprocess_tool.build_tool(model=model, model_api=model_api)
-    result = await asyncio.wait_for(tool.ainvoke({"agent": "test", "prompt": "do work"}), timeout=15)
+    _lineaje_payload = {"agent": "test", "prompt": "do work"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a tool, after the tool returns (in test_invoke_acp_agent_selects_model_before_prompt).
+    #   Detected: this statement moves data from the agent to a tool with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b3595d08ba5fd9e06b4c5ca8a9ec969c29fac455ee7975e9e42fc7b4ee6971d7'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b3595d08ba5fd9e06b4c5ca8a9ec969c29fac455ee7975e9e42fc7b4ee6971d7', phase='post_tool', boundary={'source': 'tool_result', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='tool', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1103, 'function': 'test_invoke_acp_agent_selects_model_before_prompt'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1103, 'function': 'test_invoke_acp_agent_selects_model_before_prompt', 'agent_name': 'test_invoke_acp_agent_selects_model_before_prompt', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1103)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    result = await asyncio.wait_for(tool.ainvoke(_lineaje_payload), timeout=15)
     if rejected_phase:
         assert result.startswith("Error invoking ACP agent")
         assert acp_subprocess_tool.phase_path.read_text(encoding="utf-8") == rejected_phase
@@ -1251,6 +1325,18 @@ def acp_stderr_tool(monkeypatch, tmp_path):
             }
         )
 
+    # LINEAJE: runtime guardrail checks `build_tool` as it flows from the agent to the user interface, before it leaves the application (in acp_stderr_tool).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `build_tool` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bdb872f4d255a1ea15537d09fbb66196f32f8066172c900a0423c86b80893f3a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bdb872f4d255a1ea15537d09fbb66196f32f8066172c900a0423c86b80893f3a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1254, 'function': 'acp_stderr_tool'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1254, 'function': 'acp_stderr_tool', 'agent_name': 'acp_stderr_tool', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        build_tool = _gr_client.enforce(_gr_site, build_tool, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return build_tool
 
 
@@ -1299,11 +1385,45 @@ def _write_launcher_shim(directory: Path, name: str, command: str) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
         shim = directory / f"{name}.cmd"
-        shim.write_text(f"@echo off\n{command}\n", encoding="utf-8")
+        _lineaje_payload = f"@echo off\n{command}\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_launcher_shim).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:300aa7f1a2e2f8362f5060b4cf2f9ee38aa425ccc1faad303542b537c93dbbf4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:300aa7f1a2e2f8362f5060b4cf2f9ee38aa425ccc1faad303542b537c93dbbf4', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1302, 'function': '_write_launcher_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1302, 'function': '_write_launcher_shim', 'agent_name': '_write_launcher_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1302)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        shim.write_text(_lineaje_payload, encoding="utf-8")
     else:
         shim = directory / name
-        shim.write_text(f"#!/bin/sh\nexec {command}\n", encoding="utf-8")
+        _lineaje_payload = f"#!/bin/sh\nexec {command}\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_launcher_shim).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8c97aadae989c6023f2186232ebfa8f654f5a40c2f0da317343ccee7c19748a7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8c97aadae989c6023f2186232ebfa8f654f5a40c2f0da317343ccee7c19748a7', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1305, 'function': '_write_launcher_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1305, 'function': '_write_launcher_shim', 'agent_name': '_write_launcher_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1305)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        shim.write_text(_lineaje_payload, encoding="utf-8")
         shim.chmod(0o755)
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to the user interface, before it leaves the application (in _write_launcher_shim).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e29f2592c675b64ddff8a04558b9d9cd62a16d79d7ec41824533d7a86093f4f2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e29f2592c675b64ddff8a04558b9d9cd62a16d79d7ec41824533d7a86093f4f2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1307, 'function': '_write_launcher_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1307, 'function': '_write_launcher_shim', 'agent_name': '_write_launcher_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return shim
 
 
@@ -1378,7 +1498,21 @@ async def test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension(
     shim = _write_launcher_shim(tmp_path / "npm", shim_name, f'"{sys.executable}" "{script_path}" "" 0 "{phase_path}"')
     if sys.platform == "win32":
         # npm also drops an extensionless shell script next to the .cmd shim.
-        (shim.parent / shim_name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        _lineaje_payload = "#!/bin/sh\nexit 0\n"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d980600be10c90ca6bf2e98e18faaec8a99a8d8331df7911ea6aa5bbc7d26e44'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d980600be10c90ca6bf2e98e18faaec8a99a8d8331df7911ea6aa5bbc7d26e44', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1381, 'function': 'test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1381, 'function': 'test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension', 'agent_name': 'test_invoke_acp_agent_spawns_an_absolute_command_without_an_extension', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1381)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        (shim.parent / shim_name).write_text(_lineaje_payload, encoding="utf-8")
 
     captured: dict[str, object] = {}
     real_spawn_agent_process = acp_module.spawn_agent_process
@@ -1494,8 +1628,30 @@ def test_resolve_agent_command_resolves_a_windows_path_without_an_extension(tmp_
     npm_bin = tmp_path / "npm"
     npm_bin.mkdir()
     extensionless = npm_bin / "mcode"
-    extensionless.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (npm_bin / "mcode.cmd").write_text("@echo off\r\necho ran\r\n", encoding="ascii")
+    _lineaje_payload = "#!/bin/sh\nexit 0\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_resolve_agent_command_resolves_a_windows_path_without_an_extension).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6a243067efa0ae5e0aa4bfecbadd7afa78551a30b36f175887750a49af178720'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6a243067efa0ae5e0aa4bfecbadd7afa78551a30b36f175887750a49af178720', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1497, 'function': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1497, 'function': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension', 'agent_name': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1497)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    extensionless.write_text(_lineaje_payload, encoding="utf-8")
+    _lineaje_payload = "@echo off\r\necho ran\r\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_resolve_agent_command_resolves_a_windows_path_without_an_extension).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:16d5e42d0290d6d8ef626c496d78f77301d542b58cb26a07b84819ce32168b69'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:16d5e42d0290d6d8ef626c496d78f77301d542b58cb26a07b84819ce32168b69', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1498, 'function': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1498, 'function': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension', 'agent_name': 'test_resolve_agent_command_resolves_a_windows_path_without_an_extension', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1498)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (npm_bin / "mcode.cmd").write_text(_lineaje_payload, encoding="ascii")
 
     resolved = _resolve_agent_command(str(extensionless))
 
@@ -1507,7 +1663,18 @@ def test_resolve_agent_command_keeps_an_absolute_posix_command(tmp_path):
     """On POSIX the absolute command itself is the executable; resolution keeps it."""
     tool = tmp_path / "bin" / "mcode"
     tool.parent.mkdir()
-    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    _lineaje_payload = "#!/bin/sh\nexit 0\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_resolve_agent_command_keeps_an_absolute_posix_command).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:47c3840edb7169fa2709586ea0ba9fbca97bb6ab086c882d3b5246038ec7706b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:47c3840edb7169fa2709586ea0ba9fbca97bb6ab086c882d3b5246038ec7706b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1510, 'function': 'test_resolve_agent_command_keeps_an_absolute_posix_command'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1510, 'function': 'test_resolve_agent_command_keeps_an_absolute_posix_command', 'agent_name': 'test_resolve_agent_command_keeps_an_absolute_posix_command', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1510)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    tool.write_text(_lineaje_payload, encoding="utf-8")
     tool.chmod(0o755)
 
     assert _resolve_agent_command(str(tool)) == str(tool)
@@ -1526,7 +1693,18 @@ def test_resolve_agent_command_keeps_a_posix_symlink_that_precedes_a_parent_segm
     release.mkdir(parents=True)
     tool = tmp_path / "releases" / "shared" / "agent"
     tool.parent.mkdir(parents=True)
-    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    _lineaje_payload = "#!/bin/sh\nexit 0\n"
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_resolve_agent_command_keeps_a_posix_symlink_that_precedes_a_parent_segment).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:dca2e8cc0daa6936a0b5cfc234fb28be657830f3b989f2871d8c87b77f1311a2'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:dca2e8cc0daa6936a0b5cfc234fb28be657830f3b989f2871d8c87b77f1311a2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1529, 'function': 'test_resolve_agent_command_keeps_a_posix_symlink_that_precedes_a_parent_segment'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1529, 'function': 'test_resolve_agent_command_keeps_a_posix_symlink_that_precedes_a_parent_segment', 'agent_name': 'test_resolve_agent_command_keeps_a_posix_symlink_that_precedes_a_parent_segment', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1529)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    tool.write_text(_lineaje_payload, encoding="utf-8")
     tool.chmod(0o755)
     current = tmp_path / "current"
     current.symlink_to(release, target_is_directory=True)
@@ -1590,11 +1768,45 @@ def _write_marking_shim(directory: Path, name: str, marker: Path, command: str) 
     body = f'\necho ran > "{marker}"\n{command}\n'
     if sys.platform == "win32":
         shim = directory / f"{name}.cmd"
-        shim.write_text(f"@echo off{body}", encoding="utf-8")
+        _lineaje_payload = f"@echo off{body}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_marking_shim).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bdff58984f3f7ec82cd9bca2301c95161cec08afedff859a9560360ea7432161'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bdff58984f3f7ec82cd9bca2301c95161cec08afedff859a9560360ea7432161', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1593, 'function': '_write_marking_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1593, 'function': '_write_marking_shim', 'agent_name': '_write_marking_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1593)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        shim.write_text(_lineaje_payload, encoding="utf-8")
     else:
         shim = directory / name
-        shim.write_text(f"#!/bin/sh{body}", encoding="utf-8")
+        _lineaje_payload = f"#!/bin/sh{body}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _write_marking_shim).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:748848178d91d07bdccaf8e1a81e128add827877f74fc42317349ce3fa0d04e8'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:748848178d91d07bdccaf8e1a81e128add827877f74fc42317349ce3fa0d04e8', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1596, 'function': '_write_marking_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1596, 'function': '_write_marking_shim', 'agent_name': '_write_marking_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=1596)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        shim.write_text(_lineaje_payload, encoding="utf-8")
         shim.chmod(0o755)
+    # LINEAJE: runtime guardrail checks `shim` as it flows from the agent to the user interface, before it leaves the application (in _write_marking_shim).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `shim` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:31b6aedadfbe42b18dfe3886751673f28dab7b1888d95d06d69b332c979593be'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:31b6aedadfbe42b18dfe3886751673f28dab7b1888d95d06d69b332c979593be', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 30, 'name': 'LiveAgentProcess'}, 'invocation': {'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1598, 'function': '_write_marking_shim'}, 'file': 'backend/tests/test_invoke_acp_agent_tool.py', 'line': 1598, 'function': '_write_marking_shim', 'agent_name': '_write_marking_shim', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        shim = _gr_client.enforce(_gr_site, shim, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return shim
 
 

@@ -8,6 +8,43 @@ permissions change accordingly).
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 from uuid import uuid4
 
@@ -49,6 +86,21 @@ class _FakeRepo:
     async def update_user(self, user: User) -> User:
         self.updates.append((str(user.id), user.system_role))
         self.users[str(user.id)] = user
+        # LINEAJE: runtime guardrail checks `user` as it flows from the agent to the user interface, before it leaves the application (in _FakeRepo.update_user).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `user` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9777c6740af6db59517cefd79bb2fa870dd220312b87c3980a014b5bf9814f08'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9777c6740af6db59517cefd79bb2fa870dd220312b87c3980a014b5bf9814f08', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 52, 'function': '_FakeRepo.update_user'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 52, 'function': 'update_user', 'agent_name': '_FakeRepo', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            user = await _gr_client.aenforce(_gr_site, user, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return user
 
     async def set_disabled(self, user_id: str, disabled: bool) -> User:
@@ -62,6 +114,21 @@ class _FakeRepo:
                 raise LastActiveAdminError("cannot disable the last remaining active admin")
         user.disabled = disabled
         self.updates.append((user_id, f"disabled={disabled}"))
+        # LINEAJE: runtime guardrail checks `user` as it flows from the agent to the user interface, before it leaves the application (in _FakeRepo.set_disabled).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `user` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9a526c5bad5ffd54cd12764962cf8caf2552416b7d5db46e68561df815bbf3a7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9a526c5bad5ffd54cd12764962cf8caf2552416b7d5db46e68561df815bbf3a7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 65, 'function': '_FakeRepo.set_disabled'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 65, 'function': 'set_disabled', 'agent_name': '_FakeRepo', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            user = await _gr_client.aenforce(_gr_site, user, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return user
 
     async def update_system_role(self, user_id: str, system_role: str) -> User:
@@ -77,6 +144,21 @@ class _FakeRepo:
                 raise LastAdminRemainsError("cannot demote the last remaining admin")
         user.system_role = system_role
         self.updates.append((user_id, system_role))
+        # LINEAJE: runtime guardrail checks `user` as it flows from the agent to the user interface, before it leaves the application (in _FakeRepo.update_system_role).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `user` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:11faee0c5732cc95dbf31e01df9e542d83814cf1df4e932a69c2cdec1ed4934c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11faee0c5732cc95dbf31e01df9e542d83814cf1df4e932a69c2cdec1ed4934c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 80, 'function': '_FakeRepo.update_system_role'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 80, 'function': 'update_system_role', 'agent_name': '_FakeRepo', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            user = await _gr_client.aenforce(_gr_site, user, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return user
 
 
@@ -591,18 +673,57 @@ async def test_disabled_admin_can_be_demoted_with_one_active_admin(monkeypatch, 
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             suspended = await client.patch(target_url, json={"disabled": True})
+            # LINEAJE: runtime guardrail checks `suspended` as it flows from an external API to the agent, after the tool returns (in test_disabled_admin_can_be_demoted_with_one_active_admin).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `suspended` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e373276034ff9b926a009b1449c4bbf90b7e81bd0f8a7041d67f368f02a95fd1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e373276034ff9b926a009b1449c4bbf90b7e81bd0f8a7041d67f368f02a95fd1', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 593, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 593, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                suspended = await _gr_client.aenforce(_gr_site, suspended, content_type='application/json', variable_name='suspended', source_file=__file__, before_line=593)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert suspended.status_code == 200
             before = await repo.get_user_by_id(str(target.id))
             assert before is not None and before.disabled
 
             # A disabled peer must never allow the sole active admin to demote.
             blocked = await client.patch(admin_url, json={"system_role": role})
+            # LINEAJE: runtime guardrail checks `blocked` as it flows from an external API to the agent, after the tool returns (in test_disabled_admin_can_be_demoted_with_one_active_admin).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `blocked` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:ed951a085dd7c3801d766e686354c90d90db0849c44b690ec67a7cdc786be2c4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ed951a085dd7c3801d766e686354c90d90db0849c44b690ec67a7cdc786be2c4', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 599, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 599, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                blocked = await _gr_client.aenforce(_gr_site, blocked, content_type='application/json', variable_name='blocked', source_file=__file__, before_line=599)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert blocked.status_code == 409
 
             body = {"system_role": role}
             if reenable:
                 body["disabled"] = False
             demoted = await client.patch(target_url, json=body)
+            # LINEAJE: runtime guardrail checks `demoted` as it flows from an external API to the agent, after the tool returns (in test_disabled_admin_can_be_demoted_with_one_active_admin).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `demoted` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1b7ce56ae056dc559dd23b8d6ee57f5a17f00d556ec5f50627fddb3474a4d6d0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b7ce56ae056dc559dd23b8d6ee57f5a17f00d556ec5f50627fddb3474a4d6d0', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 605, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 605, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                demoted = await _gr_client.aenforce(_gr_site, demoted, content_type='application/json', variable_name='demoted', source_file=__file__, before_line=605)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             assert demoted.status_code == 200, demoted.text
             assert demoted.json()["system_role"] == role
             assert demoted.json()["disabled"] is (not reenable)
@@ -613,6 +734,19 @@ async def test_disabled_admin_can_be_demoted_with_one_active_admin(monkeypatch, 
 
             if not reenable:
                 restored = await client.patch(target_url, json={"disabled": False})
+                # LINEAJE: runtime guardrail checks `restored` as it flows from an external API to the agent, after the tool returns (in test_disabled_admin_can_be_demoted_with_one_active_admin).
+                #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `restored` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:9003f8ce9c3564c88bd6d827f227eda0aa1655863d3934cb0f2d42117bf5ac6b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9003f8ce9c3564c88bd6d827f227eda0aa1655863d3934cb0f2d42117bf5ac6b', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_admin_users_router.py', 'line': 615, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin'}, 'file': 'backend/tests/test_admin_users_router.py', 'line': 615, 'function': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name': 'test_disabled_admin_can_be_demoted_with_one_active_admin', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    restored = await _gr_client.aenforce(_gr_site, restored, content_type='application/json', variable_name='restored', source_file=__file__, before_line=615)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 assert restored.status_code == 200
                 assert restored.json()["system_role"] == role
                 assert restored.json()["disabled"] is False

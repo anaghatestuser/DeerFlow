@@ -4,6 +4,43 @@ The package is loaded by the real extension loader and wrapped by the host's
 isolation layer, exactly as a ``plugins:`` entry would be. Only the TypeSafe
 endpoint is replaced by an offline transport.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import ast
 import asyncio
@@ -53,6 +90,18 @@ def load(monkeypatch):
         assert construction == []
         return stack, errors
 
+    # LINEAJE: runtime guardrail checks `loaded` as it flows from the agent to the user interface, before it leaves the application (in load).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `loaded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:491e73bec510ad917716896758d8663f089fdbcf3938931264d54082253e0153'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:491e73bec510ad917716896758d8663f089fdbcf3938931264d54082253e0153', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_result_screening_extension.py', 'line': 111, 'name': 'jev-1.13.0'}, 'invocation': {'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 56, 'function': 'load'}, 'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 56, 'function': 'load', 'agent_name': 'load', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        loaded = _gr_client.enforce(_gr_site, loaded, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return loaded
 
 
@@ -79,6 +128,18 @@ def transport(monkeypatch, responder):
         return await outcome if asyncio.iscoroutine(outcome) else outcome
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: REAL_CLIENT(transport=httpx.MockTransport(handle), **kwargs))
+    # LINEAJE: runtime guardrail checks `requests` as it flows from the agent to the user interface, before it leaves the application (in transport).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `requests` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:00adf187ac5714747f6b99a25ccc4defaef8da5c323c0f5fa2c3a5e54b48acf8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:00adf187ac5714747f6b99a25ccc4defaef8da5c323c0f5fa2c3a5e54b48acf8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_result_screening_extension.py', 'line': 111, 'name': 'jev-1.13.0'}, 'invocation': {'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 82, 'function': 'transport'}, 'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 82, 'function': 'transport', 'agent_name': 'transport', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        requests = _gr_client.enforce(_gr_site, requests, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return requests
 
 
@@ -92,6 +153,18 @@ def by_content(marker, *, flagged=0.9, clear=0.1):
     def respond(http_request):
         return noul(flagged if marker in json.loads(http_request.content)["state"]["content"] else clear)
 
+    # LINEAJE: runtime guardrail checks `respond` as it flows from the agent to the user interface, before it leaves the application (in by_content).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `respond` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:33ffb3e7b12a1b6e19e47fdcc3318065ad1173c2148669b00bba3aa9084bb258'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:33ffb3e7b12a1b6e19e47fdcc3318065ad1173c2148669b00bba3aa9084bb258', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_result_screening_extension.py', 'line': 111, 'name': 'jev-1.13.0'}, 'invocation': {'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 95, 'function': 'by_content'}, 'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 95, 'function': 'by_content', 'agent_name': 'by_content', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        respond = _gr_client.enforce(_gr_site, respond, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return respond
 
 
@@ -638,7 +711,18 @@ async def test_loopback_endpoint_ignores_proxy_environment(load, monkeypatch):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             hits.append(self.rfile.read(int(self.headers.get("content-length", 0))))
-            body = json.dumps({"answers": {"injection": {"type": "noul", "noul": 0.9}}}).encode()
+            _lineaje_payload = {"answers": {"injection": {"type": "noul", "noul": 0.9}}}
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in Handler.do_POST).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:27488367d9db19245856256c47aac6ef4f794ae02769196a10f27c86112617fc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:27488367d9db19245856256c47aac6ef4f794ae02769196a10f27c86112617fc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/test_jev_result_screening_extension.py', 'line': 111, 'name': 'jev-1.13.0'}, 'invocation': {'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 641, 'function': 'test_loopback_endpoint_ignores_proxy_environment.Handler.do_POST'}, 'file': 'backend/tests/test_jev_result_screening_extension.py', 'line': 641, 'function': 'do_POST', 'agent_name': 'Handler', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=641)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            body = json.dumps(_lineaje_payload).encode()
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))

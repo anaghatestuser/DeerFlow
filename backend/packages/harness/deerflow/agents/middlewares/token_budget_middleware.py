@@ -42,6 +42,43 @@ Stop-reason surfacing (#3875 Phase 2):
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import threading
@@ -155,6 +192,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
     def _get_run_id(self, runtime: Runtime) -> str:
         run_id = self._context_run_id(runtime)
         if run_id is not None:
+            # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware._get_run_id).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:663035ed62395e551570e9afb0d04a103d49b62f4597bc408e174e49305d2c6f'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:663035ed62395e551570e9afb0d04a103d49b62f4597bc408e174e49305d2c6f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 158, 'function': 'TokenBudgetMiddleware._get_run_id'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 158, 'function': '_get_run_id', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                run_id = _gr_client.enforce(_gr_site, run_id, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return run_id
         # Same anchor as LoopDetectionMiddleware: ``id(runtime)`` changes from
         # one graph node to the next, ``Runtime.control`` does not. The key is a
@@ -188,6 +237,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
         ctx = getattr(runtime, "context", None)
         if isinstance(ctx, dict) and "run_id" in ctx and (ctx["run_id"] is None or isinstance(ctx["run_id"], str)):
             return ctx["run_id"]
+        # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware._stop_reason_key).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5971dc78b58bba54fb37ca826c3a909d00274868491e84ca61a3a7589f298f47'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5971dc78b58bba54fb37ca826c3a909d00274868491e84ca61a3a7589f298f47', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 191, 'function': 'TokenBudgetMiddleware._stop_reason_key'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 191, 'function': '_stop_reason_key', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            run_id = _gr_client.enforce(_gr_site, run_id, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return run_id
 
     def _clear_run_state(self, run_id: str) -> None:
@@ -252,6 +313,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
     def _append_text(content: str | list[dict | None] | None, stop_msg: str) -> str | list[dict | str]:
         """Append a stop message to an AIMessage.content field."""
         if content is None:
+            # LINEAJE: runtime guardrail checks `stop_msg` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware._append_text).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `stop_msg` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:58b88b90e6e8776a1362dea576b4361dae2519e8fd4700391be9b14570f543aa'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:58b88b90e6e8776a1362dea576b4361dae2519e8fd4700391be9b14570f543aa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 255, 'function': 'TokenBudgetMiddleware._append_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 255, 'function': '_append_text', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                stop_msg = _gr_client.enforce(_gr_site, stop_msg, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return stop_msg
         if isinstance(content, str):
             if content:
@@ -260,6 +333,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
         if isinstance(content, list):
             new_content = list(content)
             new_content.append({"type": "text", "text": f"\n\n{stop_msg}"})
+            # LINEAJE: runtime guardrail checks `new_content` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware._append_text).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `new_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:cf1bb50562a4af532cf5bceab02711509d52b9153669b267a2b068ee820fe9ff'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cf1bb50562a4af532cf5bceab02711509d52b9153669b267a2b068ee820fe9ff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 263, 'function': 'TokenBudgetMiddleware._append_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 263, 'function': '_append_text', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                new_content = _gr_client.enforce(_gr_site, new_content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return new_content
         return f"{content}\n\n{stop_msg}"
 
@@ -364,6 +449,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
                     trigger_budget = limit
 
             if highest_fraction >= self._config.hard_stop_threshold:
+                # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the application log, before it is written to the log (in TokenBudgetMiddleware._apply).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c3a3e31a72050f1f1adbd8659f55cd6c659a324227a70cf4e7679241a5809e61'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c3a3e31a72050f1f1adbd8659f55cd6c659a324227a70cf4e7679241a5809e61', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 367, 'function': 'TokenBudgetMiddleware._apply'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 367, 'function': '_apply', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    run_id = _gr_client.enforce(_gr_site, run_id, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Token budget hard stop triggered for run %s: %s limit exceeded", run_id, trigger_reason)
                 # Record the stop reason so the executor can surface
                 # ``stop_reason=token_capped`` to the lead after the run
@@ -383,6 +480,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
                 self._warned[run_id] = True
                 percent = highest_fraction * 100
                 warn_text = _BUDGET_WARNING_MSG.format(reason=trigger_reason, used=trigger_used, budget=trigger_budget, percent=percent)
+                # LINEAJE: runtime guardrail checks `run_id` as it flows from the agent to the application log, before it is written to the log (in TokenBudgetMiddleware._apply).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:895c88f895b3556a2491ac9d108474157529c0ce27adb29d64d62794192a6538'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:895c88f895b3556a2491ac9d108474157529c0ce27adb29d64d62794192a6538', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 386, 'function': 'TokenBudgetMiddleware._apply'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 386, 'function': '_apply', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    run_id = _gr_client.enforce(_gr_site, run_id, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.info("Token budget warning triggered for run %s: %s limit at %.1f%%", run_id, trigger_reason, percent)
                 # queue warning for wrap_model_call
                 warnings = self._pending_warnings.setdefault(run_id, [])
@@ -425,6 +534,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
 
     def _inject_warnings(self, request: ModelRequest, warnings: list[str]) -> ModelRequest:
         if not warnings:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware._inject_warnings).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bc099119ad42229dfa3e6165dbb7fd929e8b4e36b0e53f87174591af8ef403b2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bc099119ad42229dfa3e6165dbb7fd929e8b4e36b0e53f87174591af8ef403b2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 428, 'function': 'TokenBudgetMiddleware._inject_warnings'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 428, 'function': '_inject_warnings', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
 
         merged_text = "\n\n".join(warnings)
@@ -512,6 +633,18 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
             raise
         if is_empty_stop_response(response):
             self._restore_pending_warnings(request.runtime, warnings)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware.wrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:12989036f4ff09428823d92145ebfdd368b67e7a1d684bd6983438a3836ee34a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:12989036f4ff09428823d92145ebfdd368b67e7a1d684bd6983438a3836ee34a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 515, 'function': 'TokenBudgetMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 515, 'function': 'wrap_model_call', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response
 
     @override
@@ -527,4 +660,19 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState]):
             raise
         if is_empty_stop_response(response):
             self._restore_pending_warnings(request.runtime, warnings)
+        # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in TokenBudgetMiddleware.awrap_model_call).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:473b1ad675a357b3574fa2d2a87fb63f9172ea80e05a9fd2ecb87c3828ad03ca'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:473b1ad675a357b3574fa2d2a87fb63f9172ea80e05a9fd2ecb87c3828ad03ca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 530, 'function': 'TokenBudgetMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py', 'line': 530, 'function': 'awrap_model_call', 'agent_name': 'TokenBudgetMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return response

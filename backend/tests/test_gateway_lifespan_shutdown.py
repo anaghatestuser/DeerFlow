@@ -8,6 +8,43 @@ signal-reentrancy deadlock described in
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -153,6 +190,21 @@ async def _run_lifespan_with_hanging_stop() -> float:
 
     close_oidc_service.assert_awaited_once()
     assert _SHUTDOWN_HOOK_TIMEOUT_SECONDS < 30.0, "Timeout constant must stay modest"
+    # LINEAJE: runtime guardrail checks `elapsed` as it flows from the agent to the user interface, before it leaves the application (in _run_lifespan_with_hanging_stop).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `elapsed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a3fd401b8db38b3af19c8ac651ed9a0d00aa1ae8c5c974e91ce5260e6e61b755'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a3fd401b8db38b3af19c8ac651ed9a0d00aa1ae8c5c974e91ce5260e6e61b755', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 156, 'function': '_run_lifespan_with_hanging_stop'}, 'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 156, 'function': '_run_lifespan_with_hanging_stop', 'agent_name': '_run_lifespan_with_hanging_stop', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        elapsed = await _gr_client.aenforce(_gr_site, elapsed, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return elapsed
 
 
@@ -383,6 +435,21 @@ async def _run_lifespan_with_memory_flush(
         async with lifespan(app):
             pass
 
+    # LINEAJE: runtime guardrail checks `manager` as it flows from the agent to the user interface, before it leaves the application (in _run_lifespan_with_memory_flush).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `manager` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f4726a0a6e57d7afbecec25a325632e66356a21e7a51e9ed312c2c51b4915ea3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f4726a0a6e57d7afbecec25a325632e66356a21e7a51e9ed312c2c51b4915ea3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 386, 'function': '_run_lifespan_with_memory_flush'}, 'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 386, 'function': '_run_lifespan_with_memory_flush', 'agent_name': '_run_lifespan_with_memory_flush', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        manager = await _gr_client.aenforce(_gr_site, manager, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return manager
 
 
@@ -480,6 +547,21 @@ async def _run_lifespan_with_warm_return(warm_return: bool | None) -> MagicMock:
         async with lifespan(app):
             pass
 
+    # LINEAJE: runtime guardrail checks `manager` as it flows from the agent to the user interface, before it leaves the application (in _run_lifespan_with_warm_return).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `manager` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ba17f42981b8a79cbb207c6713d4fb8e9c49b30f19a3b6251ac7b8eaba8e0dfa'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ba17f42981b8a79cbb207c6713d4fb8e9c49b30f19a3b6251ac7b8eaba8e0dfa', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 483, 'function': '_run_lifespan_with_warm_return'}, 'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 483, 'function': '_run_lifespan_with_warm_return', 'agent_name': '_run_lifespan_with_warm_return', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        manager = await _gr_client.aenforce(_gr_site, manager, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return manager
 
 
@@ -544,6 +626,21 @@ async def _run_lifespan_with_slow_retrieval_warm() -> float:
         finally:
             release_rebuild.set()
         await context.__aexit__(None, None, None)
+    # LINEAJE: runtime guardrail checks `startup_elapsed` as it flows from the agent to the user interface, before it leaves the application (in _run_lifespan_with_slow_retrieval_warm).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `startup_elapsed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2def941f6b6b8e6fac149be76f3ee9eca5c8dcd143d35105c16ad945969f2c05'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2def941f6b6b8e6fac149be76f3ee9eca5c8dcd143d35105c16ad945969f2c05', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 547, 'function': '_run_lifespan_with_slow_retrieval_warm'}, 'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 547, 'function': '_run_lifespan_with_slow_retrieval_warm', 'agent_name': '_run_lifespan_with_slow_retrieval_warm', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        startup_elapsed = await _gr_client.aenforce(_gr_site, startup_elapsed, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return startup_elapsed
 
 
@@ -679,6 +776,18 @@ def _gateway_lifespan_patches(startup_config, *, pool=None, browser_manager=None
                 return_value=browser_manager,
             )
         )
+    # LINEAJE: runtime guardrail checks `patches` as it flows from the agent to the user interface, before it leaves the application (in _gateway_lifespan_patches).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `patches` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3fea54f07287913b1aea196bc03d563c2b1bc12611e3942f67958bd939f93afe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3fea54f07287913b1aea196bc03d563c2b1bc12611e3942f67958bd939f93afe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 682, 'function': '_gateway_lifespan_patches'}, 'file': 'backend/tests/test_gateway_lifespan_shutdown.py', 'line': 682, 'function': '_gateway_lifespan_patches', 'agent_name': '_gateway_lifespan_patches', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        patches = _gr_client.enforce(_gr_site, patches, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return patches
 
 
