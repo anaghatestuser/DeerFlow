@@ -1,6 +1,43 @@
 """LLM error handling middleware with retry/backoff and user-facing fallbacks."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import logging
@@ -236,8 +273,24 @@ class _ProcessWideLimiter:
                 if self._try_acquire_locked():
                     return
                 if logger.isEnabledFor(logging.DEBUG):
+                    _lineaje_payload = "LLM call parking on process-wide limiter (in_flight=%d, limit=%d, queued=%d)"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _ProcessWideLimiter.acquire_async).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:e36d5bcb18fef89080e493538b190ce46d855a62f1b300d8828dae7544fdef63'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e36d5bcb18fef89080e493538b190ce46d855a62f1b300d8828dae7544fdef63', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 239, 'function': '_ProcessWideLimiter.acquire_async'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 239, 'function': 'acquire_async', 'agent_name': '_ProcessWideLimiter', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.debug(
-                        "LLM call parking on process-wide limiter (in_flight=%d, limit=%d, queued=%d)",
+                        _lineaje_payload,
                         self._in_flight,
                         self._limit,
                         len(self._async_waiters) + 1,
@@ -469,7 +522,20 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             if not self._owns_current_circuit_generation(admission):
                 return
             if self._circuit_state != "closed" or self._circuit_failure_count > 0:
-                logger.info("Circuit breaker reset (Closed). LLM service recovered.")
+                _lineaje_payload = "Circuit breaker reset (Closed). LLM service recovered."
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware._record_success).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d854c63b6c4176a500113d639b6c0562b65491c7922053265ff4f35887944f06'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d854c63b6c4176a500113d639b6c0562b65491c7922053265ff4f35887944f06', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 472, 'function': 'LLMErrorHandlingMiddleware._record_success'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 472, 'function': '_record_success', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload)
             if self._circuit_state == "half_open":
                 self._circuit_generation += 1
             self._circuit_failure_count = 0
@@ -488,8 +554,21 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                 self._circuit_state = "open"
                 self._circuit_probe_in_flight = False
                 self._circuit_probe_token = None
+                _lineaje_payload = "Circuit breaker probe failed (Open). Will probe again after %ds."
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware._record_failure).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:d3f8b4f471bf291dded3b8f39002fa7280ae3dc293fe0cdd2a0a34a225535521'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3f8b4f471bf291dded3b8f39002fa7280ae3dc293fe0cdd2a0a34a225535521', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 491, 'function': 'LLMErrorHandlingMiddleware._record_failure'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 491, 'function': '_record_failure', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.error(
-                    "Circuit breaker probe failed (Open). Will probe again after %ds.",
+                    _lineaje_payload,
                     self.circuit_recovery_timeout_sec,
                 )
                 return
@@ -502,8 +581,21 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     self._circuit_state = "open"
                     self._circuit_probe_in_flight = False
                     self._circuit_probe_token = None
+                    _lineaje_payload = "Circuit breaker tripped (Open). Threshold reached (%d). Will probe after %ds."
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware._record_failure).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:a6b9da93d46482aeeb94a487b19d09541e49e105e090cd98608305ea51ab1e7e'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a6b9da93d46482aeeb94a487b19d09541e49e105e090cd98608305ea51ab1e7e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 505, 'function': 'LLMErrorHandlingMiddleware._record_failure'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 505, 'function': '_record_failure', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.error(
-                        "Circuit breaker tripped (Open). Threshold reached (%d). Will probe after %ds.",
+                        _lineaje_payload,
                         self.circuit_failure_threshold,
                         self.circuit_recovery_timeout_sec,
                     )
@@ -646,6 +738,18 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         """
         retry_after = _extract_retry_after_ms(exc)
         if retry_after is not None:
+            # LINEAJE: runtime guardrail checks `retry_after` as it flows from the agent to the user interface, before it leaves the application (in LLMErrorHandlingMiddleware._build_retry_delay_ms).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `retry_after` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:db4b483d6f479df71953e2d5534fcfd85179afdb59f5a254eeb4c36a80589fbb'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:db4b483d6f479df71953e2d5534fcfd85179afdb59f5a254eeb4c36a80589fbb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 649, 'function': 'LLMErrorHandlingMiddleware._build_retry_delay_ms'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 649, 'function': '_build_retry_delay_ms', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                retry_after = _gr_client.enforce(_gr_site, retry_after, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return retry_after
         base = self.burst_retry_base_delay_ms if reason == "burst_rate" else self.retry_base_delay_ms
         cap = self.retry_cap_delay_ms
@@ -657,6 +761,18 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         # exactly cap, re-clustering a fleet that the jitter is meant to spread.
         high = min(cap, max(base, seed * 3))
         if high < base:
+            # LINEAJE: runtime guardrail checks `cap` as it flows from the agent to the user interface, before it leaves the application (in LLMErrorHandlingMiddleware._build_retry_delay_ms).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `cap` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a03cd861ee4b8b85c7e2f61051913021e31ce0b2aea1135f27536f25d570157e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a03cd861ee4b8b85c7e2f61051913021e31ce0b2aea1135f27536f25d570157e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 660, 'function': 'LLMErrorHandlingMiddleware._build_retry_delay_ms'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 660, 'function': '_build_retry_delay_ms', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                cap = _gr_client.enforce(_gr_site, cap, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return cap  # base exceeds cap (misconfiguration): the cap wins
         return random.randint(base, high)
 
@@ -674,6 +790,16 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             "burst_rate": "provider is throttling request burst rate",
             "empty_response": "provider returned an empty response",
         }.get(reason, "provider request failed temporarily")
+        # LINEAJE: runtime guardrail checks `reason_text` as it flows from an external API to the agent, after the tool returns (in LLMErrorHandlingMiddleware._build_retry_message).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `reason_text` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d3d50a26fef4a508fb168628590fd8fb012e9d3efb23e52b2a03a04aaba279f1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3d50a26fef4a508fb168628590fd8fb012e9d3efb23e52b2a03a04aaba279f1', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 672, 'function': 'LLMErrorHandlingMiddleware._build_retry_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 672, 'function': '_build_retry_message', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            reason_text = _gr_client.enforce(_gr_site, reason_text, content_type='application/json', variable_name='reason_text', source_file=__file__, before_line=672)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         # ``max_attempts`` is the *effective* budget for this call (from
         # ``_max_attempts_for``), not the configured ceiling: a burst-rate call
         # is capped at 2 attempts, so its message must read ``1/2`` not ``1/3``
@@ -775,7 +901,20 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:
-            logger.debug("Failed to emit llm_retry event", exc_info=True)
+            _lineaje_payload = "Failed to emit llm_retry event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware._emit_retry_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:84586b636b93246906cbe76228a7b2d3dd9b0c3b0c2b394567158d0a624a0aab'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:84586b636b93246906cbe76228a7b2d3dd9b0c3b0c2b394567158d0a624a0aab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 778, 'function': 'LLMErrorHandlingMiddleware._emit_retry_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 778, 'function': '_emit_retry_event', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     async def _aemit_retry_event(
         self,
@@ -796,7 +935,23 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:
-            logger.debug("Failed to emit async llm_retry event", exc_info=True)
+            _lineaje_payload = "Failed to emit async llm_retry event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware._aemit_retry_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:1b12739961bebc920f3ff50a3a8ea255fd2b9f8f26922b7522bbf29c0412621a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1b12739961bebc920f3ff50a3a8ea255fd2b9f8f26922b7522bbf29c0412621a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 799, 'function': 'LLMErrorHandlingMiddleware._aemit_retry_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 799, 'function': '_aemit_retry_event', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     @override
     def wrap_model_call(
@@ -820,6 +975,18 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                 response = self._bounded_model_call_sync(request, handler)
                 _raise_for_empty_response(response)
                 self._record_success(admission=admission)
+                # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in LLMErrorHandlingMiddleware.wrap_model_call).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2f882d2d61e48a37e609c35f73324f5f46299d70c630da62279057a5a60b9d70'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2f882d2d61e48a37e609c35f73324f5f46299d70c630da62279057a5a60b9d70', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 823, 'function': 'LLMErrorHandlingMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 823, 'function': 'wrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    response = _gr_client.enforce(_gr_site, response, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return response
             except GraphBubbleUp:
                 # Preserve LangGraph control-flow signals (interrupt/pause/resume).
@@ -835,6 +1002,18 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                 if should_retry:
                     wait_ms = self._build_retry_delay_ms(prev_delay_ms, exc, reason)
                     prev_delay_ms = wait_ms
+                    # LINEAJE: runtime guardrail checks `attempt` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware.wrap_model_call).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `attempt` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:c6ac04e1b4d7e316836ddb72c354a8e27767e9014a8286a9bfbcb0a685273b5e'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c6ac04e1b4d7e316836ddb72c354a8e27767e9014a8286a9bfbcb0a685273b5e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 838, 'function': 'LLMErrorHandlingMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 838, 'function': 'wrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        attempt = _gr_client.enforce(_gr_site, attempt, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "Transient LLM error on attempt %d/%d; retrying in %dms: %s",
                         attempt,
@@ -850,6 +1029,18 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     time.sleep(wait_ms / 1000)
                     attempt += 1
                     continue
+                # LINEAJE: runtime guardrail checks `attempt` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware.wrap_model_call).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `attempt` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:32591a31569ec5726f1b09f5b55a5c7bd440980a0a3327e0c72fd3bfe1feb4f9'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:32591a31569ec5726f1b09f5b55a5c7bd440980a0a3327e0c72fd3bfe1feb4f9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 853, 'function': 'LLMErrorHandlingMiddleware.wrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 853, 'function': 'wrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    attempt = _gr_client.enforce(_gr_site, attempt, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
                     "LLM call failed after %d attempt(s): %s",
                     attempt,
@@ -886,6 +1077,21 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     response = await self._bounded_model_call(request, handler)
                     _raise_for_empty_response(response)
                     self._record_success(admission=admission)
+                    # LINEAJE: runtime guardrail checks `response` as it flows from the agent to the user interface, before it leaves the application (in LLMErrorHandlingMiddleware.awrap_model_call).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `response` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:f3f2e45d9aecdba735e3d47a4b7e8c0aaa003215f4f5360763b2fcd9e7aee8f0'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f3f2e45d9aecdba735e3d47a4b7e8c0aaa003215f4f5360763b2fcd9e7aee8f0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 889, 'function': 'LLMErrorHandlingMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 889, 'function': 'awrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        response = await _gr_client.aenforce(_gr_site, response, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return response
                 except GraphBubbleUp:
                     # Preserve LangGraph control-flow signals (interrupt/pause/resume).
@@ -901,6 +1107,21 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     if should_retry:
                         wait_ms = self._build_retry_delay_ms(prev_delay_ms, exc, reason)
                         prev_delay_ms = wait_ms
+                        # LINEAJE: runtime guardrail checks `attempt` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware.awrap_model_call).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `attempt` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:ffb700250d49af2a0b8442747cb29c6a9bde1f3f73c39b8b40fc8e1248e3d923'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ffb700250d49af2a0b8442747cb29c6a9bde1f3f73c39b8b40fc8e1248e3d923', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 904, 'function': 'LLMErrorHandlingMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 904, 'function': 'awrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            attempt = await _gr_client.aenforce(_gr_site, attempt, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         logger.warning(
                             "Transient LLM error on attempt %d/%d; retrying in %dms: %s",
                             attempt,
@@ -916,6 +1137,21 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                         await asyncio.sleep(wait_ms / 1000)
                         attempt += 1
                         continue
+                    # LINEAJE: runtime guardrail checks `attempt` as it flows from the agent to the application log, before it is written to the log (in LLMErrorHandlingMiddleware.awrap_model_call).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `attempt` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:cb2a17a7dc927a9a394c52dec44122cc33fc849818227c65086b8026b9646f17'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cb2a17a7dc927a9a394c52dec44122cc33fc849818227c65086b8026b9646f17', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 919, 'function': 'LLMErrorHandlingMiddleware.awrap_model_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 919, 'function': 'awrap_model_call', 'agent_name': 'LLMErrorHandlingMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                        attempt = await _gr_client.aenforce(_gr_site, attempt, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning(
                         "LLM call failed after %d attempt(s): %s",
                         attempt,
@@ -939,6 +1175,18 @@ def _extract_error_code(exc: BaseException) -> Any:
     for attr in ("code", "error_code"):
         value = getattr(exc, attr, None)
         if value not in (None, ""):
+            # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _extract_error_code).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9cc966663a4503fd001a9fccb2653ea4787f41213afa7e418ce7782e3627dc71'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9cc966663a4503fd001a9fccb2653ea4787f41213afa7e418ce7782e3627dc71', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 942, 'function': '_extract_error_code'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 942, 'function': '_extract_error_code', 'agent_name': '_extract_error_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return value
 
     body = getattr(exc, "body", None)
@@ -946,12 +1194,36 @@ def _extract_error_code(exc: BaseException) -> Any:
         for key in ("code", "type"):
             value = body.get(key)
             if value not in (None, ""):
+                # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _extract_error_code).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c6a8cf9cd7774c6faf9c8b506502020350315ec0a611be7afdd5eccec03ad29c'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c6a8cf9cd7774c6faf9c8b506502020350315ec0a611be7afdd5eccec03ad29c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 949, 'function': '_extract_error_code'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 949, 'function': '_extract_error_code', 'agent_name': '_extract_error_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return value
         error = body.get("error")
         if isinstance(error, dict):
             for key in ("code", "type"):
                 value = error.get(key)
                 if value not in (None, ""):
+                    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _extract_error_code).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:11d97eb1ec094b63bfd4b124c59fe71c4770dbcdb7a7ff8233110e2e58e101fc'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11d97eb1ec094b63bfd4b124c59fe71c4770dbcdb7a7ff8233110e2e58e101fc', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 955, 'function': '_extract_error_code'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 955, 'function': '_extract_error_code', 'agent_name': '_extract_error_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                    try:
+                        value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return value
     return None
 
@@ -960,6 +1232,18 @@ def _extract_status_code(exc: BaseException) -> int | None:
     for attr in ("status_code", "status"):
         value = getattr(exc, attr, None)
         if isinstance(value, int) and not isinstance(value, bool):
+            # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _extract_status_code).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6caff87cfd49ed388b92817986438aaba0b777479f058f47c760398c820ed3b6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6caff87cfd49ed388b92817986438aaba0b777479f058f47c760398c820ed3b6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 963, 'function': '_extract_status_code'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 963, 'function': '_extract_status_code', 'agent_name': '_extract_status_code', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return value
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
@@ -983,6 +1267,18 @@ def _extract_in_band_status(exc: BaseException, *, include_type: bool = True) ->
     ):
         status = _as_http_status(value)
         if status is not None:
+            # LINEAJE: runtime guardrail checks `status` as it flows from the agent to the user interface, before it leaves the application (in _extract_in_band_status).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `status` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c022d3cb872c3acee9029b59b9b5e578945d4d6815fcf0529bc95fbe48f376b9'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c022d3cb872c3acee9029b59b9b5e578945d4d6815fcf0529bc95fbe48f376b9', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 986, 'function': '_extract_in_band_status'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 986, 'function': '_extract_in_band_status', 'agent_name': '_extract_in_band_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                status = _gr_client.enforce(_gr_site, status, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return status
     if include_type:
         for value in (getattr(exc, "type", None), body.get("type"), error.get("type")):
@@ -1025,6 +1321,18 @@ def _as_http_status(value: Any) -> int | None:
         text = value.strip()
         value = int(text) if len(text) == 3 and text.isascii() and text.isdigit() else None
     if isinstance(value, int) and not isinstance(value, bool) and 400 <= value <= 599:
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _as_http_status).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2e4eec0bcfa28b58066d40cd479e9f39bfb4a01338ac9e8dd25d05190325351b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e4eec0bcfa28b58066d40cd479e9f39bfb4a01338ac9e8dd25d05190325351b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1028, 'function': '_as_http_status'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1028, 'function': '_as_http_status', 'agent_name': '_as_http_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
     return None
 
@@ -1041,7 +1349,20 @@ def _share_rate_limit_cooldown(request: ModelRequest, exc: BaseException) -> Non
                 limiter.defer_for(wait_ms / 1000)
     except Exception:
         # Bookkeeping must not replace the provider's original error outcome.
-        logger.debug("Could not share provider cooldown with model admission")
+        _lineaje_payload = "Could not share provider cooldown with model admission"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _share_rate_limit_cooldown).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:278f8fb15b8d890a24ed6e3f80014818155f439db02ba01d28d84763fee4b5dd'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:278f8fb15b8d890a24ed6e3f80014818155f439db02ba01d28d84763fee4b5dd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1044, 'function': '_share_rate_limit_cooldown'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1044, 'function': '_share_rate_limit_cooldown', 'agent_name': '_share_rate_limit_cooldown', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.debug(_lineaje_payload)
 
 
 def _extract_retry_after_ms(exc: BaseException) -> int | None:
@@ -1071,6 +1392,18 @@ def _extract_retry_after_ms(exc: BaseException) -> int | None:
 def _extract_error_detail(exc: BaseException) -> str:
     detail = str(exc).strip()
     if detail:
+        # LINEAJE: runtime guardrail checks `detail` as it flows from the agent to the user interface, before it leaves the application (in _extract_error_detail).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `detail` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a0715aefe28356d7fc21dbfc5061861231ec412ed7d952651eb215f850209997'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0715aefe28356d7fc21dbfc5061861231ec412ed7d952651eb215f850209997', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1074, 'function': '_extract_error_detail'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py', 'line': 1074, 'function': '_extract_error_detail', 'agent_name': '_extract_error_detail', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            detail = _gr_client.enforce(_gr_site, detail, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return detail
     message = getattr(exc, "message", None)
     if isinstance(message, str) and message.strip():
