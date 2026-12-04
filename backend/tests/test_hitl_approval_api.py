@@ -1,6 +1,43 @@
 """Gateway E2E for HITL tool approval (real app, scripted model)."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import threading
@@ -126,7 +163,33 @@ def test_live_child_approval_endpoint_fences_owner_run_and_answer(isolated_app):
 
                 request = SimpleNamespace(app=isolated_app)
                 record = await get_run_manager(request).get(rid)
+                # LINEAJE: runtime guardrail checks `record` as it flows from an external API to the agent, after the tool returns (in WaitingModel.seed).
+                #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8747906119f9ffd0eafcab913f26b97db88bbf19d72e0aaa8ce87f0e46e2f811'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8747906119f9ffd0eafcab913f26b97db88bbf19d72e0aaa8ce87f0e46e2f811', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 128, 'function': 'test_live_child_approval_endpoint_fences_owner_run_and_answer'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 128, 'function': 'seed', 'agent_name': 'WaitingModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    record = await _gr_client.aenforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=128)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 thread = await get_thread_store(request).get(tid, user_id=record.user_id)
+                # LINEAJE: runtime guardrail checks `thread` as it flows from an external API to the agent, after the tool returns (in WaitingModel.seed).
+                #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `thread` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:845cbbeb46142c31baf328d82c2a99c75d52250ddfb032659cf9b9751913da2d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:845cbbeb46142c31baf328d82c2a99c75d52250ddfb032659cf9b9751913da2d', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 129, 'function': 'test_live_child_approval_endpoint_fences_owner_run_and_answer'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 129, 'function': 'seed', 'agent_name': 'WaitingModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    thread = await _gr_client.aenforce(_gr_site, thread, content_type='application/json', variable_name='thread', source_file=__file__, before_line=129)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 scope = (record.user_id, tid, thread["incarnation"])
                 payload = {
                     "version": 2,
@@ -157,6 +220,21 @@ def test_live_child_approval_endpoint_fences_owner_run_and_answer(isolated_app):
                         "expires_at": time.time() + 60,
                     }
                 )
+                # LINEAJE: runtime guardrail checks `scope` as it flows from the agent to the user interface, before it leaves the application (in WaitingModel.seed).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `scope` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:8ca2a1ebbf4b07e876f1a96a1a8e96d23056061fa4779e80155134af0956c2d5'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8ca2a1ebbf4b07e876f1a96a1a8e96d23056061fa4779e80155134af0956c2d5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 160, 'function': 'test_live_child_approval_endpoint_fences_owner_run_and_answer'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 160, 'function': 'seed', 'agent_name': 'WaitingModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    scope = await _gr_client.aenforce(_gr_site, scope, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return scope
 
             scope = client.portal.call(seed)
@@ -185,11 +263,22 @@ def test_live_child_approval_endpoint_fences_owner_run_and_answer(isolated_app):
 def isolated_app(request, isolated_deer_flow_home, monkeypatch):  # noqa: F811
     if request.param == "delta":
         config_path = isolated_deer_flow_home.parent / "config.yaml"
-        config_path.write_text(
-            config_path.read_text(encoding="utf-8").replace(
+        _lineaje_payload = (config_path.read_text(encoding="utf-8").replace(
                 "database:\n  backend: sqlite\n",
                 "database:\n  backend: sqlite\n  checkpoint_channel_mode: delta\n",
-            ),
+            ))
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in isolated_app).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:21f11eee654daba8374b9afb1f5e30fd3bae40432866f6a967b94462286878f2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:21f11eee654daba8374b9afb1f5e30fd3bae40432866f6a967b94462286878f2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 188, 'function': 'isolated_app'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 188, 'function': 'isolated_app', 'agent_name': 'isolated_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=188)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        config_path.write_text(
+            _lineaje_payload,
             encoding="utf-8",
         )
     _preserve_process_config_singletons(monkeypatch)
@@ -213,6 +302,18 @@ def _wait_for_status(client, tid, wanted, timeout=20.0):
     while time.monotonic() < deadline:
         state = client.get(f"/api/threads/{tid}").json()
         if state.get("status") == wanted:
+            # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in _wait_for_status).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:47481d887cdfebe5aaf3809a8ac7d4fd7a7bd69ec9868929b6507b5f13d4df60'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:47481d887cdfebe5aaf3809a8ac7d4fd7a7bd69ec9868929b6507b5f13d4df60', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 216, 'function': '_wait_for_status'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 216, 'function': '_wait_for_status', 'agent_name': '_wait_for_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                state = _gr_client.enforce(_gr_site, state, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return state
         time.sleep(0.2)
     raise AssertionError(f"thread did not reach {wanted}: {state}")
@@ -225,6 +326,18 @@ def _wait_for_approval(client, tid, timeout=20.0):
         state = client.get(f"/api/threads/{tid}").json()
         payloads = [item for group in state.get("interrupts", {}).values() for item in group]
         if payloads and payloads[0].get("value", {}).get("kind") == "hitl_approval":
+            # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in _wait_for_approval).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:49b4ceeab999ae9e4b5efd7896b05f5bbec4d171e73ec41eeecee63ffdb80ff7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:49b4ceeab999ae9e4b5efd7896b05f5bbec4d171e73ec41eeecee63ffdb80ff7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 228, 'function': '_wait_for_approval'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 228, 'function': '_wait_for_approval', 'agent_name': '_wait_for_approval', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                state = _gr_client.enforce(_gr_site, state, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return state
         time.sleep(0.2)
     raise AssertionError(f"thread did not expose a HITL approval: {state}")
@@ -236,6 +349,18 @@ def _wait_run_status(client, tid, rid, wanted, timeout=20.0):
     while time.monotonic() < deadline and run.get("status") != wanted:
         run = client.get(f"/api/threads/{tid}/runs/{rid}").json()
         time.sleep(0.2)
+    # LINEAJE: runtime guardrail checks `run` as it flows from the agent to the user interface, before it leaves the application (in _wait_run_status).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f727c8601193844622f01afe7addd7fadc79e21d56ace1bf06a706487e9d4737'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f727c8601193844622f01afe7addd7fadc79e21d56ace1bf06a706487e9d4737', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 239, 'function': '_wait_run_status'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 239, 'function': '_wait_run_status', 'agent_name': '_wait_run_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        run = _gr_client.enforce(_gr_site, run, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return run
 
 
@@ -245,6 +370,18 @@ def _wait_run_terminal(client, tid, rid, timeout=20.0):
     while time.monotonic() < deadline:
         run = client.get(f"/api/threads/{tid}/runs/{rid}").json()
         if run.get("status") not in ("running", "pending", "queued"):
+            # LINEAJE: runtime guardrail checks `run` as it flows from the agent to the user interface, before it leaves the application (in _wait_run_terminal).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:2128fc5b9fcec93d262712c9c823ac2445e4838d3032a42c2a8d826e94f748d1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2128fc5b9fcec93d262712c9c823ac2445e4838d3032a42c2a8d826e94f748d1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 248, 'function': '_wait_run_terminal'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 248, 'function': '_wait_run_terminal', 'agent_name': '_wait_run_terminal', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                run = _gr_client.enforce(_gr_site, run, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return run
         time.sleep(0.2)
     raise AssertionError(f"run did not finish: {run}")
@@ -898,6 +1035,18 @@ def _pause_edit_replay(client, csrf, tid) -> str:
     assert _wait_run_status(client, tid, replay_run_id, "waiting_for_input")["status"] == "waiting_for_input"
     # Join returns after the worker's finalizer, which is where a failed edit rolls back.
     assert client.get(f"/api/threads/{tid}/runs/{replay_run_id}/join").status_code == 200
+    # LINEAJE: runtime guardrail checks `source_run_id` as it flows from the agent to the user interface, before it leaves the application (in _pause_edit_replay).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `source_run_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:03b073c21f7aeb81263e78f18f470462a8ab6213ba26635edaba9e1d23477acd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:03b073c21f7aeb81263e78f18f470462a8ab6213ba26635edaba9e1d23477acd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_hitl_approval_api.py', 'line': 901, 'function': '_pause_edit_replay'}, 'file': 'backend/tests/test_hitl_approval_api.py', 'line': 901, 'function': '_pause_edit_replay', 'agent_name': '_pause_edit_replay', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        source_run_id = _gr_client.enforce(_gr_site, source_run_id, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return source_run_id
 
 

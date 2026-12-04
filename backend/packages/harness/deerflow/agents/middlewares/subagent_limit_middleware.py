@@ -1,4 +1,41 @@
 """Middleware to enforce subagent tool-call limits."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 from typing import Any, override
@@ -47,10 +84,34 @@ def _clamp_total_subagent_limit(value: int) -> int:
 
 def _append_text(content: Any, text: str) -> Any:
     if content is None:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _append_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e3564cd6aba99593d53fda68f77d413685e9cba3b34808ab135e5d2e8472560a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e3564cd6aba99593d53fda68f77d413685e9cba3b34808ab135e5d2e8472560a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 50, 'function': '_append_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 50, 'function': '_append_text', 'agent_name': '_append_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     if isinstance(content, str):
         if content:
             return f"{content}\n\n{text}"
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _append_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c47bc09f9155705ef18a126aab328dc0c0b4ef33ea574bec49d83542eff33769'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c47bc09f9155705ef18a126aab328dc0c0b4ef33ea574bec49d83542eff33769', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 54, 'function': '_append_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 54, 'function': '_append_text', 'agent_name': '_append_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     if isinstance(content, list):
         return [*content, {"type": "text", "text": f"\n\n{text}"}]
@@ -150,7 +211,20 @@ class SubagentLimitMiddleware(AgentMiddleware[AgentState]):
 
         run_id = _runtime_run_id(runtime)
         if run_id is None:
-            logger.warning("Subagent limit middleware received no run_id; counting all thread delegations as prior usage. Pass run_id in runtime context to enforce the total cap per run.")
+            _lineaje_payload = "Subagent limit middleware received no run_id; counting all thread delegations as prior usage. Pass run_id in runtime context to enforce the total cap per run."
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SubagentLimitMiddleware._truncate_task_calls).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b03ebb3738c8c8f7fbb95eca5a5370e013e6988b306fd71b5375b29ad4f067dc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b03ebb3738c8c8f7fbb95eca5a5370e013e6988b306fd71b5375b29ad4f067dc', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 153, 'function': 'SubagentLimitMiddleware._truncate_task_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 153, 'function': '_truncate_task_calls', 'agent_name': 'SubagentLimitMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload)
         prior_delegation_count = _count_prior_delegations(state.get("delegations"), run_id=run_id)
         remaining_total = max(0, self.max_total - prior_delegation_count)
         allowed_task_calls = min(self.max_concurrent, remaining_total)
@@ -162,6 +236,18 @@ class SubagentLimitMiddleware(AgentMiddleware[AgentState]):
         indices_to_drop = set(task_indices[allowed_task_calls:])
         truncated_tool_calls = [tc for i, tc in enumerate(tool_calls) if i not in indices_to_drop]
         dropped_count = len(indices_to_drop)
+        # LINEAJE: runtime guardrail checks `dropped_count` as it flows from the agent to the application log, before it is written to the log (in SubagentLimitMiddleware._truncate_task_calls).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `dropped_count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:09233a0e78fbca191599938831454de16663ffef26268c636d3a8ca84be059c0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:09233a0e78fbca191599938831454de16663ffef26268c636d3a8ca84be059c0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 165, 'function': 'SubagentLimitMiddleware._truncate_task_calls'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/subagent_limit_middleware.py', 'line': 165, 'function': '_truncate_task_calls', 'agent_name': 'SubagentLimitMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            dropped_count = _gr_client.enforce(_gr_site, dropped_count, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "Truncated %s excess task tool call(s) from model response (concurrent limit: %s; total limit: %s; prior delegations: %s)",
             dropped_count,

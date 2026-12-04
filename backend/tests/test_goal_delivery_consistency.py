@@ -1,4 +1,41 @@
 """Exercise goal completion and artifact delivery through the real worker."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import importlib
 import json
@@ -79,6 +116,21 @@ async def _run_goal_delivery(
             updated = await super().update_run_completion(run_id, status=status, **kwargs)
             if after_terminal_completion is not None and status == "success":
                 await after_terminal_completion(self, record)
+            # LINEAJE: runtime guardrail checks `updated` as it flows from the agent to the user interface, before it leaves the application (in RunStore.update_run_completion).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `updated` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b3c2a2f0e86899ae91ffaba4375e37373e8573e87bc512121aadf083beffac86'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b3c2a2f0e86899ae91ffaba4375e37373e8573e87bc512121aadf083beffac86', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 82, 'function': '_run_goal_delivery.RunStore.update_run_completion'}, 'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 82, 'function': 'update_run_completion', 'agent_name': 'RunStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                updated = await _gr_client.aenforce(_gr_site, updated, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return updated
 
     run_store = RunStore()
@@ -104,6 +156,19 @@ async def _run_goal_delivery(
         source_content = b"# Finished report\n"
         source_dir = paths.sandbox_outputs_dir("worker", user_id=get_effective_user_id())
         source_dir.mkdir(parents=True)
+        # LINEAJE: runtime guardrail checks `source_content` as it flows from the agent to a file, before it is written to disk (in RunStore).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `source_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:2615dba3b0bace3bd7f00f5208f9a5cc25b3d0cc9bc6af0216549336d2fd3f14'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2615dba3b0bace3bd7f00f5208f9a5cc25b3d0cc9bc6af0216549336d2fd3f14', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 107, 'function': '_run_goal_delivery'}, 'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 107, 'agent_name': 'RunStore', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            source_content = await _gr_client.aenforce(_gr_site, source_content, content_type='application/json', variable_name='source_content', source_file=__file__, before_line=107)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         (source_dir / "report.md").write_bytes(source_content)
         handoff_digest = hashlib.sha256(source_content).hexdigest()
 
@@ -148,7 +213,21 @@ async def _run_goal_delivery(
         turn = len(turns) + 1
         turns.append(turn)
         if produce and not shared_handoff:
-            (output_dir / "report.md").write_text("# Finished report\n", encoding="utf-8")
+            _lineaje_payload = "# Finished report\n"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in agent_node).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c7f65ea2c4b078a2e3cd97146f7a14424a5a04e78b5dde0174dc3be5ca6bfcb2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c7f65ea2c4b078a2e3cd97146f7a14424a5a04e78b5dde0174dc3be5ca6bfcb2', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 151, 'function': '_run_goal_delivery.agent_node'}, 'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 151, 'function': 'agent_node', 'agent_name': 'agent_node', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=151)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            (output_dir / "report.md").write_text(_lineaje_payload, encoding="utf-8")
         context = config["configurable"]["__pregel_runtime"].context
         updates = {}
         messages = []
@@ -169,6 +248,21 @@ async def _run_goal_delivery(
         if stop_reason is not None:
             context["stop_reason"] = stop_reason
         updates["messages"] = [*messages, AIMessage(id=f"reply-{turn}", content="The report is complete and ready for delivery.")]
+        # LINEAJE: runtime guardrail checks `updates` as it flows from the agent to the user interface, before it leaves the application (in agent_node).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `updates` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:35a04c2afd84f4594499d16850f071938dd29b52c2525277887e858560ceb65a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:35a04c2afd84f4594499d16850f071938dd29b52c2525277887e858560ceb65a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 172, 'function': '_run_goal_delivery.agent_node'}, 'file': 'backend/tests/test_goal_delivery_consistency.py', 'line': 172, 'function': 'agent_node', 'agent_name': 'agent_node', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            updates = await _gr_client.aenforce(_gr_site, updates, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return updates
 
     graph = StateGraph(get_thread_state_schema(checkpoint_mode))

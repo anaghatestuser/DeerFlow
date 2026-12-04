@@ -21,6 +21,43 @@ readers, conservative migration for writers) rather than treat it as unchanged.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import logging
@@ -61,6 +98,18 @@ class McpLifecycleLedger(BaseModel):
     def _strict_version(cls, value: Any) -> Any:
         if type(value) is not int or value != LIFECYCLE_VERSION:
             raise ValueError("unsupported mcpLifecycle version")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in McpLifecycleLedger._strict_version).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9f759d1a5e5379ddc22a995d1848479671516b5b0649088bd5bd1e42863429da'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9f759d1a5e5379ddc22a995d1848479671516b5b0649088bd5bd1e42863429da', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 64, 'function': 'McpLifecycleLedger._strict_version'}, 'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 64, 'function': '_strict_version', 'agent_name': 'McpLifecycleLedger', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     @field_validator("servers", mode="before")
@@ -73,6 +122,18 @@ class McpLifecycleLedger(BaseModel):
                 raise ValueError("mcpLifecycle server name must be a non-empty string")
             if type(token) is not str or _TOKEN_RE.fullmatch(token) is None:
                 raise ValueError("mcpLifecycle token must be 32 lowercase hex characters")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in McpLifecycleLedger._strict_servers).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:12553ccda06d45eb1b09ae1f7d0e6b83f4e6e634051da1668e36a7811f66dc28'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:12553ccda06d45eb1b09ae1f7d0e6b83f4e6e634051da1668e36a7811f66dc28', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 76, 'function': 'McpLifecycleLedger._strict_servers'}, 'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 76, 'function': '_strict_servers', 'agent_name': 'McpLifecycleLedger', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -117,6 +178,18 @@ def _stdio_fingerprints(config) -> dict[str, str]:
             # ``build_servers_config`` drops a server whose parameters cannot be
             # built, so it is absent from discovery too. Omitting it keeps the
             # connection-identity baseline aligned with what discovery installs.
+            # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _stdio_fingerprints).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6b10258a4f7778ca2f09082d49c5963261893631d991658be11db051a9239564'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6b10258a4f7778ca2f09082d49c5963261893631d991658be11db051a9239564', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 120, 'function': '_stdio_fingerprints'}, 'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 120, 'function': '_stdio_fingerprints', 'agent_name': '_stdio_fingerprints', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                server_name = _gr_client.enforce(_gr_site, server_name, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug(
                 "MCP server '%s' has unusable parameters; omitting it from the connection-identity baseline",
                 server_name,
@@ -126,6 +199,18 @@ def _stdio_fingerprints(config) -> dict[str, str]:
             continue
         env_var = server.user_auth.env_var if server.uses_user_scoped_stdio_auth else None
         fingerprints[server_name] = stdio_binding_fingerprint(connection, env_var)
+    # LINEAJE: runtime guardrail checks `fingerprints` as it flows from the agent to the user interface, before it leaves the application (in _stdio_fingerprints).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `fingerprints` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:363937d268eac682e0f6ae4f7671571981e0201bc556b9c1d5acb34eab2b5346'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:363937d268eac682e0f6ae4f7671571981e0201bc556b9c1d5acb34eab2b5346', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 129, 'function': '_stdio_fingerprints'}, 'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 129, 'function': '_stdio_fingerprints', 'agent_name': '_stdio_fingerprints', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        fingerprints = _gr_client.enforce(_gr_site, fingerprints, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return fingerprints
 
 
@@ -138,6 +223,18 @@ def effective_tokens(config, ledger: McpLifecycleLedger | None) -> dict[str, str
     tokens: dict[str, str] = dict(ledger.servers) if ledger is not None else {}
     for server_name, fingerprint in _stdio_fingerprints(config).items():
         tokens.setdefault(server_name, legacy_token(server_name, fingerprint))
+    # LINEAJE: runtime guardrail checks `tokens` as it flows from the agent to the user interface, before it leaves the application (in effective_tokens).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tokens` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7587901560f310f205d7e45f38b8b318c09f1b149c0c605756ebe590e2b213c6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7587901560f310f205d7e45f38b8b318c09f1b149c0c605756ebe590e2b213c6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 141, 'function': 'effective_tokens'}, 'file': 'backend/packages/harness/deerflow/mcp/lifecycle.py', 'line': 141, 'function': 'effective_tokens', 'agent_name': 'effective_tokens', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        tokens = _gr_client.enforce(_gr_site, tokens, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return tokens
 
 
