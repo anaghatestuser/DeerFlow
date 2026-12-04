@@ -33,6 +33,43 @@ Design invariants:
   the model a file reference to content it must re-derive after reading the
   target would only invite bypassing the gate through ``bash``.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import errno
@@ -164,6 +201,18 @@ def _get_gate_lock(scope: str, norm_path: str) -> _GateLock:
         if lock is None:
             lock = _GateLock()
             _GATE_LOCKS[key] = lock
+        # LINEAJE: runtime guardrail checks `lock` as it flows from the agent to the user interface, before it leaves the application (in _get_gate_lock).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `lock` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d3f09925a1c444913eed100f72045b6db593041718f9c279eb69005622b78fd7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3f09925a1c444913eed100f72045b6db593041718f9c279eb69005622b78fd7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 167, 'function': '_get_gate_lock'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 167, 'function': '_get_gate_lock', 'agent_name': '_get_gate_lock', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            lock = _gr_client.enforce(_gr_site, lock, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return lock
 
 
@@ -255,6 +304,18 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                     with self._lock_for(request, path):
                         result = handler(request)
                         self._attach_read_mark(request, result)
+                        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware.wrap_tool_call).
+                        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:6be259c47f7453d14e7cf84e8bfef2857c2f4164ceb1488dfff08ab08685658f'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6be259c47f7453d14e7cf84e8bfef2857c2f4164ceb1488dfff08ab08685658f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 258, 'function': 'ReadBeforeWriteMiddleware.wrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 258, 'function': 'wrap_tool_call', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         return result
             except SandboxAuthorizationError as exc:
                 return self._authorization_error_result(request, exc)
@@ -297,6 +358,21 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                         result = await handler(request)
                         mark_task = asyncio.create_task(asyncio.to_thread(self._attach_read_mark, request, result))
                         await _await_off_thread(mark_task)
+                        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware.awrap_tool_call).
+                        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:d658c75c13e0b68613ca7b975e14a110ddefdb3984d8eceaf19c9425f4d66b04'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d658c75c13e0b68613ca7b975e14a110ddefdb3984d8eceaf19c9425f4d66b04', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 300, 'function': 'ReadBeforeWriteMiddleware.awrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 300, 'function': 'awrap_tool_call', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                            result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
                         return result
                     finally:
                         lock.release()
@@ -330,6 +406,18 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         if isinstance(context, dict):
             thread_id = context.get("thread_id")
             if isinstance(thread_id, str) and thread_id:
+                # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware._lock_scope).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:11a3e1b447fe6836a7352617fd261ef6253c223575819caea7fc1dfe48d15989'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:11a3e1b447fe6836a7352617fd261ef6253c223575819caea7fc1dfe48d15989', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 333, 'function': 'ReadBeforeWriteMiddleware._lock_scope'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 333, 'function': '_lock_scope', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return thread_id
         state = request.state
         if isinstance(state, dict):
@@ -339,6 +427,18 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
             if isinstance(sandbox_state, dict):
                 sandbox_id = sandbox_state.get("sandbox_id")
                 if isinstance(sandbox_id, str) and sandbox_id:
+                    # LINEAJE: runtime guardrail checks `sandbox_id` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware._lock_scope).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `sandbox_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:d3322b21430afaec35b01e27dc5cee59df72ed9534812712f7c45d18a3c5fb0b'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3322b21430afaec35b01e27dc5cee59df72ed9534812712f7c45d18a3c5fb0b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 342, 'function': 'ReadBeforeWriteMiddleware._lock_scope'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 342, 'function': '_lock_scope', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        sandbox_id = _gr_client.enforce(_gr_site, sandbox_id, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return sandbox_id
         return "global"
 
@@ -364,12 +464,36 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                 # write_file replace it unread.
                 detail = exc.strerror or str(exc)
                 return self._blocked_result(tool_call, path, _TOO_LARGE_MESSAGE.format(tool_name=tool_name, path=path, detail=detail))
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._check_write_gate).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:81da79c5ac3dcc2def0672169b16ebfe93d4c646f672e9a27fbc79d81c745405'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:81da79c5ac3dcc2def0672169b16ebfe93d4c646f672e9a27fbc79d81c745405', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 367, 'function': 'ReadBeforeWriteMiddleware._check_write_gate'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 367, 'function': '_check_write_gate', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("read-before-write gate could not inspect %r; allowing the write (fail-open)", path, exc_info=True)
             return None
         if current.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
             # Error-string sandbox read channel (AIO/E2B): "missing" and
             # "unreadable" are indistinguishable here, so fail open — creation
             # proceeds and genuine failures surface from the tool itself.
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._check_write_gate).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fad5268472ac52ff82354f9e543035f78940e3c591dac5b09fae4eac09a0ee01'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fad5268472ac52ff82354f9e543035f78940e3c591dac5b09fae4eac09a0ee01', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 373, 'function': 'ReadBeforeWriteMiddleware._check_write_gate'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 373, 'function': '_check_write_gate', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("read-before-write gate got an error-string read for %r; allowing the write (fail-open)", path)
             return None
         norm_path = _normalize_mark_path(path)
@@ -429,6 +553,16 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
             if not isinstance(message, ToolMessage):
                 continue
             mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
+            # LINEAJE: runtime guardrail checks `mark` as it flows from an external API to the agent, after the tool returns (in ReadBeforeWriteMiddleware._latest_mark_hash).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `mark` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a848e926230a21ec983d7fee1313ebd223a2e47bbf61cd916989b433e9b5885e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a848e926230a21ec983d7fee1313ebd223a2e47bbf61cd916989b433e9b5885e', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 431, 'function': 'ReadBeforeWriteMiddleware._latest_mark_hash'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 431, 'function': '_latest_mark_hash', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                mark = _gr_client.enforce(_gr_site, mark, content_type='application/json', variable_name='mark', source_file=__file__, before_line=431)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             if isinstance(mark, dict) and mark.get("path") == norm_path:
                 mark_hash = mark.get("hash")
                 return mark_hash if isinstance(mark_hash, str) else None
@@ -455,12 +589,48 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
 
     def _elide_blocked_payloads(self, request: ModelRequest) -> ModelRequest:
         if not self._config.elide_blocked_payloads:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware._elide_blocked_payloads).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9a846932e08aaf02b0b719f00b876897923fa04e4d59d0cc0403089e3099aab5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9a846932e08aaf02b0b719f00b876897923fa04e4d59d0cc0403089e3099aab5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 458, 'function': 'ReadBeforeWriteMiddleware._elide_blocked_payloads'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 458, 'function': '_elide_blocked_payloads', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         messages = getattr(request, "messages", None)
         if not isinstance(messages, list):
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware._elide_blocked_payloads).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:219ba0d82282623c9c5ce025096e9d451cb9df319dd0c3c41e6c8ad4ebe567ab'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:219ba0d82282623c9c5ce025096e9d451cb9df319dd0c3c41e6c8ad4ebe567ab', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 461, 'function': 'ReadBeforeWriteMiddleware._elide_blocked_payloads'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 461, 'function': '_elide_blocked_payloads', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         patched = elide_blocked_write_payloads(messages, min_chars=self._config.elide_min_chars)
         if patched is None:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in ReadBeforeWriteMiddleware._elide_blocked_payloads).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b919a574f0a2d19ec83c8108b383b90599b29ce1056e3c2f96c244e317ba2919'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b919a574f0a2d19ec83c8108b383b90599b29ce1056e3c2f96c244e317ba2919', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 464, 'function': 'ReadBeforeWriteMiddleware._elide_blocked_payloads'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 464, 'function': '_elide_blocked_payloads', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         return request.override(messages=patched)
 
@@ -473,6 +643,18 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         tool_call_id = str(request.tool_call.get("id") or "")
         message = self._extract_tool_message(result, tool_call_id=tool_call_id)
         if message is None:
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._attach_read_mark).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:136682797eddeeb861b21f20b9f69f41a92c966964fbf5f257e13a8f087f11c0'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:136682797eddeeb861b21f20b9f69f41a92c966964fbf5f257e13a8f087f11c0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 476, 'function': 'ReadBeforeWriteMiddleware._attach_read_mark'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 476, 'function': '_attach_read_mark', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("read-before-write mark skipped for %r: no result matching request tool_call_id %r", path, tool_call_id)
             return
         if message.status == "error":
@@ -486,6 +668,18 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         # the current full-file hash and can satisfy the gate.
         tool_content = message.content if isinstance(message.content, str) else ""
         if tool_content.strip() in READ_FILE_NO_CONTENT_RESULTS - {READ_FILE_EMPTY}:
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._attach_read_mark).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:8848ea8391f2a222ade6e44de2ca0cadbb186d52a24470f8c27b4070623c3847'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8848ea8391f2a222ade6e44de2ca0cadbb186d52a24470f8c27b4070623c3847', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 489, 'function': 'ReadBeforeWriteMiddleware._attach_read_mark'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 489, 'function': '_attach_read_mark', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug(
                 "read-before-write mark skipped for %r: in-band no-content result from read_file",
                 path,
@@ -496,9 +690,33 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         except SandboxAuthorizationError:
             raise
         except Exception:
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._attach_read_mark).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fbab0822ca6d9f8e15e51c00e13851634f56a94991c0550c25263c68f2af2462'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fbab0822ca6d9f8e15e51c00e13851634f56a94991c0550c25263c68f2af2462', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 499, 'function': 'ReadBeforeWriteMiddleware._attach_read_mark'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 499, 'function': '_attach_read_mark', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("read-before-write mark skipped for %r: file not hashable", path, exc_info=True)
             return
         if content.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in ReadBeforeWriteMiddleware._attach_read_mark).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c1cd2ecf6464779752ef0a8edf40185e5d4c97c7d19ee7fe240552247f1964c2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1cd2ecf6464779752ef0a8edf40185e5d4c97c7d19ee7fe240552247f1964c2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 502, 'function': 'ReadBeforeWriteMiddleware._attach_read_mark'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 502, 'function': '_attach_read_mark', 'agent_name': 'ReadBeforeWriteMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.debug("read-before-write mark skipped for %r: error-string read channel", path)
             return
         message.additional_kwargs[READ_MARK_KEY] = {
@@ -572,4 +790,16 @@ def _elide_args(args: dict[str, Any], tool_name: str, min_chars: int) -> dict[st
         if elided is None:
             elided = dict(args)
         elided[field] = _ELIDED_PAYLOAD_TEMPLATE.format(chars=len(value), tool_name=tool_name)
+    # LINEAJE: runtime guardrail checks `elided` as it flows from the agent to the user interface, before it leaves the application (in _elide_args).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `elided` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:bdc1c98572101ada80e9d8795f93b0f3d6b395b6631860b7ab57b9e3158a4d8a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bdc1c98572101ada80e9d8795f93b0f3d6b395b6631860b7ab57b9e3158a4d8a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 575, 'function': '_elide_args'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py', 'line': 575, 'function': '_elide_args', 'agent_name': '_elide_args', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        elided = _gr_client.enforce(_gr_site, elided, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return elided

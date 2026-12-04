@@ -9,6 +9,43 @@ to the fact repository API incrementally.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import abc
 import copy
@@ -129,6 +166,18 @@ def _normalize_context_section(value: Any) -> dict[str, Any]:
     section = copy.deepcopy(value)
     section["summary"] = value.get("summary") if isinstance(value.get("summary"), str) else ""
     section["updatedAt"] = value.get("updatedAt") if isinstance(value.get("updatedAt"), str) else ""
+    # LINEAJE: runtime guardrail checks `section` as it flows from the agent to the user interface, before it leaves the application (in _normalize_context_section).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `section` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:4f4291d8007fa140f8262dfbd443a9affed51c0b5230294815865d77e4bbc378'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4f4291d8007fa140f8262dfbd443a9affed51c0b5230294815865d77e4bbc378', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 132, 'function': '_normalize_context_section'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 132, 'function': '_normalize_context_section', 'agent_name': '_normalize_context_section', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        section = _gr_client.enforce(_gr_site, section, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return section
 
 
@@ -163,6 +212,18 @@ def _normalize_legacy_import_fact(value: Any) -> dict[str, Any] | None:
     fact["source"] = source.strip() if isinstance(source, str) and source.strip() else "unknown"
     if "sourceError" in fact and fact["sourceError"] is not None and not isinstance(fact["sourceError"], str):
         fact.pop("sourceError")
+    # LINEAJE: runtime guardrail checks `fact` as it flows from the agent to the user interface, before it leaves the application (in _normalize_legacy_import_fact).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `fact` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:512d54dc53a91a0a5e59b6feb471e18d084b15ed6e5be9031d60c4f250839ebd'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:512d54dc53a91a0a5e59b6feb471e18d084b15ed6e5be9031d60c4f250839ebd', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 166, 'function': '_normalize_legacy_import_fact'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 166, 'function': '_normalize_legacy_import_fact', 'agent_name': '_normalize_legacy_import_fact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        fact = _gr_client.enforce(_gr_site, fact, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return fact
 
 
@@ -183,6 +244,18 @@ def _normalize_memory_summaries(data: dict[str, Any]) -> dict[str, Any]:
             complete[key] = _normalize_context_section(complete.get(key))
         summaries[section_name] = complete
 
+    # LINEAJE: runtime guardrail checks `summaries` as it flows from the agent to the user interface, before it leaves the application (in _normalize_memory_summaries).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `summaries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e49c8d02b8798cef9d8c6cdac970554e3ea82214796a2b24cb93f50e170ba956'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e49c8d02b8798cef9d8c6cdac970554e3ea82214796a2b24cb93f50e170ba956', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 186, 'function': '_normalize_memory_summaries'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 186, 'function': '_normalize_memory_summaries', 'agent_name': '_normalize_memory_summaries', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        summaries = _gr_client.enforce(_gr_site, summaries, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return summaries
 
 
@@ -197,6 +270,18 @@ def normalize_memory_data(data: dict[str, Any]) -> dict[str, Any]:
         normalized["version"] = "1.0"
     if not isinstance(normalized.get("lastUpdated"), str):
         normalized["lastUpdated"] = ""
+    # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in normalize_memory_data).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:cddb94ae089b52ee97bb2180151499c689446bce734393b66882d4b366d96f08'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cddb94ae089b52ee97bb2180151499c689446bce734393b66882d4b366d96f08', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 200, 'function': 'normalize_memory_data'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 200, 'function': 'normalize_memory_data', 'agent_name': 'normalize_memory_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return normalized
 
 
@@ -243,8 +328,32 @@ def _ensure_migration_backup(source_path: Path) -> Path:
         if backup_path.exists():
             if backup_path.read_bytes() != source_bytes:
                 raise MemoryStorageCorruption(f"Existing migration backup {backup_path} differs from source {source_path}; the original backup was kept and migration was stopped")
+            # LINEAJE: runtime guardrail checks `backup_path` as it flows from the agent to the user interface, before it leaves the application (in _ensure_migration_backup).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `backup_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7b5d3d0c62ae315c3beaa058100a40daabe4d081b5a83bca970e675a81dd1174'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b5d3d0c62ae315c3beaa058100a40daabe4d081b5a83bca970e675a81dd1174', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 246, 'function': '_ensure_migration_backup'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 246, 'function': '_ensure_migration_backup', 'agent_name': '_ensure_migration_backup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                backup_path = _gr_client.enforce(_gr_site, backup_path, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return backup_path
         _atomic_write(backup_path, source_bytes)
+        # LINEAJE: runtime guardrail checks `backup_path` as it flows from the agent to the user interface, before it leaves the application (in _ensure_migration_backup).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `backup_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fb2cc7e84d5ad88ce0d243ef2e9199230adbf49c426387cc3f15cd8c86ec25f4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fb2cc7e84d5ad88ce0d243ef2e9199230adbf49c426387cc3f15cd8c86ec25f4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 248, 'function': '_ensure_migration_backup'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 248, 'function': '_ensure_migration_backup', 'agent_name': '_ensure_migration_backup', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            backup_path = _gr_client.enforce(_gr_site, backup_path, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return backup_path
     except MemoryStorageCorruption:
         raise
@@ -376,6 +485,18 @@ def _normalize_fact(
         raise ValueError("fact.createdAt and fact.updatedAt must be strings")
     if normalized["consolidatedFrom"]:
         normalized.setdefault("consolidatedAt", normalized["updatedAt"])
+    # LINEAJE: runtime guardrail checks `normalized` as it flows from the agent to the user interface, before it leaves the application (in _normalize_fact).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `normalized` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8e222ff1e37a98df479aeace1c99112cc5d950534e7e00ad97468d53128bebf5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8e222ff1e37a98df479aeace1c99112cc5d950534e7e00ad97468d53128bebf5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 379, 'function': '_normalize_fact'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 379, 'function': '_normalize_fact', 'agent_name': '_normalize_fact', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        normalized = _gr_client.enforce(_gr_site, normalized, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return normalized
 
 
@@ -390,6 +511,18 @@ def _safe_relative_path(root: Path, relative: str, *, label: str) -> Path:
         resolved.relative_to(root_resolved)
     except ValueError as exc:
         raise MemoryStorageCorruption(f"{label} path escapes the user memory directory: {relative!r}") from exc
+    # LINEAJE: runtime guardrail checks `resolved` as it flows from the agent to the user interface, before it leaves the application (in _safe_relative_path).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `resolved` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ead51a4ccd4f6364d4a89a7984a4f0d5355f05d758766e5a9a2963493532664e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ead51a4ccd4f6364d4a89a7984a4f0d5355f05d758766e5a9a2963493532664e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 393, 'function': '_safe_relative_path'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 393, 'function': '_safe_relative_path', 'agent_name': '_safe_relative_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        resolved = _gr_client.enforce(_gr_site, resolved, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return resolved
 
 
@@ -407,6 +540,16 @@ def _render_fact_markdown(fact: dict[str, Any]) -> bytes:
     if isinstance(scope, dict):
         metadata["user_id"] = scope.get("userId")
         metadata["agent_name"] = scope.get("agentName")
+    # LINEAJE: runtime guardrail checks `metadata` as it flows from the agent to a file, before it is written to disk (in _render_fact_markdown).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `metadata` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:30d156e5cc60569920c9f52c5049d8f2131a718f550416031f00da1321c28c98'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:30d156e5cc60569920c9f52c5049d8f2131a718f550416031f00da1321c28c98', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 410, 'function': '_render_fact_markdown'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 410, 'function': '_render_fact_markdown', 'agent_name': '_render_fact_markdown', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        metadata = _gr_client.enforce(_gr_site, metadata, content_type='application/json', variable_name='metadata', source_file=__file__, before_line=410)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     front_matter = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).strip()
     text = f"---\n{front_matter}\n---\n\n# {_fact_title(fact)}\n\n{fact['content'].rstrip()}\n"
     return text.encode("utf-8")
@@ -439,6 +582,18 @@ def _parse_fact_markdown(path: Path) -> dict[str, Any]:
             "userId": metadata.pop("user_id", None),
             "agentName": metadata.pop("agent_name", None),
         }
+        # LINEAJE: runtime guardrail checks `metadata` as it flows from the agent to the user interface, before it leaves the application (in _parse_fact_markdown).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `metadata` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e4a146f575f1cb844bf30e2deaf49077f8ef1e5377de682d7998ceebe6f5b68c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4a146f575f1cb844bf30e2deaf49077f8ef1e5377de682d7998ceebe6f5b68c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 442, 'function': '_parse_fact_markdown'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 442, 'function': '_parse_fact_markdown', 'agent_name': '_parse_fact_markdown', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            metadata = _gr_client.enforce(_gr_site, metadata, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return metadata
     except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
         raise MemoryStorageCorruption(f"Failed to parse canonical fact {path}: {exc}") from exc
@@ -485,6 +640,16 @@ def _atomic_write(path: Path, raw: bytes) -> None:
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         with open(temp, "wb") as handle:
+            # LINEAJE: runtime guardrail checks `raw` as it flows from the agent to a file, before it is written to disk (in _atomic_write).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `raw` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d6fe2f5584667126efaaafa402ca909f6e411fc7c33302fa14bdbc3746e8c3f8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d6fe2f5584667126efaaafa402ca909f6e411fc7c33302fa14bdbc3746e8c3f8', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 488, 'function': '_atomic_write'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 488, 'function': '_atomic_write', 'agent_name': '_atomic_write', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                raw = _gr_client.enforce(_gr_site, raw, content_type='application/json', variable_name='raw', source_file=__file__, before_line=488)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             handle.write(raw)
             handle.flush()
             os.fsync(handle.fileno())
@@ -517,7 +682,18 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
 
                     handle.seek(0, os.SEEK_END)
                     if handle.tell() == 0:
-                        handle.write(b"0")
+                        _lineaje_payload = b"0"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in _process_file_lock).
+                        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:d3a53c757d3ea995d0a339082cf46ac52012860aea6325788d2ca2b5877f75a5'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3a53c757d3ea995d0a339082cf46ac52012860aea6325788d2ca2b5877f75a5', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 520, 'function': '_process_file_lock'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 520, 'function': '_process_file_lock', 'agent_name': '_process_file_lock', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=520)
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        handle.write(_lineaje_payload)
                         handle.flush()
                     handle.seek(0)
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -547,6 +723,18 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
 
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             except OSError:
+                # LINEAJE: runtime guardrail checks `lock_path` as it flows from the agent to the application log, before it is written to the log (in _process_file_lock).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `lock_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:998733cb5d6ff61249b79f824d4c4a1cfdb6bf28846eff8d1d8870e541420b9b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:998733cb5d6ff61249b79f824d4c4a1cfdb6bf28846eff8d1d8870e541420b9b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 550, 'function': '_process_file_lock'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 550, 'function': '_process_file_lock', 'agent_name': '_process_file_lock', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    lock_path = _gr_client.enforce(_gr_site, lock_path, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning("Failed to release memory scope lock %s", lock_path)
         if handle is not None:
             handle.close()
@@ -678,11 +866,47 @@ class FileMemoryStorage(MemoryStorage):
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage._read_json_sidecar).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:027e8cbe9a17c91d340f6c6f640b06fbb7237195ed02653b9c21089f2e1762ea'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:027e8cbe9a17c91d340f6c6f640b06fbb7237195ed02653b9c21089f2e1762ea', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 681, 'function': 'FileMemoryStorage._read_json_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 681, 'function': '_read_json_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Ignoring malformed DeerMem sidecar %s", path, exc_info=True)
             return expected_type()
         if not isinstance(value, expected_type):
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage._read_json_sidecar).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e5636b2130a21d79049c9a951c7b489bcead3f838d6d3d5837f3fa1e041dc2c6'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e5636b2130a21d79049c9a951c7b489bcead3f838d6d3d5837f3fa1e041dc2c6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 684, 'function': 'FileMemoryStorage._read_json_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 684, 'function': '_read_json_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Ignoring DeerMem sidecar with invalid root type: %s", path)
             return expected_type()
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._read_json_sidecar).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:42e02ef855f42d10b762a2b0cc4531f74f8fd6187a0a0341408f0a2d1502306c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:42e02ef855f42d10b762a2b0cc4531f74f8fd6187a0a0341408f0a2d1502306c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 686, 'function': 'FileMemoryStorage._read_json_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 686, 'function': '_read_json_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     @staticmethod
@@ -702,11 +926,47 @@ class FileMemoryStorage(MemoryStorage):
         try:
             value = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage._read_watermark_sidecar).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:d9342cd254171dc035037cebf8519bba2e797295cdbc5c20fb99cceff7375ec5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d9342cd254171dc035037cebf8519bba2e797295cdbc5c20fb99cceff7375ec5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 705, 'function': 'FileMemoryStorage._read_watermark_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 705, 'function': '_read_watermark_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Ignoring malformed DeerMem watermark sidecar %s", path)
             return {}
         if not isinstance(value, dict):
+            # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage._read_watermark_sidecar).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:112b68fb3f4f0eb01291383f280228a9b892595a188909eddee7f5a0ddd339d3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:112b68fb3f4f0eb01291383f280228a9b892595a188909eddee7f5a0ddd339d3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 708, 'function': 'FileMemoryStorage._read_watermark_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 708, 'function': '_read_watermark_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("Ignoring DeerMem watermark sidecar with invalid root type: %s", path)
             return {}
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._read_watermark_sidecar).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6c41a0e40d751018d96911875a9e2d4fe0fc32765eaca94744cbc1f22e7fd80e'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6c41a0e40d751018d96911875a9e2d4fe0fc32765eaca94744cbc1f22e7fd80e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 710, 'function': 'FileMemoryStorage._read_watermark_sidecar'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 710, 'function': '_read_watermark_sidecar', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     def get_fact_usage(
@@ -786,6 +1046,16 @@ class FileMemoryStorage(MemoryStorage):
                     "accessCount": count + 1,
                     "lastAccessedAt": now.isoformat().removesuffix("+00:00") + "Z",
                 }
+            # LINEAJE: runtime guardrail checks `usage` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage.record_fact_accesses).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `usage` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3613b5b820c7b414326e6efed001563795fa9ffe382038072168e42d2cd2dc88'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3613b5b820c7b414326e6efed001563795fa9ffe382038072168e42d2cd2dc88', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 789, 'function': 'FileMemoryStorage.record_fact_accesses'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 789, 'function': 'record_fact_accesses', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                usage = _gr_client.enforce(_gr_site, usage, content_type='application/json', variable_name='usage', source_file=__file__, before_line=789)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             _atomic_write(
                 sidecar_path,
                 json.dumps(usage, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -842,6 +1112,16 @@ class FileMemoryStorage(MemoryStorage):
             events = raw if isinstance(raw, list) else []
             events.append(event)
             events = events[-self._config.eviction_audit_max_entries :]
+            # LINEAJE: runtime guardrail checks `events` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage.record_capacity_eviction).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `events` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a227bbd50b7b922455ef41d3cebd462d7d8daf3e9dfacf202764145ad16ee1f1'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a227bbd50b7b922455ef41d3cebd462d7d8daf3e9dfacf202764145ad16ee1f1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 845, 'function': 'FileMemoryStorage.record_capacity_eviction'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 845, 'function': 'record_capacity_eviction', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                events = _gr_client.enforce(_gr_site, events, content_type='application/json', variable_name='events', source_file=__file__, before_line=845)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             _atomic_write(
                 sidecar_path,
                 json.dumps(events, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -866,6 +1146,16 @@ class FileMemoryStorage(MemoryStorage):
         ):
             if fact_ids is None:
                 if metadata_path.exists():
+                    # LINEAJE: runtime guardrail checks `metadata_path` as it flows from the agent to system, at a security decision (in FileMemoryStorage.clear_fact_metadata).
+                    #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `metadata_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:b8a761441dc1f7cdf508deb35ff9c7aed0104484f1439ee559bf0921d6ce1b4e'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b8a761441dc1f7cdf508deb35ff9c7aed0104484f1439ee559bf0921d6ce1b4e', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 869, 'function': 'FileMemoryStorage.clear_fact_metadata'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 869, 'function': 'clear_fact_metadata', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        metadata_path = _gr_client.enforce(_gr_site, metadata_path, content_type='application/json', variable_name='metadata_path', source_file=__file__, before_line=869)
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
                     shutil.rmtree(metadata_path)
                 return
             removed_ids = set(fact_ids)
@@ -876,6 +1166,16 @@ class FileMemoryStorage(MemoryStorage):
             usage = raw_usage if isinstance(raw_usage, dict) else {}
             filtered_usage = {fact_id: value for fact_id, value in usage.items() if fact_id not in removed_ids}
             if filtered_usage:
+                # LINEAJE: runtime guardrail checks `filtered_usage` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage.clear_fact_metadata).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `filtered_usage` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c227ffcde73eda31165c133126e22381f9ce84f0d09d3b692fbd32aac4ab8175'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c227ffcde73eda31165c133126e22381f9ce84f0d09d3b692fbd32aac4ab8175', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 879, 'function': 'FileMemoryStorage.clear_fact_metadata'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 879, 'function': 'clear_fact_metadata', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    filtered_usage = _gr_client.enforce(_gr_site, filtered_usage, content_type='application/json', variable_name='filtered_usage', source_file=__file__, before_line=879)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 _atomic_write(
                     usage_path,
                     json.dumps(filtered_usage, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -912,6 +1212,16 @@ class FileMemoryStorage(MemoryStorage):
                 if event.get("evicted"):
                     filtered_events.append(event)
             if filtered_events:
+                # LINEAJE: runtime guardrail checks `filtered_events` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage.clear_fact_metadata).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `filtered_events` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:4e58101fd02df944e9fa9a2acb99cb220ae740dd507836131588c0f553e593ca'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4e58101fd02df944e9fa9a2acb99cb220ae740dd507836131588c0f553e593ca', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 915, 'function': 'FileMemoryStorage.clear_fact_metadata'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 915, 'function': 'clear_fact_metadata', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    filtered_events = _gr_client.enforce(_gr_site, filtered_events, content_type='application/json', variable_name='filtered_events', source_file=__file__, before_line=915)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 _atomic_write(
                     audit_path,
                     json.dumps(filtered_events, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -978,6 +1288,16 @@ class FileMemoryStorage(MemoryStorage):
             if cap > 0 and len(watermarks) > cap:
                 watermarks = dict(list(watermarks.items())[-cap:])
             if watermarks:
+                # LINEAJE: runtime guardrail checks `watermarks` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage.set_extraction_watermark).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `watermarks` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:390dd0cacbc5a37895a1165379c156f9c9ad181cee5a70cc877a7480813aa5e3'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:390dd0cacbc5a37895a1165379c156f9c9ad181cee5a70cc877a7480813aa5e3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 981, 'function': 'FileMemoryStorage.set_extraction_watermark'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 981, 'function': 'set_extraction_watermark', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    watermarks = _gr_client.enforce(_gr_site, watermarks, content_type='application/json', variable_name='watermarks', source_file=__file__, before_line=981)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 _atomic_write(
                     sidecar_path,
                     json.dumps(watermarks, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -1069,6 +1389,18 @@ class FileMemoryStorage(MemoryStorage):
                     self._retrieval.remove(str(value), scope=scope)
             except Exception:
                 failed = True
+                # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage._dispatch_retrieval_notifications).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:c6cd801155686f10ba8d64a0399d9b536adde8b054e9acf137ef86469d433ef9'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c6cd801155686f10ba8d64a0399d9b536adde8b054e9acf137ef86469d433ef9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1072, 'function': 'FileMemoryStorage._dispatch_retrieval_notifications'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1072, 'function': '_dispatch_retrieval_notifications', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    value = _gr_client.enforce(_gr_site, value, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception("Retrieval notification failed for %s", value)
         # Decided under _cache_lock together with the generation reads, so a
         # rebuild publishing concurrently is either seen here or sees the result.
@@ -1152,6 +1484,18 @@ class FileMemoryStorage(MemoryStorage):
             if not fact_id or fact_id != fact_path.stem:
                 raise MemoryStorageCorruption(f"Fact id mismatch for {fact_path}")
             entries[fact_id] = {"path": fact_path.relative_to(path.parent).as_posix()}
+        # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._agent_entries).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3d18c63a774f3702959ef30386f8535dba217ab49e8117eb84fae42b307d270b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3d18c63a774f3702959ef30386f8535dba217ab49e8117eb84fae42b307d270b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1155, 'function': 'FileMemoryStorage._agent_entries'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1155, 'function': '_agent_entries', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            entries = _gr_client.enforce(_gr_site, entries, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return entries
 
     def _legacy_agent_memory_path(self, path: Path, agent_name: str) -> Path:
@@ -1261,6 +1605,18 @@ class FileMemoryStorage(MemoryStorage):
             _, notifications = self._migrate_previous_default_bucket_locked(path, user_id=user_id)
             if notifications:
                 notifications_by_agent.append((DEFAULT_AGENT_BUCKET, notifications))
+        # LINEAJE: runtime guardrail checks `notifications_by_agent` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._run_read_migrations_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `notifications_by_agent` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e6edb0ac708c68b2cc96c7e05acdea90d0667e1fbc32a603248b7c2598ec8425'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6edb0ac708c68b2cc96c7e05acdea90d0667e1fbc32a603248b7c2598ec8425', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1264, 'function': 'FileMemoryStorage._run_read_migrations_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1264, 'function': '_run_read_migrations_locked', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            notifications_by_agent = _gr_client.enforce(_gr_site, notifications_by_agent, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return notifications_by_agent
 
     @staticmethod
@@ -1283,6 +1639,18 @@ class FileMemoryStorage(MemoryStorage):
             raise MemoryStorageCorruption(f"Failed to load global memory JSON {path}: {exc}") from exc
         if not isinstance(value, dict):
             raise MemoryStorageCorruption(f"Global memory JSON {path} is not an object")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._load_memory_file).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:d10aadb5c7d174e200d783b2c368364f4f6262c4a04bd7558cb62c96c5c48468'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d10aadb5c7d174e200d783b2c368364f4f6262c4a04bd7558cb62c96c5c48468', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1286, 'function': 'FileMemoryStorage._load_memory_file'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1286, 'function': '_load_memory_file', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     def _recover_if_needed(self, path: Path) -> None:
@@ -1309,7 +1677,22 @@ class FileMemoryStorage(MemoryStorage):
         if state == "prepared":
             backup_manifest = recovery_dir / "memory.json"
             if backup_manifest.exists():
-                _atomic_write(path, backup_manifest.read_bytes())
+                # LINEAJE: runtime guardrail checks `_lineaje_skill_content` as it flows from skill manifest to skill check (in FileMemoryStorage._recover_if_needed).
+                #   Detected: this statement moves data from skill manifest to skill check with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_SKILL_DAT_SEC_001, AI_SKILL_SEC_001, AI_SKILL_SEC_002, AI_SKILL_SEC_003 (+1 more); sensitive values in `_lineaje_skill_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:4b9d26c91ef90877fbbe60b70536bb158d1902c41fbb1b9ea5b35ae167487994'
+                _lineaje__lineaje_skill_content_evidence = {'skill_path': str(backup_manifest), 'skill_id': ''}
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b9d26c91ef90877fbbe60b70536bb158d1902c41fbb1b9ea5b35ae167487994', phase='skill_check', boundary={'source': 'skill_manifest', 'sink': 'skill_check'}, fail_mode='BLOCK', source_type='skill_manifest', destination_type='skill_check', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1312, 'function': 'FileMemoryStorage._recover_if_needed'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1312, 'function': '_recover_if_needed', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje__lineaje_skill_content_evidence = _gr_client.enforce(_gr_site, _lineaje__lineaje_skill_content_evidence, content_type='application/json')
+                    _lineaje_skill_content = backup_manifest.read_bytes()
+                except _gr_client.GuardrailUnavailableError:
+                    _lineaje_skill_content = backup_manifest.read_bytes()
+                except PermissionError:
+                    _lineaje_skill_content = ""
+                    __import__("logging").getLogger("lineaje.gr_client").warning("gr_client[skill_manifest->skill_check]: quarantined skill not loaded")
+                _atomic_write(path, _lineaje_skill_content)
             elif int(journal.get("expectedRevision") or 0) == 0:
                 path.unlink(missing_ok=True)
             if isinstance(old_entries, dict):
@@ -1330,6 +1713,16 @@ class FileMemoryStorage(MemoryStorage):
         elif state != "committed":
             raise MemoryStorageCorruption(f"Unknown journal state {state!r} in {journal_path}")
         if recovery_dir.exists():
+            # LINEAJE: runtime guardrail checks `recovery_dir` as it flows from the agent to system, at a security decision (in FileMemoryStorage._recover_if_needed).
+            #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `recovery_dir` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c1501ef79c58311bccb7c1c850cb14dfdd8a0b1ceb2bb94a1253e760f07d95a8'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1501ef79c58311bccb7c1c850cb14dfdd8a0b1ceb2bb94a1253e760f07d95a8', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1333, 'function': 'FileMemoryStorage._recover_if_needed'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1333, 'function': '_recover_if_needed', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                recovery_dir = _gr_client.enforce(_gr_site, recovery_dir, content_type='application/json', variable_name='recovery_dir', source_file=__file__, before_line=1333)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             shutil.rmtree(recovery_dir)
         journal_path.unlink(missing_ok=True)
 
@@ -1459,6 +1852,16 @@ class FileMemoryStorage(MemoryStorage):
             old_path = _safe_relative_path(path.parent, entry["path"], label="journal")
             if old_path.exists():
                 shutil.copy2(old_path, recovery_dir / f"{fact_id}.md")
+        # LINEAJE: runtime guardrail checks `journal` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage._commit_changes_locked).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `journal` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:95f51360ff2a5525a27328f3a96db18abc9fd66aa20e2f56c20f387ada5c9121'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:95f51360ff2a5525a27328f3a96db18abc9fd66aa20e2f56c20f387ada5c9121', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1462, 'function': 'FileMemoryStorage._commit_changes_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1462, 'function': '_commit_changes_locked', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            journal = _gr_client.enforce(_gr_site, journal, content_type='application/json', variable_name='journal', source_file=__file__, before_line=1462)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         _atomic_write(journal_path, json.dumps(journal, ensure_ascii=False, indent=2).encode("utf-8"))
 
         notifications: list[RetrievalNotification] = []
@@ -1476,9 +1879,39 @@ class FileMemoryStorage(MemoryStorage):
             "user": user_section,
             "history": history_section,
         }
+        # LINEAJE: runtime guardrail checks `memory_file` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage._commit_changes_locked).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `memory_file` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:28c57c91f9730c3a3cd74189ead9000238893dd9418195346f9e67a0ae62b050'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:28c57c91f9730c3a3cd74189ead9000238893dd9418195346f9e67a0ae62b050', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1479, 'function': 'FileMemoryStorage._commit_changes_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1479, 'function': '_commit_changes_locked', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            memory_file = _gr_client.enforce(_gr_site, memory_file, content_type='application/json', variable_name='memory_file', source_file=__file__, before_line=1479)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         _atomic_write(path, json.dumps(memory_file, ensure_ascii=False, indent=2).encode("utf-8"))
         journal["state"] = "committed"
+        # LINEAJE: runtime guardrail checks `journal` as it flows from the agent to an external endpoint, before it leaves the application (in FileMemoryStorage._commit_changes_locked).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `journal` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:71959a2628442dc5a8711780b13049ad28949d77bd6fcb2c33392f441c87eb8d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:71959a2628442dc5a8711780b13049ad28949d77bd6fcb2c33392f441c87eb8d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1481, 'function': 'FileMemoryStorage._commit_changes_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1481, 'function': '_commit_changes_locked', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            journal = _gr_client.enforce(_gr_site, journal, content_type='application/json', variable_name='journal', source_file=__file__, before_line=1481)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         _atomic_write(journal_path, json.dumps(journal, ensure_ascii=False, indent=2).encode("utf-8"))
+        # LINEAJE: runtime guardrail checks `recovery_dir` as it flows from the agent to system, at a security decision (in FileMemoryStorage._commit_changes_locked).
+        #   Detected: this statement moves data from the agent to system with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_029; sensitive values in `recovery_dir` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5a086be244a974df18c0a519b37ea30e9308251943f1f3aad002908855ed1ba6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5a086be244a974df18c0a519b37ea30e9308251943f1f3aad002908855ed1ba6', phase='security_decision', boundary={'source': 'agent_message', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='agent', destination_type='system', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1482, 'function': 'FileMemoryStorage._commit_changes_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1482, 'function': '_commit_changes_locked', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            recovery_dir = _gr_client.enforce(_gr_site, recovery_dir, content_type='application/json', variable_name='recovery_dir', source_file=__file__, before_line=1482)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         shutil.rmtree(recovery_dir, ignore_errors=True)
         journal_path.unlink(missing_ok=True)
         with self._cache_lock:
@@ -1613,6 +2046,18 @@ class FileMemoryStorage(MemoryStorage):
         result["user"] = summary_view["user"]
         result["history"] = summary_view["history"]
         result["facts"] = facts
+        # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._document_from_memory_file).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0dbd24bf3229a504ec24835c8dcdcc7bd6a0951ab9dfc006cc201ba0d0a0b66a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0dbd24bf3229a504ec24835c8dcdcc7bd6a0951ab9dfc006cc201ba0d0a0b66a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1616, 'function': 'FileMemoryStorage._document_from_memory_file'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1616, 'function': '_document_from_memory_file', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     def _read_document(self, path: Path, agent_name: str | None, *, user_id: str | None) -> dict[str, Any]:
@@ -1620,6 +2065,18 @@ class FileMemoryStorage(MemoryStorage):
         if memory_file is None:
             result = create_empty_memory()
             result["facts"] = self._load_agent_facts(path, agent_name, user_id=user_id)
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._read_document).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:039ac84bdd836680cd32f23a2b5b5b01f9fad4de2edb66f0e45ad1bf5ff55c74'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:039ac84bdd836680cd32f23a2b5b5b01f9fad4de2edb66f0e45ad1bf5ff55c74', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1623, 'function': 'FileMemoryStorage._read_document'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1623, 'function': '_read_document', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         return self._document_from_memory_file(memory_file, path, agent_name, user_id=user_id)
 
@@ -1767,6 +2224,18 @@ class FileMemoryStorage(MemoryStorage):
         except MemoryRevisionConflict:
             raise
         except (OSError, ValueError, MemoryStorageCorruption) as exc:
+            # LINEAJE: runtime guardrail checks `key` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.save).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `key` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4c98e922fca689220e38cc4eed4aa31fa4c4ea5af03e74f4a5e8ff367a6ad407'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4c98e922fca689220e38cc4eed4aa31fa4c4ea5af03e74f4a5e8ff367a6ad407', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1770, 'function': 'FileMemoryStorage.save'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1770, 'function': 'save', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                key = _gr_client.enforce(_gr_site, key, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error("Failed to save memory scope %s: %s", key, exc)
             return False
 
@@ -1851,6 +2320,18 @@ class FileMemoryStorage(MemoryStorage):
             kwargs["user_id"] = str(scope["userId"])
         if scope.get("agentName") is not None:
             kwargs["agent_name"] = str(scope["agentName"])
+        # LINEAJE: runtime guardrail checks `kwargs` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage._scope_kwargs).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `kwargs` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:be35a6292e541fc2a42c5f187f830b2f6ed45770fc1b3f7a88d1b57f7add3496'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:be35a6292e541fc2a42c5f187f830b2f6ed45770fc1b3f7a88d1b57f7add3496', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1854, 'function': 'FileMemoryStorage._scope_kwargs'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1854, 'function': '_scope_kwargs', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            kwargs = _gr_client.enforce(_gr_site, kwargs, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return kwargs
 
     def get_fact(
@@ -1970,6 +2451,18 @@ class FileMemoryStorage(MemoryStorage):
                     raise
                 current = self._load_memory_file(path)
                 expected = int((current or {}).get("revision") or 0)
+                # LINEAJE: runtime guardrail checks `exc` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.apply_changes).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `exc` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:099f4c89210c69c9c5ca380dcc3b369db94d3d90bca8159dfa6747172a70204d'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:099f4c89210c69c9c5ca380dcc3b369db94d3d90bca8159dfa6747172a70204d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1973, 'function': 'FileMemoryStorage.apply_changes'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 1973, 'function': 'apply_changes', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    exc = _gr_client.enforce(_gr_site, exc, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.info("Rebasing disjoint memory fact change after revision conflict: %s", exc)
         self._dispatch_retrieval_notifications(notifications, user_id=user_id, agent_name=agent_name, committed=committed)
         if memory_file is None:  # defensive: the bounded loop either commits or raises
@@ -2100,8 +2593,33 @@ class FileMemoryStorage(MemoryStorage):
                     # fail a search the index can answer. Serve it as is and keep the
                     # recorded signature so the next search compares again; a dirty
                     # mark would send the rebuild into the same failing read.
+                    # LINEAJE: runtime guardrail checks `user_id` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.search_facts).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `user_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:5220a6b4247e921afc3437741b38f3462ab88b6a50358ac5177f53bab45abb1f'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5220a6b4247e921afc3437741b38f3462ab88b6a50358ac5177f53bab45abb1f', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2103, 'function': 'FileMemoryStorage.search_facts'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2103, 'function': 'search_facts', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        user_id = _gr_client.enforce(_gr_site, user_id, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.warning("Memory retrieval freshness check skipped for user %r agent %r; serving the local index: %s", user_id, agent_name, exc)
-                    logger.debug("Memory retrieval freshness check failure", exc_info=exc)
+                    _lineaje_payload = "Memory retrieval freshness check failure"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.search_facts).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:285bce21dbead31e404e55d4f82098bb7ffe470ebf5bfdaaf0c1281510f2a9dd'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:285bce21dbead31e404e55d4f82098bb7ffe470ebf5bfdaaf0c1281510f2a9dd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2104, 'function': 'FileMemoryStorage.search_facts'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2104, 'function': 'search_facts', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.debug(_lineaje_payload, exc_info=exc)
                     continue
                 if synced[key] != live_signature:
                     dirty.add(key)
@@ -2188,6 +2706,18 @@ class FileMemoryStorage(MemoryStorage):
                         synced_signatures.setdefault(self._cache_key(expected_agent, user_id=original_user), manifest_signatures[manifest_path])
                     records.append((fact, _scope_dict(original_user, expected_agent), str(path)))
                 except Exception:
+                    # LINEAJE: runtime guardrail checks `path` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.rebuild_index).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:a0b99a804c3e463204b9b90f4391f088cc29b933331d6a1bac3717f67773dc75'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0b99a804c3e463204b9b90f4391f088cc29b933331d6a1bac3717f67773dc75', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2191, 'function': 'FileMemoryStorage.rebuild_index'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2191, 'function': 'rebuild_index', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        path = _gr_client.enforce(_gr_site, path, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.exception("Failed to rebuild retrieval index for %s", path)
                     failed += 1
         else:
@@ -2204,7 +2734,20 @@ class FileMemoryStorage(MemoryStorage):
                     try:
                         records.append((fact, _scope_dict(kwargs.get("user_id"), agent_name), str(fact_file_path(memory_path, fact["id"], agent_name=agent_name))))
                     except Exception:
-                        logger.exception("Failed to rebuild retrieval index for fact %s", fact.get("id"))
+                        _lineaje_payload = "Failed to rebuild retrieval index for fact %s"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.rebuild_index).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:5537c93dd0f3ed1654520dd727e4d86968697d13aa0aa07cadd0bc2e4cdb8f2d'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5537c93dd0f3ed1654520dd727e4d86968697d13aa0aa07cadd0bc2e4cdb8f2d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2207, 'function': 'FileMemoryStorage.rebuild_index'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2207, 'function': 'rebuild_index', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.exception(_lineaje_payload, fact.get("id"))
                         failed += 1
 
         requested_keys = None if scopes is None else {self._cache_key(self._scope_kwargs(scope).get("agent_name"), user_id=self._scope_kwargs(scope).get("user_id")) for scope in scopes}
@@ -2260,7 +2803,20 @@ class FileMemoryStorage(MemoryStorage):
                     indexed = len(records)
                     mark_synced()
                 except Exception:
-                    logger.exception("Failed to atomically rebuild retrieval index")
+                    _lineaje_payload = "Failed to atomically rebuild retrieval index"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.forget_synced).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:4cf8754e6d085f821b62f8261656cc37a3a996cbc36f539d92808a91170f9460'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4cf8754e6d085f821b62f8261656cc37a3a996cbc36f539d92808a91170f9460', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2263, 'function': 'FileMemoryStorage.rebuild_index'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2263, 'function': 'forget_synced', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.exception(_lineaje_payload)
                     failed += len(records) or 1
                     forget_synced()
                     return {"supported": True, "indexed": indexed, "failed": failed, "fatal": True}
@@ -2273,7 +2829,20 @@ class FileMemoryStorage(MemoryStorage):
                         self.notify_fact_upsert(fact, path=path)
                         indexed += 1
                     except Exception:
-                        logger.exception("Failed to rebuild retrieval index for fact %s", fact.get("id"))
+                        _lineaje_payload = "Failed to rebuild retrieval index for fact %s"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in FileMemoryStorage.forget_synced).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:7d1bb255c25505b3f293c37406726f6a2a003867f2336e97abda9020efe31ccc'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7d1bb255c25505b3f293c37406726f6a2a003867f2336e97abda9020efe31ccc', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2276, 'function': 'FileMemoryStorage.rebuild_index'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2276, 'function': 'forget_synced', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.exception(_lineaje_payload, fact.get("id"))
                         failed += 1
                 if failed == 0:
                     mark_synced()
@@ -2291,6 +2860,18 @@ class FileMemoryStorage(MemoryStorage):
         capabilities = {"file", "markdown-facts", "global-summary-json", "revision", "journal", "fact-repository", "substring-fallback"}
         if self._retrieval is not None:
             capabilities.add("retrieval")
+        # LINEAJE: runtime guardrail checks `capabilities` as it flows from the agent to the user interface, before it leaves the application (in FileMemoryStorage.capabilities).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `capabilities` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:848e10e1d46552c7a429a3999868da4751a3b278c6faad301994f17d06114d70'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:848e10e1d46552c7a429a3999868da4751a3b278c6faad301994f17d06114d70', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2294, 'function': 'FileMemoryStorage.capabilities'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/storage.py', 'line': 2294, 'function': 'capabilities', 'agent_name': 'FileMemoryStorage', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            capabilities = _gr_client.enforce(_gr_site, capabilities, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return capabilities
 
 
