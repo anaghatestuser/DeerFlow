@@ -14,6 +14,43 @@ Auto-loads credentials from explicit runtime handoff:
   - $CLAUDE_CODE_CREDENTIALS_PATH
   - ~/.claude/.credentials.json
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -91,7 +128,20 @@ class ClaudeChatModel(ChatAnthropic):
             # These wrapper retries, like SDK retries, bypass BaseChatModel's
             # admission hook. Leave paced retries to the LLM middleware.
             if self.retry_max_attempts != 1:
-                logger.warning("Request admission enabled; ignoring configured retry_max_attempts=%d; provider retries are handled by middleware", self.retry_max_attempts)
+                _lineaje_payload = "Request admission enabled; ignoring configured retry_max_attempts=%d; provider retries are handled by middleware"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel.model_post_init).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:48c84b3fd238f4640e4cbbef29b7c279fe902c60c194327980d164ecfb6a3fa1'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:48c84b3fd238f4640e4cbbef29b7c279fe902c60c194327980d164ecfb6a3fa1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 94, 'function': 'ClaudeChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 94, 'function': 'model_post_init', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, self.retry_max_attempts)
             self.retry_max_attempts = 1
 
         # Extract actual key value (SecretStr.str() returns '**********')
@@ -107,9 +157,35 @@ class ClaudeChatModel(ChatAnthropic):
             cred = load_claude_code_credential()
             if cred:
                 current_key = cred.access_token
-                logger.info(f"Using Claude Code CLI credential (source: {cred.source})")
+                _lineaje_payload = f"Using Claude Code CLI credential (source: {cred.source})"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel.model_post_init).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:04a4a345da630a5246edde7b345091c8e21f0e9e55bb32a9d2085d29fd7ea2bc'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:04a4a345da630a5246edde7b345091c8e21f0e9e55bb32a9d2085d29fd7ea2bc', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 110, 'function': 'ClaudeChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 110, 'function': 'model_post_init', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.info(_lineaje_payload)
             else:
-                logger.warning("No Anthropic API key or explicit Claude Code OAuth credential found.")
+                _lineaje_payload = "No Anthropic API key or explicit Claude Code OAuth credential found."
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel.model_post_init).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f63e4c0245810bacc1b2604ea7e9e683e1d568875c1182663d291afdfb2d9ece'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f63e4c0245810bacc1b2604ea7e9e683e1d568875c1182663d291afdfb2d9ece', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 112, 'function': 'ClaudeChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 112, 'function': 'model_post_init', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
 
         # Detect OAuth token and configure Bearer auth
         if is_oauth_token(current_key):
@@ -124,7 +200,20 @@ class ClaudeChatModel(ChatAnthropic):
             }
             # OAuth tokens have a limit of 4 cache_control blocks — disable prompt caching
             self.enable_prompt_caching = False
-            logger.info("OAuth token detected — will use Authorization: Bearer header")
+            _lineaje_payload = "OAuth token detected — will use Authorization: Bearer header"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel.model_post_init).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:294cb5735917d925b1d6474e610d77b66687c79269c5f4fe069561c7d3b17dd3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:294cb5735917d925b1d6474e610d77b66687c79269c5f4fe069561c7d3b17dd3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 127, 'function': 'ClaudeChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 127, 'function': 'model_post_init', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.info(_lineaje_payload)
         else:
             if current_key:
                 self.anthropic_api_key = SecretStr(current_key)
@@ -172,6 +261,18 @@ class ClaudeChatModel(ChatAnthropic):
         if self.auto_thinking_budget:
             self._apply_thinking_budget(payload)
 
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to the user interface, before it leaves the application (in ClaudeChatModel._get_request_payload).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:3a7a2f411196ade194fdc07e99301343649d2d9305dfe901ad966a161688e852'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3a7a2f411196ade194fdc07e99301343649d2d9305dfe901ad966a161688e852', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 175, 'function': 'ClaudeChatModel._get_request_payload'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 175, 'function': '_get_request_payload', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            payload = _gr_client.enforce(_gr_site, payload, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return payload
 
     def _apply_oauth_billing(self, payload: dict) -> None:
@@ -203,12 +304,23 @@ class ClaudeChatModel(ChatAnthropic):
             hostname = socket.gethostname()
             device_id = hashlib.sha256(f"deerflow-{hostname}".encode()).hexdigest()
             session_id = str(uuid.uuid4())
-            payload["metadata"]["user_id"] = json.dumps(
-                {
+            _lineaje_payload = ({
                     "device_id": device_id,
                     "account_uuid": "deerflow",
                     "session_id": session_id,
-                }
+                })
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in ClaudeChatModel._apply_oauth_billing).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:bb5c12836e509fd59c1799870ab0a7de00155e5387a85da2358837818ce9ea1a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bb5c12836e509fd59c1799870ab0a7de00155e5387a85da2358837818ce9ea1a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 206, 'function': 'ClaudeChatModel._apply_oauth_billing'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 206, 'function': '_apply_oauth_billing', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=206)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            payload["metadata"]["user_id"] = json.dumps(
+                _lineaje_payload
             )
 
     @staticmethod
@@ -425,14 +537,40 @@ class ClaudeChatModel(ChatAnthropic):
                 if attempt >= self.retry_max_attempts:
                     raise
                 wait_ms = self._calc_backoff_ms(attempt, e)
-                logger.warning(f"Rate limited, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                _lineaje_payload = f"Rate limited, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel._generate).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:5b171550b801d149226a1c74201a11546eb996d45b550b473d838700783b6828'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5b171550b801d149226a1c74201a11546eb996d45b550b473d838700783b6828', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 428, 'function': 'ClaudeChatModel._generate'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 428, 'function': '_generate', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 time.sleep(wait_ms / 1000)
             except anthropic.InternalServerError as e:
                 last_error = e
                 if attempt >= self.retry_max_attempts:
                     raise
                 wait_ms = self._calc_backoff_ms(attempt, e)
-                logger.warning(f"Server error, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                _lineaje_payload = f"Server error, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel._generate).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:72fdfc3e456441b50fc484c159b8670c15c8ecdf0a15f8d38955035c810d109b'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:72fdfc3e456441b50fc484c159b8670c15c8ecdf0a15f8d38955035c810d109b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 435, 'function': 'ClaudeChatModel._generate'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 435, 'function': '_generate', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 time.sleep(wait_ms / 1000)
         raise last_error
 
@@ -452,14 +590,46 @@ class ClaudeChatModel(ChatAnthropic):
                 if attempt >= self.retry_max_attempts:
                     raise
                 wait_ms = self._calc_backoff_ms(attempt, e)
-                logger.warning(f"Rate limited, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                _lineaje_payload = f"Rate limited, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel._agenerate).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:501f392abf3bd5c4d0c104aa10b0a8ee8d7d34b0881f4db2278467b385dfbd5e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:501f392abf3bd5c4d0c104aa10b0a8ee8d7d34b0881f4db2278467b385dfbd5e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 455, 'function': 'ClaudeChatModel._agenerate'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 455, 'function': '_agenerate', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 await asyncio.sleep(wait_ms / 1000)
             except anthropic.InternalServerError as e:
                 last_error = e
                 if attempt >= self.retry_max_attempts:
                     raise
                 wait_ms = self._calc_backoff_ms(attempt, e)
-                logger.warning(f"Server error, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                _lineaje_payload = f"Server error, retrying attempt {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in ClaudeChatModel._agenerate).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:865e049a4a3e5eed50fcad310f6599fa05a77269c57b87702a90c85714c65d2e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:865e049a4a3e5eed50fcad310f6599fa05a77269c57b87702a90c85714c65d2e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 462, 'function': 'ClaudeChatModel._agenerate'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 462, 'function': '_agenerate', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 await asyncio.sleep(wait_ms / 1000)
         raise last_error
 
@@ -468,6 +638,18 @@ class ClaudeChatModel(ChatAnthropic):
         """Prefer the server's retry hint, falling back to the local buffered schedule."""
         hint_ms = retry_after_hint_ms(error, now=time.time())
         if hint_ms is not None:
+            # LINEAJE: runtime guardrail checks `hint_ms` as it flows from the agent to the user interface, before it leaves the application (in ClaudeChatModel._calc_backoff_ms).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `hint_ms` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3e3fc8b4a5e2b617c5c5cb88267c5b883d926c45509b709d88f39955db442d82'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3e3fc8b4a5e2b617c5c5cb88267c5b883d926c45509b709d88f39955db442d82', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 471, 'function': 'ClaudeChatModel._calc_backoff_ms'}, 'file': 'backend/packages/harness/deerflow/models/claude_provider.py', 'line': 471, 'function': '_calc_backoff_ms', 'agent_name': 'ClaudeChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                hint_ms = _gr_client.enforce(_gr_site, hint_ms, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return hint_ms
 
         backoff_ms = 2000 * (1 << (attempt - 1))

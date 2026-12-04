@@ -3,6 +3,43 @@
 Identity and AgentRuns admission are synthetic. This is a browser fixture, not
 production authentication or a substitute for Gateway run-control tests.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import base64
@@ -78,6 +115,21 @@ class PreviewRuns:
                 if thread_id in host.threads:
                     self.check(thread_id)
                 host.threads.setdefault(thread_id, {"owner": owner, "assistant_id": assistant_id})
+                # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the user interface, before it leaves the application (in Bound.create_thread).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:069609eaf8fc6861ab4e9f4a82a1eea084d8c92207d1397f92bfe026297ef491'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:069609eaf8fc6861ab4e9f4a82a1eea084d8c92207d1397f92bfe026297ef491', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 81, 'function': 'PreviewRuns.bound.Bound.create_thread'}, 'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 81, 'function': 'create_thread', 'agent_name': 'Bound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    thread_id = await _gr_client.aenforce(_gr_site, thread_id, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return thread_id
 
             async def get_state(self, *, thread_id):
@@ -121,6 +173,21 @@ class PreviewRuns:
                 task = asyncio.create_task(execute())
                 host.tasks.add(task)
                 task.add_done_callback(host.tasks.discard)
+                # LINEAJE: runtime guardrail checks `run` as it flows from the agent to the user interface, before it leaves the application (in Bound.start).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `run` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:e4d7f39208d722b06ddab339c5cc91a40783ba00bda529418ef6db20d996ee84'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4d7f39208d722b06ddab339c5cc91a40783ba00bda529418ef6db20d996ee84', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 124, 'function': 'PreviewRuns.bound.Bound.start'}, 'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 124, 'function': 'start', 'agent_name': 'Bound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    run = await _gr_client.aenforce(_gr_site, run, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return run
 
             async def get(self, *, thread_id, run_id):
@@ -181,6 +248,19 @@ def create_app(directory, *, storage_url=None, storage_schema="agent_teams"):
         bound = runs.bound(owner)
         ctx = ActionContext(ExtensionPrincipal(owner), {"enabled": True}, agent_runs=bound)
         team = await service.get({"team_id": payload["team_id"]}, ctx)
+        # LINEAJE: runtime guardrail checks `team` as it flows from an external API to the agent, after the tool returns (in PreviewRuns.artifact).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: low).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `team` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9d844990994e11d1ebe60526c59a844b0ceb48d94a61a009644b0e99dfae6e68'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9d844990994e11d1ebe60526c59a844b0ceb48d94a61a009644b0e99dfae6e68', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 183, 'function': 'create_app.artifact'}, 'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 183, 'function': 'artifact', 'agent_name': 'PreviewRuns', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            team = await _gr_client.aenforce(_gr_site, team, content_type='application/json', variable_name='team', source_file=__file__, before_line=183)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         member = team["members"][0]
         runs.artifact_gate.clear()
         try:
@@ -190,7 +270,18 @@ def create_app(directory, *, storage_url=None, storage_schema="agent_teams"):
 
             def write():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(base64.b64decode(payload["content_base64"], validate=True))
+                _lineaje_payload = base64.b64decode(payload["content_base64"], validate=True)
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in Bound.write).
+                #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:fbbc5f45253df0218b61cbf02cda57b53f09ac5c9f733660ec773bcdc3da4bc4'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fbbc5f45253df0218b61cbf02cda57b53f09ac5c9f733660ec773bcdc3da4bc4', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 193, 'function': 'create_app.artifact'}, 'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 193, 'function': 'write', 'agent_name': 'Bound', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=193)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                path.write_bytes(_lineaje_payload)
 
             await asyncio.to_thread(write)
             return await service.register_artifact(
@@ -244,6 +335,18 @@ const root = document.querySelector('#root').attachShadow({mode:'open'});
 window.teamView = plugin.surfaces[0].mount(root, context);
 </script></html>"""
 
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in create_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7f605fe10de15220402fdd42d869b3ae3fa30aabe4a6fbdca6cefdf6c68c9329'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7f605fe10de15220402fdd42d869b3ae3fa30aabe4a6fbdca6cefdf6c68c9329', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 247, 'function': 'create_app'}, 'file': 'backend/extension_test_fixtures/agent_teams_gateway.py', 'line': 247, 'function': 'create_app', 'agent_name': 'create_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
 
 

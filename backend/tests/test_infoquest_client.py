@@ -1,4 +1,41 @@
 """Tests for InfoQuest client and tools."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -40,7 +77,21 @@ class TestInfoQuestClient:
     @pytest.mark.anyio
     async def test_fetch_success(self, mock_async_client_cls):
         """Test successful fetch operation."""
-        mock_response = httpx.Response(200, text=json.dumps({"reader_result": "<html><body>Test content</body></html>"}), request=httpx.Request("POST", "https://reader.infoquest.bytepluses.com"))
+        _lineaje_payload = {"reader_result": "<html><body>Test content</body></html>"}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestInfoQuestClient.test_fetch_success).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:030dbaed85c537b799dda10259437d15542181e09eaa12906bf602682b978592'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:030dbaed85c537b799dda10259437d15542181e09eaa12906bf602682b978592', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 43, 'function': 'TestInfoQuestClient.test_fetch_success'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 43, 'function': 'test_fetch_success', 'agent_name': 'TestInfoQuestClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=43)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        mock_response = httpx.Response(200, text=json.dumps(_lineaje_payload), request=httpx.Request("POST", "https://reader.infoquest.bytepluses.com"))
         mock_async_client_cls.return_value = _mock_async_client(mock_response)
 
         client = InfoQuestClient()
@@ -143,7 +194,21 @@ class TestInfoQuestClient:
     async def test_web_search_tool(self, mock_get_client):
         """Test web_search_tool function."""
         mock_client = MagicMock()
-        mock_client.web_search = AsyncMock(return_value=json.dumps([]))
+        _lineaje_payload = []
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestInfoQuestClient.test_web_search_tool).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:6ee03383a2bd7207933d03b057b8eba22e11c567175316c4fd592ceb2e25dc02'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6ee03383a2bd7207933d03b057b8eba22e11c567175316c4fd592ceb2e25dc02', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 146, 'function': 'TestInfoQuestClient.test_web_search_tool'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 146, 'function': 'test_web_search_tool', 'agent_name': 'TestInfoQuestClient', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=146)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        mock_client.web_search = AsyncMock(return_value=json.dumps(_lineaje_payload))
         mock_get_client.return_value = mock_client
 
         result = await tools.web_search_tool.ainvoke("test query")
@@ -352,7 +417,21 @@ class TestImageSearch:
     async def test_image_search_tool(self, mock_get_client):
         """Test image_search_tool function."""
         mock_client = MagicMock()
-        mock_client.image_search = AsyncMock(return_value=json.dumps([{"image_url": "https://example.com/image1.jpg"}]))
+        _lineaje_payload = [{"image_url": "https://example.com/image1.jpg"}]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestImageSearch.test_image_search_tool).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cc7480459f2961371a1751c98195bcb1470830702d03eb179a8583a7f7911095'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cc7480459f2961371a1751c98195bcb1470830702d03eb179a8583a7f7911095', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 355, 'function': 'TestImageSearch.test_image_search_tool'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 355, 'function': 'test_image_search_tool', 'agent_name': 'TestImageSearch', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=355)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        mock_client.image_search = AsyncMock(return_value=json.dumps(_lineaje_payload))
         mock_get_client.return_value = mock_client
 
         result = await tools.image_search_tool.ainvoke({"query": "test query"})
@@ -369,7 +448,21 @@ class TestImageSearch:
     async def test_image_search_tool_with_parameters(self, mock_get_client):
         """Test image_search_tool function with all parameters (extra parameters will be ignored)."""
         mock_client = MagicMock()
-        mock_client.image_search = AsyncMock(return_value=json.dumps([{"image_url": "https://example.com/image1.jpg"}]))
+        _lineaje_payload = [{"image_url": "https://example.com/image1.jpg"}]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestImageSearch.test_image_search_tool_with_parameters).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:035a3d93443678bc3ebefaec1d77a0cd557cf7d433d0a22f6e2c08626fbed5a5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:035a3d93443678bc3ebefaec1d77a0cd557cf7d433d0a22f6e2c08626fbed5a5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 372, 'function': 'TestImageSearch.test_image_search_tool_with_parameters'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 372, 'function': 'test_image_search_tool_with_parameters', 'agent_name': 'TestImageSearch', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=372)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        mock_client.image_search = AsyncMock(return_value=json.dumps(_lineaje_payload))
         mock_get_client.return_value = mock_client
 
         # Pass all parameters as a dictionary (extra parameters will be ignored)
@@ -393,7 +486,21 @@ class TestRedirectParity:
     @patch("deerflow.community.infoquest.infoquest_client.httpx.AsyncClient")
     @pytest.mark.anyio
     async def test_fetch_client_follows_redirects(self, mock_async_client_cls):
-        mock_response = httpx.Response(200, text=json.dumps({"reader_result": "<html>ok</html>"}), request=httpx.Request("POST", "https://reader.infoquest.bytepluses.com"))
+        _lineaje_payload = {"reader_result": "<html>ok</html>"}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestRedirectParity.test_fetch_client_follows_redirects).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a0a88ac0596f28a90c82f287b14c7758fd6804cd1132825278d01c1227db40f2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a0a88ac0596f28a90c82f287b14c7758fd6804cd1132825278d01c1227db40f2', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 396, 'function': 'TestRedirectParity.test_fetch_client_follows_redirects'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 396, 'function': 'test_fetch_client_follows_redirects', 'agent_name': 'TestRedirectParity', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=396)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        mock_response = httpx.Response(200, text=json.dumps(_lineaje_payload), request=httpx.Request("POST", "https://reader.infoquest.bytepluses.com"))
         mock_async_client_cls.return_value = _mock_async_client(mock_response)
 
         await InfoQuestClient().fetch("https://example.com")
@@ -404,6 +511,19 @@ class TestRedirectParity:
     @pytest.mark.anyio
     async def test_web_search_client_follows_redirects(self, mock_async_client_cls):
         payload = {"type": "search", "results": []}
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestRedirectParity.test_web_search_client_follows_redirects).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:be28fb2c96b102783831dee7e64843f355afa2bf96876e2e42da7ee2d3adaa32'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:be28fb2c96b102783831dee7e64843f355afa2bf96876e2e42da7ee2d3adaa32', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 407, 'function': 'TestRedirectParity.test_web_search_client_follows_redirects'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 407, 'function': 'test_web_search_client_follows_redirects', 'agent_name': 'TestRedirectParity', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            payload = await _gr_client.aenforce(_gr_site, payload, content_type='application/json', variable_name='payload', source_file=__file__, before_line=407)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         mock_response = httpx.Response(200, text=json.dumps(payload), request=httpx.Request("POST", "https://search.infoquest.bytepluses.com"))
         mock_async_client_cls.return_value = _mock_async_client(mock_response)
 
@@ -415,6 +535,19 @@ class TestRedirectParity:
     @pytest.mark.anyio
     async def test_image_search_client_follows_redirects(self, mock_async_client_cls):
         payload = {"type": "Images", "results": []}
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to an external endpoint, before it leaves the application (in TestRedirectParity.test_image_search_client_follows_redirects).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9e85ee2671f6788bf08d6254455fce86ee0413f7e0b9af038797434f395ade5a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9e85ee2671f6788bf08d6254455fce86ee0413f7e0b9af038797434f395ade5a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_infoquest_client.py', 'line': 418, 'function': 'TestRedirectParity.test_image_search_client_follows_redirects'}, 'file': 'backend/tests/test_infoquest_client.py', 'line': 418, 'function': 'test_image_search_client_follows_redirects', 'agent_name': 'TestRedirectParity', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            payload = await _gr_client.aenforce(_gr_site, payload, content_type='application/json', variable_name='payload', source_file=__file__, before_line=418)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         mock_response = httpx.Response(200, text=json.dumps(payload), request=httpx.Request("POST", "https://search.infoquest.bytepluses.com"))
         mock_async_client_cls.return_value = _mock_async_client(mock_response)
 

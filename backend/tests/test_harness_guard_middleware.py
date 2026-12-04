@@ -1,4 +1,41 @@
 """Unit tests for HarnessGuardMiddleware."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 from unittest.mock import MagicMock, patch
@@ -341,7 +378,18 @@ class TestHarnessGuardMiddleware:
         root = tmp_path_factory.mktemp("guard")
         (root / "outputs").mkdir()
         target = root / "outputs" / "module.py"
-        target.write_bytes(content.encode())
+        _lineaje_payload = content.encode()
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestHarnessGuardMiddleware.test_str_replace_check_sees_the_bytes_str_replace_writes).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:24f421ba05cb67d2438595a60dc6243d6f3ca41b93ce82e9cac94560bbbf2242'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:24f421ba05cb67d2438595a60dc6243d6f3ca41b93ce82e9cac94560bbbf2242', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 344, 'function': 'TestHarnessGuardMiddleware.test_str_replace_check_sees_the_bytes_str_replace_writes'}, 'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 344, 'function': 'test_str_replace_check_sees_the_bytes_str_replace_writes', 'agent_name': 'TestHarnessGuardMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=344)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        target.write_bytes(_lineaje_payload)
         runtime = MagicMock()
         runtime.context = {"thread_id": "t-1"}
         runtime.state = {"sandbox": {"sandbox_id": "local:t-1"}, "thread_data": {"workspace_path": str(root), "uploads_path": str(root), "outputs_path": str(root / "outputs")}}
@@ -376,6 +424,16 @@ class TestHarnessGuardMiddleware:
         """
         py_file = tmp_path / "calc.py"
         initial_content = "def add(a, b)\n    return a + b\n\ndef sub(a, b)\n    return a - b\n"
+        # LINEAJE: runtime guardrail checks `initial_content` as it flows from the agent to a file, before it is written to disk (in TestHarnessGuardMiddleware.test_file_backed_progressive_repair_python).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `initial_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a491325277ef8e5855f435c7781d6017c9572091e520b317bef9ff3cf4005f7c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a491325277ef8e5855f435c7781d6017c9572091e520b317bef9ff3cf4005f7c', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 379, 'function': 'TestHarnessGuardMiddleware.test_file_backed_progressive_repair_python'}, 'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 379, 'function': 'test_file_backed_progressive_repair_python', 'agent_name': 'TestHarnessGuardMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            initial_content = _gr_client.enforce(_gr_site, initial_content, content_type='application/json', variable_name='initial_content', source_file=__file__, before_line=379)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         py_file.write_text(initial_content, encoding="utf-8")
 
         middleware = HarnessGuardMiddleware(HarnessGuardConfig(write_verify_syntax=True, block_on_syntax_error=True))
@@ -386,7 +444,18 @@ class TestHarnessGuardMiddleware:
             old_str = args["old_str"]
             new_str = args["new_str"]
             assert old_str in content
-            py_file.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
+            _lineaje_payload = content.replace(old_str, new_str, 1)
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestHarnessGuardMiddleware.file_handler).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:178ed24c22f3e7f26d7bef93bc237abb8b11b679ddb2158f372166eeef55efed'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:178ed24c22f3e7f26d7bef93bc237abb8b11b679ddb2158f372166eeef55efed', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 389, 'function': 'TestHarnessGuardMiddleware.test_file_backed_progressive_repair_python.file_handler'}, 'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 389, 'function': 'file_handler', 'agent_name': 'TestHarnessGuardMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=389)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            py_file.write_text(_lineaje_payload, encoding="utf-8")
             return ToolMessage(content="Replaced successfully", tool_call_id=req.tool_call["id"], name="str_replace")
 
         with patch(
@@ -438,6 +507,16 @@ class TestHarnessGuardMiddleware:
         """
         json_file = tmp_path / "data.json"
         initial_content = '{\n  "first": ,\n  "second": \n}\n'
+        # LINEAJE: runtime guardrail checks `initial_content` as it flows from the agent to a file, before it is written to disk (in TestHarnessGuardMiddleware.test_file_backed_progressive_repair_json).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `initial_content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:61ce62de0841a40f7ad42a2c0b7a5b3ba914427a5396691d79c3f66ce81ead9b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:61ce62de0841a40f7ad42a2c0b7a5b3ba914427a5396691d79c3f66ce81ead9b', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 441, 'function': 'TestHarnessGuardMiddleware.test_file_backed_progressive_repair_json'}, 'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 441, 'function': 'test_file_backed_progressive_repair_json', 'agent_name': 'TestHarnessGuardMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            initial_content = _gr_client.enforce(_gr_site, initial_content, content_type='application/json', variable_name='initial_content', source_file=__file__, before_line=441)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         json_file.write_text(initial_content, encoding="utf-8")
 
         middleware = HarnessGuardMiddleware(HarnessGuardConfig(write_verify_syntax=True, block_on_syntax_error=True))
@@ -448,7 +527,18 @@ class TestHarnessGuardMiddleware:
             old_str = args["old_str"]
             new_str = args["new_str"]
             assert old_str in content
-            json_file.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
+            _lineaje_payload = content.replace(old_str, new_str, 1)
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in TestHarnessGuardMiddleware.file_handler).
+            #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:115ba6d15227b5a73607f074408142e0fabd8bf10828e4087e070b4883b01e1e'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:115ba6d15227b5a73607f074408142e0fabd8bf10828e4087e070b4883b01e1e', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 451, 'function': 'TestHarnessGuardMiddleware.test_file_backed_progressive_repair_json.file_handler'}, 'file': 'backend/tests/test_harness_guard_middleware.py', 'line': 451, 'function': 'file_handler', 'agent_name': 'TestHarnessGuardMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=451)
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            json_file.write_text(_lineaje_payload, encoding="utf-8")
             return ToolMessage(content="Replaced successfully", tool_call_id=req.tool_call["id"], name="str_replace")
 
         with patch(

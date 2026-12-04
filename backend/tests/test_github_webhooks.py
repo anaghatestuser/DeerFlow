@@ -7,6 +7,43 @@ reachable without an X-CSRF-Token header.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import hmac
@@ -34,6 +71,18 @@ def _make_app() -> FastAPI:
     # Include CSRF middleware so we also prove /api/webhooks/ is exempt.
     app.add_middleware(CSRFMiddleware)
     app.include_router(github_webhooks.router)
+    # LINEAJE: runtime guardrail checks `app` as it flows from the agent to the user interface, before it leaves the application (in _make_app).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `app` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a6fe97ead2e79c0ad16b2b6ebd8c2fb654a7e981001b6da8a498e1e60df23e35'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a6fe97ead2e79c0ad16b2b6ebd8c2fb654a7e981001b6da8a498e1e60df23e35', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 37, 'function': '_make_app'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 37, 'function': '_make_app', 'agent_name': '_make_app', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        app = _gr_client.enforce(_gr_site, app, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return app
 
 
@@ -87,6 +136,18 @@ def _stub_channel_service(monkeypatch: pytest.MonkeyPatch):
     import app.channels.service as service_module
 
     monkeypatch.setattr(service_module, "get_channel_service", lambda: stub)
+    # LINEAJE: runtime guardrail checks `stub` as it flows from the agent to the user interface, before it leaves the application (in _stub_channel_service).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `stub` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c1f623612f281d104ce5347727ce5ef94af950bf373ea90743578fe21397ddb6'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c1f623612f281d104ce5347727ce5ef94af950bf373ea90743578fe21397ddb6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 90, 'function': '_stub_channel_service'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 90, 'function': '_stub_channel_service', 'agent_name': '_stub_channel_service', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        stub = _gr_client.enforce(_gr_site, stub, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return stub
 
 
@@ -96,7 +157,18 @@ def _stub_channel_service(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_ping_event_returns_200(client: TestClient) -> None:
-    body = json.dumps({"zen": "Practicality beats purity.", "hook": {"id": 42}}).encode()
+    _lineaje_payload = {"zen": "Practicality beats purity.", "hook": {"id": 42}}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_ping_event_returns_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6be584b1918cae33f1f3012d14153c8b7f43ebbdbdd31fe1793fe1fd9a414fdf'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6be584b1918cae33f1f3012d14153c8b7f43ebbdbdd31fe1793fe1fd9a414fdf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 99, 'function': 'test_ping_event_returns_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 99, 'function': 'test_ping_event_returns_200', 'agent_name': 'test_ping_event_returns_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=99)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -120,8 +192,7 @@ def test_ping_event_returns_200(client: TestClient) -> None:
 
 
 def test_pull_request_opened_returns_200(client: TestClient) -> None:
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "number": 7,
             "pull_request": {
@@ -130,7 +201,19 @@ def test_pull_request_opened_returns_200(client: TestClient) -> None:
                 "html_url": "https://github.com/org/repo/pull/7",
             },
             "repository": {"full_name": "org/repo"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_pull_request_opened_returns_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:071ea1304058cfa90a922be0012ada47048079551e8bbbf4c54f74db842202d3'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:071ea1304058cfa90a922be0012ada47048079551e8bbbf4c54f74db842202d3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 123, 'function': 'test_pull_request_opened_returns_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 123, 'function': 'test_pull_request_opened_returns_200', 'agent_name': 'test_pull_request_opened_returns_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=123)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -148,13 +231,24 @@ def test_pull_request_opened_returns_200(client: TestClient) -> None:
 
 
 def test_issue_comment_returns_200(client: TestClient) -> None:
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "created",
             "issue": {"number": 3, "pull_request": {"url": "..."}},
             "comment": {"user": {"login": "octocat"}},
             "repository": {"full_name": "org/repo"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_issue_comment_returns_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a2fca7ddea3c190d1f667ee22d0f0fb9b6a34c1cf67d2c64dce58bd51d71b133'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a2fca7ddea3c190d1f667ee22d0f0fb9b6a34c1cf67d2c64dce58bd51d71b133', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 151, 'function': 'test_issue_comment_returns_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 151, 'function': 'test_issue_comment_returns_200', 'agent_name': 'test_issue_comment_returns_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=151)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -171,8 +265,7 @@ def test_issue_comment_returns_200(client: TestClient) -> None:
 
 
 def test_issues_event_returns_200(client: TestClient) -> None:
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "issue": {
                 "number": 12,
@@ -180,7 +273,19 @@ def test_issues_event_returns_200(client: TestClient) -> None:
                 "html_url": "https://github.com/org/repo/issues/12",
             },
             "repository": {"full_name": "org/repo"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_issues_event_returns_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:44e169b20f97cf2a73e7056c1bbc4025eeec1177fc19096d421afa4fd699497e'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:44e169b20f97cf2a73e7056c1bbc4025eeec1177fc19096d421afa4fd699497e', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 174, 'function': 'test_issues_event_returns_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 174, 'function': 'test_issues_event_returns_200', 'agent_name': 'test_issues_event_returns_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=174)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -197,13 +302,24 @@ def test_issues_event_returns_200(client: TestClient) -> None:
 
 
 def test_pull_request_review_returns_200(client: TestClient) -> None:
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "submitted",
             "pull_request": {"number": 5},
             "review": {"state": "approved", "user": {"login": "reviewer"}},
             "repository": {"full_name": "org/repo"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_pull_request_review_returns_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:d3a89637ee377a174151eefe5f8a76e378f6677be79f39182ca5c08be8c7e162'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:d3a89637ee377a174151eefe5f8a76e378f6677be79f39182ca5c08be8c7e162', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 200, 'function': 'test_pull_request_review_returns_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 200, 'function': 'test_pull_request_review_returns_200', 'agent_name': 'test_pull_request_review_returns_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=200)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -221,13 +337,24 @@ def test_pull_request_review_returns_200(client: TestClient) -> None:
 
 def test_plain_issue_comment_is_not_pr(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     """An issue_comment on a plain issue (not a PR) should log is_pr=False."""
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "created",
             "issue": {"number": 7},  # No "pull_request" key
             "comment": {"user": {"login": "octocat"}},
             "repository": {"full_name": "org/repo"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_plain_issue_comment_is_not_pr).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2427f9bac226b6e699a10736872430750c161c24edc4ace22d9dbd9b4c0152c8'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2427f9bac226b6e699a10736872430750c161c24edc4ace22d9dbd9b4c0152c8', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 224, 'function': 'test_plain_issue_comment_is_not_pr'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 224, 'function': 'test_plain_issue_comment_is_not_pr', 'agent_name': 'test_plain_issue_comment_is_not_pr', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=224)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     with caplog.at_level("INFO", logger="app.gateway.routers.github_webhooks"):
         response = client.post(
@@ -245,7 +372,18 @@ def test_plain_issue_comment_is_not_pr(client: TestClient, caplog: pytest.LogCap
 
 
 def test_unknown_event_returns_200_but_unhandled(client: TestClient) -> None:
-    body = json.dumps({"action": "started"}).encode()
+    _lineaje_payload = {"action": "started"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unknown_event_returns_200_but_unhandled).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2e6fbf4a13b81573ef960b8d55e729a5b587c7d98814fb9ef09edd8086528e20'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e6fbf4a13b81573ef960b8d55e729a5b587c7d98814fb9ef09edd8086528e20', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 248, 'function': 'test_unknown_event_returns_200_but_unhandled'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 248, 'function': 'test_unknown_event_returns_200_but_unhandled', 'agent_name': 'test_unknown_event_returns_200_but_unhandled', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=248)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -363,7 +501,18 @@ def test_unset_secret_rejects_with_503_by_default(client: TestClient, monkeypatc
     """
     monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
     monkeypatch.delenv("DEER_FLOW_ALLOW_UNVERIFIED_GITHUB_WEBHOOKS", raising=False)
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unset_secret_rejects_with_503_by_default).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:91e331358c68e456977ea03bb73a4965d778375afce9eae539647ea084c7c0ad'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:91e331358c68e456977ea03bb73a4965d778375afce9eae539647ea084c7c0ad', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 366, 'function': 'test_unset_secret_rejects_with_503_by_default'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 366, 'function': 'test_unset_secret_rejects_with_503_by_default', 'agent_name': 'test_unset_secret_rejects_with_503_by_default', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=366)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
 
     with caplog.at_level("ERROR", logger="app.gateway.routers.github_webhooks"):
         response = client.post(
@@ -385,7 +534,18 @@ def test_unset_secret_with_dev_optin_accepts_unverified(client: TestClient, monk
     """
     monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
     monkeypatch.setenv("DEER_FLOW_ALLOW_UNVERIFIED_GITHUB_WEBHOOKS", "1")
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unset_secret_with_dev_optin_accepts_unverified).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f519f6c71ff9ecdda4c524295b5d421d35e3c6f63959b6037d053ab67e06a27c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f519f6c71ff9ecdda4c524295b5d421d35e3c6f63959b6037d053ab67e06a27c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 388, 'function': 'test_unset_secret_with_dev_optin_accepts_unverified'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 388, 'function': 'test_unset_secret_with_dev_optin_accepts_unverified', 'agent_name': 'test_unset_secret_with_dev_optin_accepts_unverified', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=388)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
 
     with caplog.at_level("WARNING", logger="app.gateway.routers.github_webhooks"):
         response = client.post(
@@ -405,7 +565,18 @@ def test_empty_string_secret_rejects_without_optin(client: TestClient, monkeypat
     """
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "   ")
     monkeypatch.delenv("DEER_FLOW_ALLOW_UNVERIFIED_GITHUB_WEBHOOKS", raising=False)
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_empty_string_secret_rejects_without_optin).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:8f8c4cd6f1fdfb3b417513e6778ac9f0f07ba721328209d0d75912ecb15c1b53'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8f8c4cd6f1fdfb3b417513e6778ac9f0f07ba721328209d0d75912ecb15c1b53', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 408, 'function': 'test_empty_string_secret_rejects_without_optin'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 408, 'function': 'test_empty_string_secret_rejects_without_optin', 'agent_name': 'test_empty_string_secret_rejects_without_optin', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=408)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -422,7 +593,18 @@ def test_unverified_optin_falsy_values_reject(client: TestClient, monkeypatch: p
     """
     monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
     monkeypatch.setenv("DEER_FLOW_ALLOW_UNVERIFIED_GITHUB_WEBHOOKS", value)
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unverified_optin_falsy_values_reject).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e3c0b2f343150280aedf1e05004681dd078e26711f0a5a661e9de72b7a00e095'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e3c0b2f343150280aedf1e05004681dd078e26711f0a5a661e9de72b7a00e095', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 425, 'function': 'test_unverified_optin_falsy_values_reject'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 425, 'function': 'test_unverified_optin_falsy_values_reject', 'agent_name': 'test_unverified_optin_falsy_values_reject', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=425)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -437,7 +619,18 @@ def test_unverified_optin_truthy_values_accept(client: TestClient, monkeypatch: 
     """Case-insensitive accepted truthy values for the dev opt-in."""
     monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
     monkeypatch.setenv("DEER_FLOW_ALLOW_UNVERIFIED_GITHUB_WEBHOOKS", value)
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unverified_optin_truthy_values_accept).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6eddf7587ef75fc7f547b63768bc61908784a6fc415ad3a3d479c381f3ed9571'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6eddf7587ef75fc7f547b63768bc61908784a6fc415ad3a3d479c381f3ed9571', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 440, 'function': 'test_unverified_optin_truthy_values_accept'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 440, 'function': 'test_unverified_optin_truthy_values_accept', 'agent_name': 'test_unverified_optin_truthy_values_accept', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=440)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -531,7 +724,18 @@ def test_csrf_middleware_does_not_block_webhook(client: TestClient) -> None:
     sends neither csrf_token cookie nor X-CSRF-Token header, so the
     middleware must allow this path through without those credentials.
     """
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_csrf_middleware_does_not_block_webhook).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c570679b09eb13c63dd92251190afec4df161396b77e42757df6d112d5ab9416'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c570679b09eb13c63dd92251190afec4df161396b77e42757df6d112d5ab9416', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 534, 'function': 'test_csrf_middleware_does_not_block_webhook'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 534, 'function': 'test_csrf_middleware_does_not_block_webhook', 'agent_name': 'test_csrf_middleware_does_not_block_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=534)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -558,7 +762,18 @@ def test_dispatch_result_included_in_response(client: TestClient, monkeypatch: p
     fake = AsyncMock(return_value={"matched_agents": ["x"], "fired_agents": ["x"], "skipped": []})
     monkeypatch.setattr(github_webhooks, "fanout_event", fake)
 
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_dispatch_result_included_in_response).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:05a4e9ac24cbd0df523e94e903470a0d550a820c13f3226431565a1a7c3b2512'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:05a4e9ac24cbd0df523e94e903470a0d550a820c13f3226431565a1a7c3b2512', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 561, 'function': 'test_dispatch_result_included_in_response'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 561, 'function': 'test_dispatch_result_included_in_response', 'agent_name': 'test_dispatch_result_included_in_response', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=561)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -604,7 +819,18 @@ def test_dispatch_failure_returns_503_not_200(client: TestClient, monkeypatch: p
 
     monkeypatch.setattr(github_webhooks, "fanout_event", fake_fanout)
 
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_dispatch_failure_returns_503_not_200).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:484a3903702e0c618525810085ff8bcfed15c0fba898915679260af2639fee80'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:484a3903702e0c618525810085ff8bcfed15c0fba898915679260af2639fee80', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 607, 'function': 'test_dispatch_failure_returns_503_not_200'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 607, 'function': 'test_dispatch_failure_returns_503_not_200', 'agent_name': 'test_dispatch_failure_returns_503_not_200', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=607)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     with caplog.at_level("ERROR", logger="app.gateway.routers.github_webhooks"):
         response = client.post(
             "/api/webhooks/github",
@@ -643,7 +869,18 @@ def test_dispatch_failure_503_lets_github_redeliver_successfully(client: TestCli
 
     monkeypatch.setattr(github_webhooks, "fanout_event", flaky_fanout)
 
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_dispatch_failure_503_lets_github_redeliver_successfully).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f3d4eb8fba618c862d8f3bdca2ef4c39b032439f73b3086dc36dd7777e663138'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f3d4eb8fba618c862d8f3bdca2ef4c39b032439f73b3086dc36dd7777e663138', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 646, 'function': 'test_dispatch_failure_503_lets_github_redeliver_successfully'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 646, 'function': 'test_dispatch_failure_503_lets_github_redeliver_successfully', 'agent_name': 'test_dispatch_failure_503_lets_github_redeliver_successfully', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=646)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     first = client.post(
         "/api/webhooks/github",
         content=body,
@@ -675,7 +912,18 @@ def test_unknown_event_skips_dispatcher(client: TestClient, monkeypatch: pytest.
     fake = AsyncMock(return_value={})
     monkeypatch.setattr(github_webhooks, "fanout_event", fake)
 
-    body = json.dumps({"action": "x"}).encode()
+    _lineaje_payload = {"action": "x"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_unknown_event_skips_dispatcher).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c9bf7035e30d3a59ceb54fd1cecf7858bac58528a352fa1a4ff2a26c12772e84'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c9bf7035e30d3a59ceb54fd1cecf7858bac58528a352fa1a4ff2a26c12772e84', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 678, 'function': 'test_unknown_event_skips_dispatcher'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 678, 'function': 'test_unknown_event_skips_dispatcher', 'agent_name': 'test_unknown_event_skips_dispatcher', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=678)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -696,7 +944,18 @@ def test_missing_channel_service_does_not_500(client: TestClient, monkeypatch: p
     import app.channels.service as service_module
 
     monkeypatch.setattr(service_module, "get_channel_service", lambda: None)
-    body = json.dumps({"zen": "ok"}).encode()
+    _lineaje_payload = {"zen": "ok"}
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_missing_channel_service_does_not_500).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:2c22a89a9d1c382a303f32ef88f5dbcf76c33c5bdb16985d53ec02173bd35334'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2c22a89a9d1c382a303f32ef88f5dbcf76c33c5bdb16985d53ec02173bd35334', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 699, 'function': 'test_missing_channel_service_does_not_500'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 699, 'function': 'test_missing_channel_service_does_not_500', 'agent_name': 'test_missing_channel_service_does_not_500', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=699)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(_lineaje_payload).encode()
     response = client.post(
         "/api/webhooks/github",
         content=body,
@@ -744,13 +1003,24 @@ def test_channel_disabled_skips_fanout(client: TestClient, monkeypatch: pytest.M
 
     monkeypatch.setattr(router_module, "fanout_event", fake_fanout)
 
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "number": 7,
             "pull_request": {"number": 7, "title": "PR", "html_url": "https://github.com/o/r/pull/7"},
             "repository": {"full_name": "o/r"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_disabled_skips_fanout).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f6bad4801c89cf26078647c430059b74817a1de08f6fe5547412e35b907f452b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f6bad4801c89cf26078647c430059b74817a1de08f6fe5547412e35b907f452b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 747, 'function': 'test_channel_disabled_skips_fanout'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 747, 'function': 'test_channel_disabled_skips_fanout', 'agent_name': 'test_channel_disabled_skips_fanout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=747)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -780,13 +1050,24 @@ def test_channel_enabled_dispatches_normally(client: TestClient, monkeypatch: py
 
     monkeypatch.setattr(router_module, "fanout_event", fake_fanout)
 
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "number": 7,
             "pull_request": {"number": 7, "title": "PR", "html_url": "https://github.com/o/r/pull/7"},
             "repository": {"full_name": "o/r"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_channel_enabled_dispatches_normally).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:48ccaa769b3d81fe0237ff41fbcbc3685cf61662a8dac6b9e91d21badb7e5831'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:48ccaa769b3d81fe0237ff41fbcbc3685cf61662a8dac6b9e91d21badb7e5831', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 783, 'function': 'test_channel_enabled_dispatches_normally'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 783, 'function': 'test_channel_enabled_dispatches_normally', 'agent_name': 'test_channel_enabled_dispatches_normally', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=783)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -836,13 +1117,24 @@ def test_operator_default_mention_login_is_threaded_to_fanout(client: TestClient
 
     monkeypatch.setattr(router_module, "fanout_event", fake_fanout)
 
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "number": 7,
             "pull_request": {"number": 7, "title": "PR", "html_url": "https://github.com/o/r/pull/7"},
             "repository": {"full_name": "o/r"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_operator_default_mention_login_is_threaded_to_fanout).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:94be20f347f517a66ccdaff8408332c167cfb19fad5b76b47829b9d1c79275c0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:94be20f347f517a66ccdaff8408332c167cfb19fad5b76b47829b9d1c79275c0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 839, 'function': 'test_operator_default_mention_login_is_threaded_to_fanout'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 839, 'function': 'test_operator_default_mention_login_is_threaded_to_fanout', 'agent_name': 'test_operator_default_mention_login_is_threaded_to_fanout', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=839)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -873,13 +1165,24 @@ def test_operator_default_mention_login_absent_passes_none(client: TestClient, m
 
     monkeypatch.setattr(router_module, "fanout_event", fake_fanout)
 
-    body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "opened",
             "number": 7,
             "pull_request": {"number": 7, "title": "PR", "html_url": "https://github.com/o/r/pull/7"},
             "repository": {"full_name": "o/r"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_operator_default_mention_login_absent_passes_none).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:49f3911d0f6412d49b7cddfa6ad3fa716bddfd0ceaada11a064a2f74b08be9d1'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:49f3911d0f6412d49b7cddfa6ad3fa716bddfd0ceaada11a064a2f74b08be9d1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 876, 'function': 'test_operator_default_mention_login_absent_passes_none'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 876, 'function': 'test_operator_default_mention_login_absent_passes_none', 'agent_name': 'test_operator_default_mention_login_absent_passes_none', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=876)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    body = json.dumps(
+        _lineaje_payload
     ).encode()
     response = client.post(
         "/api/webhooks/github",
@@ -944,8 +1247,7 @@ def test_webhook_issue_comment_blocks_external_mention_and_allows_owner(
 
     agent_dir = tmp_path / "users" / "repo-owner" / "agents" / "reviewer"
     agent_dir.mkdir(parents=True, exist_ok=True)
-    (agent_dir / "config.yaml").write_text(
-        yaml.safe_dump(
+    _lineaje_payload = (yaml.safe_dump(
             {
                 "name": "reviewer",
                 "github": {
@@ -958,12 +1260,23 @@ def test_webhook_issue_comment_blocks_external_mention_and_allows_owner(
                     ],
                 },
             }
-        ),
+        ))
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in test_webhook_issue_comment_blocks_external_mention_and_allows_owner).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:df3a7f7a65a93d4a2b4b9651aaee740bb31eeb16a1d86c11d46cd166bac9f119'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:df3a7f7a65a93d4a2b4b9651aaee740bb31eeb16a1d86c11d46cd166bac9f119', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 947, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 947, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=947)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    (agent_dir / "config.yaml").write_text(
+        _lineaje_payload,
         encoding="utf-8",
     )
 
-    external_body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "created",
             "issue": {"number": 9},
             "comment": {
@@ -973,7 +1286,19 @@ def test_webhook_issue_comment_blocks_external_mention_and_allows_owner(
             },
             "repository": {"full_name": "acme/public-repo"},
             "sender": {"login": "stranger"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_webhook_issue_comment_blocks_external_mention_and_allows_owner).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:7b673e9d548fddd1cc7bb583dfb9ef94ecf8f85bb0b5a5fcd1cf967fc1ac6dfb'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7b673e9d548fddd1cc7bb583dfb9ef94ecf8f85bb0b5a5fcd1cf967fc1ac6dfb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 965, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 965, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=965)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    external_body = json.dumps(
+        _lineaje_payload
     ).encode()
     external_resp = client.post(
         "/api/webhooks/github",
@@ -992,8 +1317,7 @@ def test_webhook_issue_comment_blocks_external_mention_and_allows_owner(
     assert "unauthorized_author" in external_dispatch["skipped"][0]["reason"]
     assert _stub_channel_service.bus.inbound_queue.empty()
 
-    owner_body = json.dumps(
-        {
+    _lineaje_payload = ({
             "action": "created",
             "issue": {"number": 9},
             "comment": {
@@ -1003,7 +1327,19 @@ def test_webhook_issue_comment_blocks_external_mention_and_allows_owner(
             },
             "repository": {"full_name": "acme/public-repo"},
             "sender": {"login": "repo-owner"},
-        }
+        })
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in test_webhook_issue_comment_blocks_external_mention_and_allows_owner).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:47f8e48b76b10b10690797d86474f1222c29c800cbf3fea9b2234517ff7b4046'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:47f8e48b76b10b10690797d86474f1222c29c800cbf3fea9b2234517ff7b4046', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/tests/test_github_webhooks.py', 'line': 995, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner'}, 'file': 'backend/tests/test_github_webhooks.py', 'line': 995, 'function': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name': 'test_webhook_issue_comment_blocks_external_mention_and_allows_owner', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=995)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    owner_body = json.dumps(
+        _lineaje_payload
     ).encode()
     owner_resp = client.post(
         "/api/webhooks/github",
