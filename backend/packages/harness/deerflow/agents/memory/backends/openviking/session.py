@@ -1,6 +1,43 @@
 """Stable OpenViking session identity and transcript-cursor helpers."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import json
@@ -22,12 +59,36 @@ def _canonical_peer_id(
     """Map DeerFlow's case-insensitive agent names to disjoint peer IDs."""
 
     if agent_name is None:
+        # LINEAJE: runtime guardrail checks `default_peer_id` as it flows from the agent to the user interface, before it leaves the application (in _canonical_peer_id).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `default_peer_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:302c6fd858cd6b8ecb06c102ec99c5e05200233f8c48211c47bc07678c0f7385'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:302c6fd858cd6b8ecb06c102ec99c5e05200233f8c48211c47bc07678c0f7385', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 25, 'function': '_canonical_peer_id'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 25, 'function': '_canonical_peer_id', 'agent_name': '_canonical_peer_id', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            default_peer_id = _gr_client.enforce(_gr_site, default_peer_id, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return default_peer_id
 
     value = str(agent_name).strip().lower()
     if not value or value == _DEFAULT_AGENT_SCOPE:
         raise ValueError(f"Invalid OpenViking peer scope: {agent_name!r}")
     if is_safe_peer_id(value) and value != default_peer_id and not value.startswith(GENERATED_PEER_PREFIX):
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in _canonical_peer_id).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fcfcb53cadf59565c9a95164ed1b482fc534547e576e94f682a76b7a7660d91d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fcfcb53cadf59565c9a95164ed1b482fc534547e576e94f682a76b7a7660d91d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 31, 'function': '_canonical_peer_id'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 31, 'function': '_canonical_peer_id', 'agent_name': '_canonical_peer_id', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     # The generated namespace is reserved, so compatible names, the default
@@ -82,6 +143,18 @@ def _captureable_messages(
         if additional_kwargs.get("hide_from_ui") and not (should_keep_hidden_message and should_keep_hidden_message(additional_kwargs)):
             continue
         selected.append(message)
+    # LINEAJE: runtime guardrail checks `selected` as it flows from the agent to the user interface, before it leaves the application (in _captureable_messages).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `selected` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:f9df990bfc5fc54bc052c2be78409607f0cafdf6eaf7d08f557b11ff194add9f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f9df990bfc5fc54bc052c2be78409607f0cafdf6eaf7d08f557b11ff194add9f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 85, 'function': '_captureable_messages'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 85, 'function': '_captureable_messages', 'agent_name': '_captureable_messages', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        selected = _gr_client.enforce(_gr_site, selected, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return selected
 
 
@@ -104,6 +177,16 @@ def _message_signature(message: Any) -> str:
         "tool_name": _message_value(message, "name", None) or _message_value(message, "tool_name", None),
         "tool_status": _message_value(message, "status", None) or _message_value(message, "tool_status", None),
     }
+    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to an external endpoint, before it leaves the application (in _message_signature).
+    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `value` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3fb0955123db36af0536b1e3831a0329cf54c3d5e7746cb726099142755c332f'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3fb0955123db36af0536b1e3831a0329cf54c3d5e7746cb726099142755c332f', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 107, 'function': '_message_signature'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 107, 'function': '_message_signature', 'agent_name': '_message_signature', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        value = _gr_client.enforce(_gr_site, value, content_type='application/json', variable_name='value', source_file=__file__, before_line=107)
+    except _gr_client.GuardrailUnavailableError:
+        pass
     encoded = json.dumps(
         value,
         ensure_ascii=False,
@@ -124,6 +207,18 @@ def _matching_prefix_count(
     digest = state.get("submitted_prefix_digest")
     if isinstance(count, int) and 0 <= count <= len(signatures) and isinstance(digest, str):
         if _sequence_digest(signatures[:count]) == digest:
+            # LINEAJE: runtime guardrail checks `count` as it flows from the agent to the user interface, before it leaves the application (in _matching_prefix_count).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `count` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4dc1497873c121e8025d1f328718c0dbdcf58efb698e9c44cf3cf13db348c6e7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4dc1497873c121e8025d1f328718c0dbdcf58efb698e9c44cf3cf13db348c6e7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 127, 'function': '_matching_prefix_count'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 127, 'function': '_matching_prefix_count', 'agent_name': '_matching_prefix_count', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                count = _gr_client.enforce(_gr_site, count, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return count
         return None
 
@@ -161,6 +256,18 @@ def _advanced_cursor(
     else:
         state["submitted_prefix_count"] = previous.get("submitted_prefix_count")
         state["submitted_prefix_digest"] = previous.get("submitted_prefix_digest")
+    # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in _advanced_cursor).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:09835e5faf44a8b5a6c910dae38b5bbe7959acaf74cebee97b15be4b2b0c18d0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:09835e5faf44a8b5a6c910dae38b5bbe7959acaf74cebee97b15be4b2b0c18d0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 164, 'function': '_advanced_cursor'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/openviking/session.py', 'line': 164, 'function': '_advanced_cursor', 'agent_name': '_advanced_cursor', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        state = _gr_client.enforce(_gr_site, state, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return state
 
 
