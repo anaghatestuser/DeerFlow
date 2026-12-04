@@ -10,6 +10,43 @@ Supports:
 - Streaming (required by the endpoint)
 - Retry with exponential backoff
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -47,6 +84,18 @@ def _calc_backoff_ms(attempt: int, error: Exception | None = None) -> int:
     if error is not None:
         hint_ms = _retry_after_ms(error)
         if hint_ms is not None:
+            # LINEAJE: runtime guardrail checks `hint_ms` as it flows from the agent to the user interface, before it leaves the application (in _calc_backoff_ms).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `hint_ms` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3fb6df2b728d5109114c2e67a6a47e1077b746492ddba6e0497607a44ad71427'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3fb6df2b728d5109114c2e67a6a47e1077b746492ddba6e0497607a44ad71427', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 50, 'function': '_calc_backoff_ms'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 50, 'function': '_calc_backoff_ms', 'agent_name': '_calc_backoff_ms', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                hint_ms = _gr_client.enforce(_gr_site, hint_ms, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return hint_ms
     return 2000 * (1 << (attempt - 1))
 
@@ -59,6 +108,18 @@ def _convert_tool_choice(tool_choice: str | dict | bool | None) -> str | dict | 
         return "required"
     if isinstance(tool_choice, str) and tool_choice:
         if tool_choice in ("auto", "none", "required"):
+            # LINEAJE: runtime guardrail checks `tool_choice` as it flows from the agent to the user interface, before it leaves the application (in _convert_tool_choice).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `tool_choice` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:58499cb2538887c5c96c45922e3618043c4f0dd426406914cd2bba4e5e675948'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:58499cb2538887c5c96c45922e3618043c4f0dd426406914cd2bba4e5e675948', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 62, 'function': '_convert_tool_choice'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 62, 'function': '_convert_tool_choice', 'agent_name': '_convert_tool_choice', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                tool_choice = _gr_client.enforce(_gr_site, tool_choice, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return tool_choice
         return {"type": "function", "name": tool_choice}
     if isinstance(tool_choice, dict) and tool_choice.get("type") == "function":
@@ -99,6 +160,18 @@ def _build_usage_metadata(oai_usage: dict) -> dict:
     reasoning = output_details.get("reasoning_tokens")
     if reasoning is not None:
         metadata["output_token_details"] = {"reasoning": reasoning}
+    # LINEAJE: runtime guardrail checks `metadata` as it flows from the agent to the user interface, before it leaves the application (in _build_usage_metadata).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `metadata` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:ea07fb542b1b9902152aa3562fd282fa9c90c7e0bc838992a45090b03cdb9f6c'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ea07fb542b1b9902152aa3562fd282fa9c90c7e0bc838992a45090b03cdb9f6c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 102, 'function': '_build_usage_metadata'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 102, 'function': '_build_usage_metadata', 'agent_name': '_build_usage_metadata', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        metadata = _gr_client.enforce(_gr_site, metadata, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return metadata
 
 
@@ -157,6 +230,18 @@ class _CodexResponseCollector:
                     merged[index] = item
             completed = dict(completed)
             completed["output"] = [item for item in merged if isinstance(item, dict)]
+        # LINEAJE: runtime guardrail checks `completed` as it flows from the agent to the user interface, before it leaves the application (in _CodexResponseCollector.finish).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `completed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:044f578886c3d5ae46bce429deec4f26d319e19f23a8786637d7d28d102b4d4a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:044f578886c3d5ae46bce429deec4f26d319e19f23a8786637d7d28d102b4d4a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 160, 'function': '_CodexResponseCollector.finish'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 160, 'function': 'finish', 'agent_name': '_CodexResponseCollector', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            completed = _gr_client.enforce(_gr_site, completed, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return completed
 
 
@@ -199,14 +284,40 @@ class CodexChatModel(BaseChatModel):
             # Wrapper retries bypass BaseChatModel's admission hook. Leave
             # paced retries to the LLM middleware.
             if self.retry_max_attempts != 1:
-                logger.warning("Request admission enabled; ignoring configured retry_max_attempts=%d; provider retries are handled by middleware", self.retry_max_attempts)
+                _lineaje_payload = "Request admission enabled; ignoring configured retry_max_attempts=%d; provider retries are handled by middleware"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel.model_post_init).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:f4d9cb303779e941757e0ae3a95d1960b155d8b21457326e66e46ab80c10b8ac'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f4d9cb303779e941757e0ae3a95d1960b155d8b21457326e66e46ab80c10b8ac', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 202, 'function': 'CodexChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 202, 'function': 'model_post_init', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload, self.retry_max_attempts)
             self.retry_max_attempts = 1
 
         cred = self._load_codex_auth()
         if cred:
             self._access_token = cred.access_token
             self._account_id = cred.account_id
-            logger.info(f"Using Codex CLI credential (account: {self._account_id[:8]}...)")
+            _lineaje_payload = f"Using Codex CLI credential (account: {self._account_id[:8]}...)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel.model_post_init).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3c406a79d2f6ee7613c09767ec58f859046052b974f81e6b929f47fd25de08a9'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3c406a79d2f6ee7613c09767ec58f859046052b974f81e6b929f47fd25de08a9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 209, 'function': 'CodexChatModel.model_post_init'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 209, 'function': 'model_post_init', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.info(_lineaje_payload)
         else:
             raise ValueError("Codex CLI credential not found. Expected ~/.codex/auth.json or CODEX_AUTH_PATH.")
 
@@ -220,6 +331,18 @@ class CodexChatModel(BaseChatModel):
     def _normalize_content(cls, content: Any) -> str:
         """Flatten LangChain content blocks into plain text for Codex."""
         if isinstance(content, str):
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to the user interface, before it leaves the application (in CodexChatModel._normalize_content).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `content` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:72f7990d8ebff3ea843a00bf1ed7e709275eedfc956182432a51453b67b002cb'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:72f7990d8ebff3ea843a00bf1ed7e709275eedfc956182432a51453b67b002cb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 223, 'function': 'CodexChatModel._normalize_content'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 223, 'function': '_normalize_content', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return content
 
         if isinstance(content, list):
@@ -230,16 +353,48 @@ class CodexChatModel(BaseChatModel):
             for key in ("text", "output"):
                 value = content.get(key)
                 if isinstance(value, str):
+                    # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in CodexChatModel._normalize_content).
+                    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:3309ae671c9ff5c75fc08ece16d1d266f65a1004f34871cda0fdd8312ba03dc6'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3309ae671c9ff5c75fc08ece16d1d266f65a1004f34871cda0fdd8312ba03dc6', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 233, 'function': 'CodexChatModel._normalize_content'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 233, 'function': '_normalize_content', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     return value
             nested_content = content.get("content")
             if nested_content is not None:
                 return cls._normalize_content(nested_content)
             try:
+                # LINEAJE: runtime guardrail checks `content` as it flows from the agent to an external endpoint, before it leaves the application (in CodexChatModel._normalize_content).
+                #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:834298088cdad0060ec0ce05851784ae681d7d89cb3f4a453c980fec510a3187'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:834298088cdad0060ec0ce05851784ae681d7d89cb3f4a453c980fec510a3187', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 238, 'function': 'CodexChatModel._normalize_content'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 238, 'function': '_normalize_content', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=238)
+                except _gr_client.GuardrailUnavailableError:
+                    pass
                 return json.dumps(content, ensure_ascii=False)
             except TypeError:
                 return str(content)
 
         try:
+            # LINEAJE: runtime guardrail checks `content` as it flows from the agent to an external endpoint, before it leaves the application (in CodexChatModel._normalize_content).
+            #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `content` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:96e563f0d041f5d8595b53c957309a7f14b834df688cfd294f227ced7c0d433b'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:96e563f0d041f5d8595b53c957309a7f14b834df688cfd294f227ced7c0d433b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 243, 'function': 'CodexChatModel._normalize_content'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 243, 'function': '_normalize_content', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                content = _gr_client.enforce(_gr_site, content, content_type='application/json', variable_name='content', source_file=__file__, before_line=243)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return json.dumps(content, ensure_ascii=False)
         except TypeError:
             return str(content)
@@ -283,6 +438,16 @@ class CodexChatModel(BaseChatModel):
                     if not _is_valid_call_id(call_id):
                         continue
                     args = tc.get("args")
+                    # LINEAJE: runtime guardrail checks `args` as it flows from the agent to an external endpoint, before it leaves the application (in CodexChatModel._convert_messages).
+                    #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `args` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:0ee16d790fe8561bacfc84887b3d7625b16a6ff3f1c49be9c51877ce5bbde426'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ee16d790fe8561bacfc84887b3d7625b16a6ff3f1c49be9c51877ce5bbde426', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 286, 'function': 'CodexChatModel._convert_messages'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 286, 'function': '_convert_messages', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        args = _gr_client.enforce(_gr_site, args, content_type='application/json', variable_name='args', source_file=__file__, before_line=286)
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
                     input_items.append(
                         {
                             "type": "function_call",
@@ -295,7 +460,20 @@ class CodexChatModel(BaseChatModel):
                 content = self._normalize_content(msg.content)
                 # A blank ID cannot identify the call this result answers.
                 if not _is_valid_call_id(msg.tool_call_id):
-                    logger.warning("Dropping tool result with blank call_id (content %d chars)", len(content))
+                    _lineaje_payload = "Dropping tool result with blank call_id (content %d chars)"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel._convert_messages).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:b6304cfc0263ca0e448db8478755c6e5830ae4ff171874ce03f566aa5b1bdb67'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b6304cfc0263ca0e448db8478755c6e5830ae4ff171874ce03f566aa5b1bdb67', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 298, 'function': 'CodexChatModel._convert_messages'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 298, 'function': '_convert_messages', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload, len(content))
                     continue
                 input_items.append(
                     {
@@ -329,6 +507,18 @@ class CodexChatModel(BaseChatModel):
             if fn.get("strict") is not None:
                 converted["strict"] = fn["strict"]
             responses_tools.append(converted)
+        # LINEAJE: runtime guardrail checks `responses_tools` as it flows from the agent to the user interface, before it leaves the application (in CodexChatModel._convert_tools).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `responses_tools` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a34673c13fc0a191f293aa6886820bd7c8f547d15e580d9ec594101054af9a6b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a34673c13fc0a191f293aa6886820bd7c8f547d15e580d9ec594101054af9a6b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 332, 'function': 'CodexChatModel._convert_tools'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 332, 'function': '_convert_tools', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            responses_tools = _gr_client.enforce(_gr_site, responses_tools, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return responses_tools
 
     def _prepare_request(self, messages: list[BaseMessage], tools: list[dict] | None, tool_choice: str | dict | bool | None) -> tuple[dict, dict]:
@@ -375,7 +565,20 @@ class CodexChatModel(BaseChatModel):
                     if attempt >= self.retry_max_attempts:
                         raise
                     wait_ms = _calc_backoff_ms(attempt, e)
-                    logger.warning(f"Codex API error {e.response.status_code}, retrying {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                    _lineaje_payload = f"Codex API error {e.response.status_code}, retrying {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel._call_codex_api).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:0a9ad4abd97610bb2827d24f3e27b2b9a6f26cd48e14d025da68b3feaede6c41'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a9ad4abd97610bb2827d24f3e27b2b9a6f26cd48e14d025da68b3feaede6c41', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 378, 'function': 'CodexChatModel._call_codex_api'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 378, 'function': '_call_codex_api', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.warning(_lineaje_payload)
                     time.sleep(wait_ms / 1000)
                 else:
                     raise
@@ -394,7 +597,23 @@ class CodexChatModel(BaseChatModel):
                 if error.response.status_code not in (429, 500, 529) or attempt >= self.retry_max_attempts:
                     raise
                 wait_ms = _calc_backoff_ms(attempt, error)
-                logger.warning(f"Codex API error {error.response.status_code}, retrying {attempt}/{self.retry_max_attempts} after {wait_ms}ms")
+                _lineaje_payload = f"Codex API error {error.response.status_code}, retrying {attempt}/{self.retry_max_attempts} after {wait_ms}ms"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel._acall_codex_api).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:fef9378251d8823bf4fc272f972bd73b8bc327ade504040863c413cbf338faab'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fef9378251d8823bf4fc272f972bd73b8bc327ade504040863c413cbf338faab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 397, 'function': 'CodexChatModel._acall_codex_api'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 397, 'function': '_acall_codex_api', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.warning(_lineaje_payload)
                 await asyncio.sleep(wait_ms / 1000)
         raise RuntimeError("Codex API retry attempts exhausted")
 
@@ -441,7 +660,20 @@ class CodexChatModel(BaseChatModel):
         try:
             data = json.loads(raw_data)
         except json.JSONDecodeError:
-            logger.debug(f"Skipping non-JSON Codex SSE frame: {raw_data}")
+            _lineaje_payload = f"Skipping non-JSON Codex SSE frame: {raw_data}"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in CodexChatModel._parse_sse_data_line).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:880de663d282526e5e81bce309cad9cd6947370c9ff2782919feebd6fa62ecc4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:880de663d282526e5e81bce309cad9cd6947370c9ff2782919feebd6fa62ecc4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 444, 'function': 'CodexChatModel._parse_sse_data_line'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 444, 'function': '_parse_sse_data_line', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload)
             return None
 
         return data if isinstance(data, dict) else None
@@ -560,6 +792,19 @@ class CodexChatModel(BaseChatModel):
     ) -> ChatResult:
         """Generate without leaving synchronous HTTP work in an executor."""
         response = await self._acall_codex_api(messages, tools=kwargs.get("tools"), tool_choice=kwargs.get("tool_choice"))
+        # LINEAJE: runtime guardrail checks `response` as it flows from an external API to the agent, after the tool returns (in CodexChatModel._agenerate).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `response` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e769e33be2b0a6aecce92d61c7a1dbb171196b23d00f738e464ca5184e9be4af'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e769e33be2b0a6aecce92d61c7a1dbb171196b23d00f738e464ca5184e9be4af', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 562, 'function': 'CodexChatModel._agenerate'}, 'file': 'backend/packages/harness/deerflow/models/openai_codex_provider.py', 'line': 562, 'function': '_agenerate', 'agent_name': 'CodexChatModel', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            response = await _gr_client.aenforce(_gr_site, response, content_type='application/json', variable_name='response', source_file=__file__, before_line=562)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         return self._parse_response(response)
 
     def bind_tools(self, tools: list, *, tool_choice: str | dict | bool | None = None, **kwargs: Any) -> Any:

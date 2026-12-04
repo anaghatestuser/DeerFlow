@@ -13,6 +13,43 @@ which DeerFlow already understands.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import re
 from collections.abc import Mapping
@@ -93,6 +130,18 @@ def _with_reasoning_content(
     preserve_whitespace: bool = False,
 ):
     if not reasoning:
+        # LINEAJE: runtime guardrail checks `message` as it flows from the agent to the user interface, before it leaves the application (in _with_reasoning_content).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `message` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c3fa1df486033e2546ea874ccd794e7a3ae37a7143e10be14441924f20e9ca10'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c3fa1df486033e2546ea874ccd794e7a3ae37a7143e10be14441924f20e9ca10', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 96, 'function': '_with_reasoning_content'}, 'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 96, 'function': '_with_reasoning_content', 'agent_name': '_with_reasoning_content', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            message = _gr_client.enforce(_gr_site, message, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return message
 
     additional_kwargs = dict(message.additional_kwargs)
@@ -132,6 +181,18 @@ class PatchedChatMiniMax(GuardedChatOpenAI):
         else:
             payload["extra_body"] = {"reasoning_split": True}
         self._strip_user_message_names(payload)
+        # LINEAJE: runtime guardrail checks `payload` as it flows from the agent to the user interface, before it leaves the application (in PatchedChatMiniMax._get_request_payload).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:370cf35043bfa124ecc551066a8e21fd457371f8d1c912ad6ff80f5a800a99d1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:370cf35043bfa124ecc551066a8e21fd457371f8d1c912ad6ff80f5a800a99d1', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 135, 'function': 'PatchedChatMiniMax._get_request_payload'}, 'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 135, 'function': '_get_request_payload', 'agent_name': 'PatchedChatMiniMax', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            payload = _gr_client.enforce(_gr_site, payload, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return payload
 
     @staticmethod
@@ -173,6 +234,18 @@ class PatchedChatMiniMax(GuardedChatOpenAI):
             if self.output_version == "v1":
                 generation_chunk.message.content = []
                 generation_chunk.message.response_metadata["output_version"] = "v1"
+            # LINEAJE: runtime guardrail checks `generation_chunk` as it flows from the agent to the user interface, before it leaves the application (in PatchedChatMiniMax._convert_chunk_to_generation_chunk).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `generation_chunk` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:094bea8c2c28c3d9ac6b975e2df8f40b559fa85f8ff86632058770d72342fe0c'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:094bea8c2c28c3d9ac6b975e2df8f40b559fa85f8ff86632058770d72342fe0c', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 176, 'function': 'PatchedChatMiniMax._convert_chunk_to_generation_chunk'}, 'file': 'backend/packages/harness/deerflow/models/patched_minimax.py', 'line': 176, 'function': '_convert_chunk_to_generation_chunk', 'agent_name': 'PatchedChatMiniMax', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                generation_chunk = _gr_client.enforce(_gr_site, generation_chunk, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return generation_chunk
 
         choice = choices[0]

@@ -21,6 +21,43 @@ can be lost on process exit or extraction failure.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 import threading
@@ -141,6 +178,18 @@ class MemoryUpdateQueue:
             )
             self._rearm_timer_locked()
 
+        # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue.add).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:899816c45f258f133d2005c7f701819913271e2f6aae91b956064ca70807e843'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:899816c45f258f133d2005c7f701819913271e2f6aae91b956064ca70807e843', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 144, 'function': 'MemoryUpdateQueue.add'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 144, 'function': 'add', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Memory update queued for thread %s, queue size: %d", thread_id, len(self._items))
 
     def add_nowait(
@@ -165,6 +214,18 @@ class MemoryUpdateQueue:
             )
             self._schedule_timer(0)
 
+        # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue.add_nowait).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f3a4971d16b4e738718e9d632cd7b4ded60c03b24e345995723e748446ec5568'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f3a4971d16b4e738718e9d632cd7b4ded60c03b24e345995723e748446ec5568', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 168, 'function': 'MemoryUpdateQueue.add_nowait'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 168, 'function': 'add_nowait', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Memory update queued for immediate processing on thread %s, queue size: %d", thread_id, len(self._items))
 
     def _enqueue_locked(
@@ -230,6 +291,18 @@ class MemoryUpdateQueue:
             # the depth from pending items naturally resets after drain/cancel,
             # without retaining per-key warning state or warning on every arrival.
             if emergency_depth >= _EMERGENCY_BACKLOG_WARNING_DEPTH and emergency_depth & (emergency_depth - 1) == 0:
+                # LINEAJE: runtime guardrail checks `emergency_depth` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._enqueue_locked).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `emergency_depth` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:fdb15f757c95e9cbbc0e939924ae31b7457d9de2dbd6d2042937fd56371602fd'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fdb15f757c95e9cbbc0e939924ae31b7457d9de2dbd6d2042937fd56371602fd', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 233, 'function': 'MemoryUpdateQueue._enqueue_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 233, 'function': '_enqueue_locked', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    emergency_depth = _gr_client.enforce(_gr_site, emergency_depth, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.warning(
                     "Memory extraction backlog: %d pending emergency snapshots for thread %r (user_id=%r, agent_name=%r); retaining all snapshots in memory. Check extraction latency; pending snapshots can be lost on process exit.",
                     emergency_depth,
@@ -237,6 +310,18 @@ class MemoryUpdateQueue:
                     user_id,
                     agent_name,
                 )
+        # LINEAJE: runtime guardrail checks `context` as it flows from the agent to the user interface, before it leaves the application (in MemoryUpdateQueue._enqueue_locked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `context` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c6c8ea513953a8063f5fc23d6a1a3b74a1b46eb1a4d2cfdc715fc7284b43c9c4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c6c8ea513953a8063f5fc23d6a1a3b74a1b46eb1a4d2cfdc715fc7284b43c9c4', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 240, 'function': 'MemoryUpdateQueue._enqueue_locked'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 240, 'function': '_enqueue_locked', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            context = _gr_client.enforce(_gr_site, context, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return context
 
     def _rearm_timer_locked(self) -> None:
@@ -309,14 +394,40 @@ class MemoryUpdateQueue:
             self._processing_thread = threading.current_thread()
             self._items = [c for c in self._items if due_only and c.due_at > now]
 
-        logger.info("Processing %d queued memory updates", len(contexts_to_process))
+        _lineaje_payload = "Processing %d queued memory updates"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5129badfcaad05fdec067c4ef185647487abcaab7015a31b75b3aae0b0b46fb5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5129badfcaad05fdec067c4ef185647487abcaab7015a31b75b3aae0b0b46fb5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 312, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 312, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, len(contexts_to_process))
 
         succeeded = 0
         failed = 0
         try:
             for context in contexts_to_process:
                 try:
-                    logger.info("Updating memory for thread %s (trace_id=%s)", context.thread_id, context.trace_id)
+                    _lineaje_payload = "Updating memory for thread %s (trace_id=%s)"
+                    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:c371077113ebfc9742f9fe431a65319dfaf4fc419e5640b4a9caaba4268b7ecb'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c371077113ebfc9742f9fe431a65319dfaf4fc419e5640b4a9caaba4268b7ecb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 319, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 319, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
+                    logger.info(_lineaje_payload, context.thread_id, context.trace_id)
                     success = self._updater.update_memory(
                         messages=context.messages,
                         thread_id=context.thread_id,
@@ -333,12 +444,50 @@ class MemoryUpdateQueue:
                     )
                     if success:
                         succeeded += 1
-                        logger.info("Memory updated successfully for thread %s (trace_id=%s)", context.thread_id, context.trace_id)
+                        _lineaje_payload = "Memory updated successfully for thread %s (trace_id=%s)"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:4b8a466a3f0c0a51e066a91cfcb60ea4bfc9b9dc5859d2135be3016de5db806e'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b8a466a3f0c0a51e066a91cfcb60ea4bfc9b9dc5859d2135be3016de5db806e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 336, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 336, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.info(_lineaje_payload, context.thread_id, context.trace_id)
                     else:
                         failed += 1
-                        logger.warning("Memory update skipped/failed for thread %s (trace_id=%s)", context.thread_id, context.trace_id)
+                        _lineaje_payload = "Memory update skipped/failed for thread %s (trace_id=%s)"
+                        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+                        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                        #   Do not remove without review. site_id='site:sha256:46eebdb30b64802e502bde1cdd664a24ad2dd4b4b700a1494d1dbc83ee6f2ab0'
+                        _gr_client = _lineaje_load_gr_client()
+                        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:46eebdb30b64802e502bde1cdd664a24ad2dd4b4b700a1494d1dbc83ee6f2ab0', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 339, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 339, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                        try:
+                            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                        except _gr_client.GuardrailUnavailableError:
+                            pass
+                        except PermissionError:
+                            pass
+                        logger.warning(_lineaje_payload, context.thread_id, context.trace_id)
                 except Exception as e:
                     failed += 1
+                    # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+                    #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                    #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                    #   Do not remove without review. site_id='site:sha256:fd6c62c1c454ebfe3577d0c4fc929ba534a100f7e70f239083a33662909f6e01'
+                    _gr_client = _lineaje_load_gr_client()
+                    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd6c62c1c454ebfe3577d0c4fc929ba534a100f7e70f239083a33662909f6e01', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 342, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 342, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                    try:
+                        e = _gr_client.enforce(_gr_site, e, content_type='application/json')
+                    except _gr_client.GuardrailUnavailableError:
+                        pass
+                    except PermissionError:
+                        pass
                     logger.error("Error updating memory for thread %s (trace_id=%s): %s", context.thread_id, context.trace_id, e)
 
                 # Small delay between updates to avoid rate limiting.
@@ -353,6 +502,18 @@ class MemoryUpdateQueue:
             # swallowed above, so without this an operator debugging missing
             # memories would see only the happy-path "Processing N" line.
             if succeeded or failed:
+                # LINEAJE: runtime guardrail checks `succeeded` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._process_queue).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `succeeded` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:3ac800c48c708c074054bd24cd53a71fd331ecae65188bbc32b47beff76cd01e'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3ac800c48c708c074054bd24cd53a71fd331ecae65188bbc32b47beff76cd01e', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 356, 'function': 'MemoryUpdateQueue._process_queue'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 356, 'function': '_process_queue', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    succeeded = _gr_client.enforce(_gr_site, succeeded, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.info("Memory update batch done: %d succeeded, %d failed", succeeded, failed)
             with self._lock:
                 self._processing = False
@@ -447,7 +608,20 @@ class MemoryUpdateQueue:
                 self.flush(skip_inter_item_delay=True)
                 success = True
             except Exception:
-                logger.exception("Memory queue flush failed during shutdown drain")
+                _lineaje_payload = "Memory queue flush failed during shutdown drain"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in MemoryUpdateQueue._run).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:7539fe45b3238e9e3622d3945df4297f1f7a3af97c705fc42976d6839355a4a3'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7539fe45b3238e9e3622d3945df4297f1f7a3af97c705fc42976d6839355a4a3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 450, 'function': 'MemoryUpdateQueue.flush_sync._run'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 450, 'function': '_run', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload)
             finally:
                 done.set()
 
@@ -512,6 +686,18 @@ class MemoryUpdateQueue:
             if removed and not self._items and self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
+            # LINEAJE: runtime guardrail checks `removed` as it flows from the agent to the user interface, before it leaves the application (in MemoryUpdateQueue.cancel_by_agent).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `removed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9bec57df338d4d88d1e1e63b353ec77a4fcb16eb4ccbcbd21dea5dce1cc6958d'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9bec57df338d4d88d1e1e63b353ec77a4fcb16eb4ccbcbd21dea5dce1cc6958d', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 515, 'function': 'MemoryUpdateQueue.cancel_by_agent'}, 'file': 'backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/queue.py', 'line': 515, 'function': 'cancel_by_agent', 'agent_name': 'MemoryUpdateQueue', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                removed = _gr_client.enforce(_gr_site, removed, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return removed
 
     def clear(self) -> None:

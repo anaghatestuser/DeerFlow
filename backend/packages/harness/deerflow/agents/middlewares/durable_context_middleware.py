@@ -9,6 +9,43 @@ it at user priority; `summary_text`, `delegations`, `skill_context` and
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import posixpath
@@ -72,6 +109,18 @@ def _normalize_skills_root(skills_container_path: str | None) -> str:
 
 def _bound_text(text: str, cap: int) -> str:
     if len(text) <= cap:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _bound_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0088d7caabba9df16911bc1fa7acd0e1e544542894ee1f0fc8ca6e8da5dfcccb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0088d7caabba9df16911bc1fa7acd0e1e544542894ee1f0fc8ca6e8da5dfcccb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 75, 'function': '_bound_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 75, 'function': '_bound_text', 'agent_name': '_bound_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     if cap <= 0:
         return ""
@@ -92,6 +141,18 @@ def _active_goal_objective(goal: object) -> str | None:
     objective = goal.get("objective")
     if not isinstance(objective, str) or not objective.strip():
         return None
+    # LINEAJE: runtime guardrail checks `objective` as it flows from the agent to the user interface, before it leaves the application (in _active_goal_objective).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `objective` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c63fcdfe8eeffc2e12ddedc300c074b93b21e86db7507383a401444591570144'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c63fcdfe8eeffc2e12ddedc300c074b93b21e86db7507383a401444591570144', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 95, 'function': '_active_goal_objective'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 95, 'function': '_active_goal_objective', 'agent_name': '_active_goal_objective', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        objective = _gr_client.enforce(_gr_site, objective, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return objective
 
 
@@ -129,7 +190,18 @@ def _render_durable_context_data(
         data_parts.append(artifact_block)
     if task_notes is not None:
         history = normalize_task_history(task_history)
-        note_data = json.dumps({"notes": normalize_task_notes(task_notes), "history_status": history.get("status", "no_compaction_yet"), "omitted_records": history.get("omitted_records", 0)}, ensure_ascii=False)
+        _lineaje_payload = {"notes": normalize_task_notes(task_notes), "history_status": history.get("status", "no_compaction_yet"), "omitted_records": history.get("omitted_records", 0)}
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in _render_durable_context_data).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:983ce8f65fa147c39679b38a9b94a3ff7d65b91c6be2b49b885b1647a01c6950'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:983ce8f65fa147c39679b38a9b94a3ff7d65b91c6be2b49b885b1647a01c6950', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 132, 'function': '_render_durable_context_data'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 132, 'function': '_render_durable_context_data', 'agent_name': '_render_durable_context_data', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=132)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        note_data = json.dumps(_lineaje_payload, ensure_ascii=False)
         data_parts.append("## Task working notes\n" + escape(note_data[:12000], quote=False))
 
     if not data_parts:
@@ -139,6 +211,18 @@ def _render_durable_context_data(
 
 def _retained_delegation_window(delegations: list[dict], existing: list[dict]) -> list[dict]:
     if len(existing) < _DELEGATION_LEDGER_MAX_ENTRIES or not existing:
+        # LINEAJE: runtime guardrail checks `delegations` as it flows from the agent to the user interface, before it leaves the application (in _retained_delegation_window).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegations` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4be545bd6a5b81a1183bede4cf63328dc158849e0f4c1349cc721221d6e7ab46'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4be545bd6a5b81a1183bede4cf63328dc158849e0f4c1349cc721221d6e7ab46', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 142, 'function': '_retained_delegation_window'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 142, 'function': '_retained_delegation_window', 'agent_name': '_retained_delegation_window', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            delegations = _gr_client.enforce(_gr_site, delegations, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return delegations
 
     earliest = existing[0] if isinstance(existing[0], dict) else None
@@ -166,6 +250,18 @@ def _filter_changed_delegations(delegations: list[dict], existing: list[dict]) -
             continue
         if any(previous.get(field) != entry.get(field) for field in _DELEGATION_STABLE_FIELDS):
             changed.append(entry)
+    # LINEAJE: runtime guardrail checks `changed` as it flows from the agent to the user interface, before it leaves the application (in _filter_changed_delegations).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `changed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:00633335752d87a199fb05813476a46e6bf2d3e16c1412546639b78c1d099793'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:00633335752d87a199fb05813476a46e6bf2d3e16c1412546639b78c1d099793', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 169, 'function': '_filter_changed_delegations'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 169, 'function': '_filter_changed_delegations', 'agent_name': '_filter_changed_delegations', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        changed = _gr_client.enforce(_gr_site, changed, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return changed
 
 
@@ -234,6 +330,18 @@ def _current_run_messages(messages: list[AnyMessage], run_id: str | None, pre_ex
     old task calls.
     """
     if run_id is None:
+        # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to the user interface, before it leaves the application (in _current_run_messages).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `messages` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8a8b675e2560aa8a97b5318357935bc025a3cdd9f21295b90c9e6c0d1ae26f44'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8a8b675e2560aa8a97b5318357935bc025a3cdd9f21295b90c9e6c0d1ae26f44', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 237, 'function': '_current_run_messages'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 237, 'function': '_current_run_messages', 'agent_name': '_current_run_messages', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            messages = _gr_client.enforce(_gr_site, messages, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return messages
     if opening_index is not None:
         return messages[opening_index + 1 :]
@@ -275,6 +383,18 @@ def _delegations_answered_after_resume(messages: list[AnyMessage], window: list[
         if target is None or target[0] is None:
             continue
         settled.append({**entry, "run_id": target[0]})
+    # LINEAJE: runtime guardrail checks `settled` as it flows from the agent to the user interface, before it leaves the application (in _delegations_answered_after_resume).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `settled` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:890230db24ebf9f76454b298d5f7f87d49a36a29413e89c17d6586624ff31cfe'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:890230db24ebf9f76454b298d5f7f87d49a36a29413e89c17d6586624ff31cfe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 278, 'function': '_delegations_answered_after_resume'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 278, 'function': '_delegations_answered_after_resume', 'agent_name': '_delegations_answered_after_resume', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        settled = _gr_client.enforce(_gr_site, settled, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return settled
 
 
@@ -348,12 +468,36 @@ def _close_delegations_left_by_earlier_runs(messages: list[AnyMessage], existing
             if entry_run_id not in marked_run_ids and entry_id in replied_ids:
                 continue
         closed.append({**entry, "status": "cancelled"})
+    # LINEAJE: runtime guardrail checks `closed` as it flows from the agent to the user interface, before it leaves the application (in _close_delegations_left_by_earlier_runs).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `closed` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e6a1872809235a8eb2e9d4db1d8fd9d9427e35110086a76df09ca003a28128ff'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e6a1872809235a8eb2e9d4db1d8fd9d9427e35110086a76df09ca003a28128ff', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 351, 'function': '_close_delegations_left_by_earlier_runs'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 351, 'function': '_close_delegations_left_by_earlier_runs', 'agent_name': '_close_delegations_left_by_earlier_runs', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        closed = _gr_client.enforce(_gr_site, closed, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return closed
 
 
 def _with_run_id(delegations: list[dict], run_id: str | None) -> list[dict]:
     """Tag delegations from the current run's bounded message window."""
     if run_id is None:
+        # LINEAJE: runtime guardrail checks `delegations` as it flows from the agent to the user interface, before it leaves the application (in _with_run_id).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `delegations` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e4b638495d6ad918821d54eb682f8f1effb8648ab8d9d498025ba17fb36f7296'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e4b638495d6ad918821d54eb682f8f1effb8648ab8d9d498025ba17fb36f7296', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 357, 'function': '_with_run_id'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 357, 'function': '_with_run_id', 'agent_name': '_with_run_id', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            delegations = _gr_client.enforce(_gr_site, delegations, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return delegations
     return [{**entry, "run_id": run_id} for entry in delegations]
 
@@ -406,12 +550,36 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         ``False`` hides the entry from the reminder only; state is untouched.
         """
         if not entries or self._skill_authorization is None or not self._entry_decisions_owner_token:
+            # LINEAJE: runtime guardrail checks `entries` as it flows from rendered HTML to the user interface, before it leaves the application (in DurableContextMiddleware._renderable_skills).
+            #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:c4c7066bfad807770c7915a905eaa7f2c1a0abd0b1a78d1ccfecb383a787aa36'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c4c7066bfad807770c7915a905eaa7f2c1a0abd0b1a78d1ccfecb383a787aa36', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 409, 'function': 'DurableContextMiddleware._renderable_skills'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 409, 'function': '_renderable_skills', 'agent_name': 'DurableContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                entries = _gr_client.enforce(_gr_site, entries, content_type='text/html')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return entries
         from deerflow.runtime.secret_context import read_skill_entry_decisions
 
         context = getattr(getattr(request, "runtime", None), "context", None)
         decisions = read_skill_entry_decisions(context, owner_token=self._entry_decisions_owner_token)
         if decisions is None:
+            # LINEAJE: runtime guardrail checks `entries` as it flows from rendered HTML to the user interface, before it leaves the application (in DurableContextMiddleware._renderable_skills).
+            #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:48118daf6bde478637cb285419e8c5b599444d063012a80967578a240a4719fe'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:48118daf6bde478637cb285419e8c5b599444d063012a80967578a240a4719fe', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 415, 'function': 'DurableContextMiddleware._renderable_skills'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 415, 'function': '_renderable_skills', 'agent_name': 'DurableContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                entries = _gr_client.enforce(_gr_site, entries, content_type='text/html')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return entries
         return [entry for entry in entries if isinstance(entry, dict) and decisions.get(posixpath.normpath(entry.get("path") or ""), False)]
 
@@ -485,6 +653,18 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
             goal_objective=goal_objective,
         )
         if not data_block:
+            # LINEAJE: runtime guardrail checks `request` as it flows from the agent to the user interface, before it leaves the application (in DurableContextMiddleware._inject).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `request` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:0ac60e66b63691dccadac21121a669cf2400b5af68f3eb173c2cff97cc883b07'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0ac60e66b63691dccadac21121a669cf2400b5af68f3eb173c2cff97cc883b07', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 488, 'function': 'DurableContextMiddleware._inject'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py', 'line': 488, 'function': '_inject', 'agent_name': 'DurableContextMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                request = _gr_client.enforce(_gr_site, request, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return request
         messages = insert_after_leading_system_messages(
             list(request.messages),

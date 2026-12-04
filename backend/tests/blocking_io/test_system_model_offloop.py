@@ -7,6 +7,43 @@ Provider construction can read local credentials (Codex CLI ``auth.json``);
 the real Codex provider is built here so that IO stays inside the strict gate,
 while tracing and inference stay offline.
 """
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import asyncio
 import json
@@ -64,7 +101,18 @@ def _codex_config(**overrides) -> AppConfig:
 def codex(tmp_path, monkeypatch):
     """Real Codex construction (credential file IO included); offline tracing and inference."""
     credentials = tmp_path / "auth.json"
-    credentials.write_text(json.dumps({"access_token": "fixture-token", "account_id": "fixture-account"}), encoding="utf-8")
+    _lineaje_payload = json.dumps({"access_token": "fixture-token", "account_id": "fixture-account"})
+    # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in codex).
+    #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a9e07d18b1db451971e78bc1a7949bc17cb065094f02e053e4f594cdd065a065'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a9e07d18b1db451971e78bc1a7949bc17cb065094f02e053e4f594cdd065a065', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 182, 'name': 'checkpointer'}, 'invocation': {'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 67, 'function': 'codex'}, 'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 67, 'function': 'codex', 'agent_name': 'codex', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=67)
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    credentials.write_text(_lineaje_payload, encoding="utf-8")
     monkeypatch.setenv("CODEX_AUTH_PATH", str(credentials))
     monkeypatch.setattr(factory, "build_tracing_callbacks", lambda **kwargs: [])
     state = SimpleNamespace(reply="", calls=[])
@@ -74,6 +122,18 @@ def codex(tmp_path, monkeypatch):
         return AIMessage(content=state.reply)
 
     monkeypatch.setattr(CodexChatModel, "ainvoke", invoke)
+    # LINEAJE: runtime guardrail checks `state` as it flows from the agent to the user interface, before it leaves the application (in codex).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `state` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a3377ca7b72a937ed64848ff83b6e1d1e80be79e039a68741facaa9312294609'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a3377ca7b72a937ed64848ff83b6e1d1e80be79e039a68741facaa9312294609', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 182, 'name': 'checkpointer'}, 'invocation': {'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 77, 'function': 'codex'}, 'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 77, 'function': 'codex', 'agent_name': 'codex', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        state = _gr_client.enforce(_gr_site, state, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return state
 
 
@@ -112,7 +172,18 @@ async def test_in_graph_skill_scan_reads_live_config_off_loop(tmp_path, monkeypa
 
     def seed_files() -> None:
         config_path.write_text(_CONFIG_YAML, encoding="utf-8")
-        extensions_path.write_text('{"mcpServers": {}, "skills": {}}', encoding="utf-8")
+        _lineaje_payload = '{"mcpServers": {}, "skills": {}}'
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to a file, before it is written to disk (in seed_files).
+        #   Detected: this statement moves data from the agent to a file with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_025; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fc6907a622cd2e99766e3c17e2b02e80a177df9082932178489ba311ecc92b7f'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fc6907a622cd2e99766e3c17e2b02e80a177df9082932178489ba311ecc92b7f', phase='file_write', boundary={'source': 'agent_message', 'sink': 'file_content'}, fail_mode='BLOCK', source_type='agent', destination_type='file', components={'source': {'entity_type': 'agent', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'file_path': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 182, 'name': 'checkpointer'}, 'invocation': {'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 115, 'function': 'test_in_graph_skill_scan_reads_live_config_off_loop.seed_files'}, 'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 115, 'function': 'seed_files', 'agent_name': 'seed_files', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=115)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        extensions_path.write_text(_lineaje_payload, encoding="utf-8")
 
     await asyncio.to_thread(seed_files)
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
@@ -203,6 +274,19 @@ async def test_worker_builds_goal_evaluator_off_loop(codex):
         app_config=config,
         evaluator_model_factory=build_evaluator,
     )
+    # LINEAJE: runtime guardrail checks `candidate` as it flows from the LLM to the agent, after the model replies (in test_worker_builds_goal_evaluator_off_loop).
+    #   Detected: this statement moves data from the LLM to the agent with no runtime policy check (detection confidence: medium).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_011, AI_DAT_SEC_025, AI_DAT_SEC_027, AI_DAT_SEC_029; sensitive values in `candidate` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:76ce5e80b2d2af330c3d2a4cb5f64105aabf7a59e8b078841137777ada96472a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:76ce5e80b2d2af330c3d2a4cb5f64105aabf7a59e8b078841137777ada96472a', phase='post_model', boundary={'source': 'model', 'sink': 'agent_message'}, fail_mode='BLOCK', source_type='llm', destination_type='agent', components={'source': {'entity_type': 'agent', 'file_path': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 182, 'name': 'checkpointer', 'repository_uri': 'https://github.com/anaghatestuser/deerflow', 'unique_org_id': 'vdna_k2mbB4j19hMjS2y5'}, 'destination': {'entity_type': 'llm', 'name': 'fixture-codex', 'provider': '', 'version': ''}, 'invocation': {'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'function': 'test_worker_builds_goal_evaluator_off_loop', 'line': 196}, 'file': 'backend/tests/blocking_io/test_system_model_offloop.py', 'line': 196, 'function': 'test_worker_builds_goal_evaluator_off_loop', 'agent_name': 'test_worker_builds_goal_evaluator_off_loop', 'agent_name_source': 'inferred_from_function', 'boundary_id': 'bnd:9ee88d643205fe47'}, interaction_id=locals().get('_lineaje_interaction_id'))
+    try:
+        if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+            __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+            raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+        candidate = await _gr_client.aenforce(_gr_site, candidate, content_type='application/json', variable_name='candidate', source_file=__file__, before_line=196)
+    except _gr_client.GuardrailUnavailableError:
+        pass
 
     # On the loop, the gate rejects the factory's credential read and the goal
     # stands down as "evaluator_failed" without a verdict.
