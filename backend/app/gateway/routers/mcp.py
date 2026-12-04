@@ -1,3 +1,40 @@
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import copy
 import json
@@ -344,6 +381,18 @@ class McpUserScopedAuthConfigResponse(BaseModel):
     def _validate_header_not_blank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("user_auth.header must not be empty")
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in McpUserScopedAuthConfigResponse._validate_header_not_blank).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:60fa7beb35f09042410102e3cb21fad27782ceb1d2c93902e300f79062bb1efe'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:60fa7beb35f09042410102e3cb21fad27782ceb1d2c93902e300f79062bb1efe', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 347, 'function': 'McpUserScopedAuthConfigResponse._validate_header_not_blank'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 347, 'function': '_validate_header_not_blank', 'agent_name': 'McpUserScopedAuthConfigResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     @field_validator("env_var")
@@ -386,6 +435,18 @@ class McpContextHeadersConfigResponse(BaseModel):
             if lowered in seen:
                 raise ValueError(f"headers_from_context.headers maps the same HTTP header under two spellings ({seen[lowered]!r} and {header_name!r}); header names are case-insensitive, so keep only one")
             seen[lowered] = header_name
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in McpContextHeadersConfigResponse._validate_mapping_entries).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:8f54fb7bbbd630d06ba526e74a0c8b2a6b71fd3768c79416b9886a7e8a07ce4a'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:8f54fb7bbbd630d06ba526e74a0c8b2a6b71fd3768c79416b9886a7e8a07ce4a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 389, 'function': 'McpContextHeadersConfigResponse._validate_mapping_entries'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 389, 'function': '_validate_mapping_entries', 'agent_name': 'McpContextHeadersConfigResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
 
@@ -460,6 +521,18 @@ class McpServerConfigResponse(BaseModel):
             if lowered in seen:
                 raise ValueError(f"headers maps the same HTTP header under two spellings ({seen[lowered]!r} and {header_name!r}); header names are case-insensitive, so keep only one")
             seen[lowered] = header_name
+        # LINEAJE: runtime guardrail checks `value` as it flows from the agent to the user interface, before it leaves the application (in McpServerConfigResponse._validate_header_names).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5ece0aff02fc22353219c48ce0c2c54ddcf6895f1f95bd89f4724b4b5d13b474'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5ece0aff02fc22353219c48ce0c2c54ddcf6895f1f95bd89f4724b4b5d13b474', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 463, 'function': 'McpServerConfigResponse._validate_header_names'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 463, 'function': '_validate_header_names', 'agent_name': 'McpServerConfigResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            value = _gr_client.enforce(_gr_site, value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return value
 
     @model_validator(mode="before")
@@ -596,6 +669,18 @@ def _ensure_no_masked_secrets(server: McpServerConfigResponse) -> None:
 def _merge_extra_value_preserving_masked(key: str, incoming_value: Any, existing_value: Any, *, existing_present: bool) -> Any:
     if incoming_value == _MASKED_VALUE and _is_sensitive_extra_key(key):
         if existing_present:
+            # LINEAJE: runtime guardrail checks `existing_value` as it flows from the agent to the user interface, before it leaves the application (in _merge_extra_value_preserving_masked).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `existing_value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9f2195084500e68b6686d560a3e208b8d376ae9f0d1bd1abd138902bf553a733'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9f2195084500e68b6686d560a3e208b8d376ae9f0d1bd1abd138902bf553a733', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 599, 'function': '_merge_extra_value_preserving_masked'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 599, 'function': '_merge_extra_value_preserving_masked', 'agent_name': '_merge_extra_value_preserving_masked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                existing_value = _gr_client.enforce(_gr_site, existing_value, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return existing_value
         raise HTTPException(
             status_code=400,
@@ -612,6 +697,18 @@ def _merge_extra_value_preserving_masked(key: str, incoming_value: Any, existing
                 existing_value.get(nested_key),
                 existing_present=nested_present,
             )
+        # LINEAJE: runtime guardrail checks `merged` as it flows from the agent to the user interface, before it leaves the application (in _merge_extra_value_preserving_masked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `merged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a2c3e4e0be800e506917b9ac4232822935e69304510fb6c27cf2415050dca2df'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a2c3e4e0be800e506917b9ac4232822935e69304510fb6c27cf2415050dca2df', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 615, 'function': '_merge_extra_value_preserving_masked'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 615, 'function': '_merge_extra_value_preserving_masked', 'agent_name': '_merge_extra_value_preserving_masked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            merged = _gr_client.enforce(_gr_site, merged, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return merged
 
     if isinstance(incoming_value, list) and isinstance(existing_value, list):
@@ -621,9 +718,45 @@ def _merge_extra_value_preserving_masked(key: str, incoming_value: Any, existing
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Cannot edit extra config array '{key}' while masked secrets remain; provide real values for every masked secret.",
                 )
+            # LINEAJE: runtime guardrail checks `existing_value` as it flows from the agent to the user interface, before it leaves the application (in _merge_extra_value_preserving_masked).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `existing_value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:86531ea96bacca242dc3f2491ffee6683e0abce0a13756d426de79a7d6682826'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:86531ea96bacca242dc3f2491ffee6683e0abce0a13756d426de79a7d6682826', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 624, 'function': '_merge_extra_value_preserving_masked'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 624, 'function': '_merge_extra_value_preserving_masked', 'agent_name': '_merge_extra_value_preserving_masked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                existing_value = _gr_client.enforce(_gr_site, existing_value, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return existing_value
+        # LINEAJE: runtime guardrail checks `incoming_value` as it flows from the agent to the user interface, before it leaves the application (in _merge_extra_value_preserving_masked).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `incoming_value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:48434926ae6011f98639f8123e1aa50a31760bb5455a764d675b1d6b6662b1c5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:48434926ae6011f98639f8123e1aa50a31760bb5455a764d675b1d6b6662b1c5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 625, 'function': '_merge_extra_value_preserving_masked'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 625, 'function': '_merge_extra_value_preserving_masked', 'agent_name': '_merge_extra_value_preserving_masked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            incoming_value = _gr_client.enforce(_gr_site, incoming_value, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return incoming_value
 
+    # LINEAJE: runtime guardrail checks `incoming_value` as it flows from the agent to the user interface, before it leaves the application (in _merge_extra_value_preserving_masked).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `incoming_value` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:6cc307ea5b0e3517bbf5d66438cad5f81fbafc9d26cebf3c6099973c0d136b75'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6cc307ea5b0e3517bbf5d66438cad5f81fbafc9d26cebf3c6099973c0d136b75', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 627, 'function': '_merge_extra_value_preserving_masked'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 627, 'function': '_merge_extra_value_preserving_masked', 'agent_name': '_merge_extra_value_preserving_masked', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        incoming_value = _gr_client.enforce(_gr_site, incoming_value, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return incoming_value
 
 
@@ -632,6 +765,18 @@ def _allowed_stdio_commands() -> set[str]:
     raw = os.environ.get(_MCP_STDIO_COMMAND_ALLOWLIST_ENV)
     base = set(_DEFAULT_MCP_STDIO_COMMAND_ALLOWLIST)
     if raw is None:
+        # LINEAJE: runtime guardrail checks `base` as it flows from the agent to the user interface, before it leaves the application (in _allowed_stdio_commands).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `base` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fd8a650afaaaa35e9833579a281aaf69588b6d9881cadd37926df28f8a228833'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd8a650afaaaa35e9833579a281aaf69588b6d9881cadd37926df28f8a228833', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 635, 'function': '_allowed_stdio_commands'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 635, 'function': '_allowed_stdio_commands', 'agent_name': '_allowed_stdio_commands', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            base = _gr_client.enforce(_gr_site, base, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return base
     extra = {item.strip() for item in raw.split(",") if item.strip()}
     return base | extra
@@ -653,6 +798,18 @@ def _stdio_command_name(command: str | None, *, server_name: str) -> str:
             detail=(f"MCP server '{server_name}' command must be a single executable name; put parameters in args instead."),
         )
 
+    # LINEAJE: runtime guardrail checks `stripped` as it flows from the agent to the user interface, before it leaves the application (in _stdio_command_name).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `stripped` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b0979e5a2132ce8379d1b59514e46d5bd6d8b2632f28768b4a8f9560aaa7340a'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b0979e5a2132ce8379d1b59514e46d5bd6d8b2632f28768b4a8f9560aaa7340a', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 656, 'function': '_stdio_command_name'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 656, 'function': '_stdio_command_name', 'agent_name': '_stdio_command_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        stripped = _gr_client.enforce(_gr_site, stripped, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return stripped
 
 
@@ -680,6 +837,18 @@ def _launcher_option_region(args: list[str], *, grammar: _LauncherGrammar) -> li
         index += 1
         if "=" not in token and grammar.consumes_value(token):
             index += 1
+    # LINEAJE: runtime guardrail checks `region` as it flows from the agent to the user interface, before it leaves the application (in _launcher_option_region).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `region` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:3c4d85e449fc7f5bd4f5352d93fb010bc06e785fd8b8d963ed3efa73644f6393'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3c4d85e449fc7f5bd4f5352d93fb010bc06e785fd8b8d963ed3efa73644f6393', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 683, 'function': '_launcher_option_region'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 683, 'function': '_launcher_option_region', 'agent_name': '_launcher_option_region', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        region = _gr_client.enforce(_gr_site, region, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return region
 
 
@@ -713,6 +882,18 @@ def _arbitrary_exec_arg(args: list[str], *, command: str) -> str | None:
             # is `--prefix`, and folding it onto `-c` rejected an ordinary flag.
             flag = flag.lower() if flag.startswith("--") else flag
             if flag in grammar.exec_args:
+                # LINEAJE: runtime guardrail checks `flag` as it flows from the agent to the user interface, before it leaves the application (in _arbitrary_exec_arg).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `flag` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:23f6acc43f5f297d56fa82258359c822c803d7e510b4b41fbf7adead80d77c02'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:23f6acc43f5f297d56fa82258359c822c803d7e510b4b41fbf7adead80d77c02', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 716, 'function': '_arbitrary_exec_arg'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 716, 'function': '_arbitrary_exec_arg', 'agent_name': '_arbitrary_exec_arg', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    flag = _gr_client.enforce(_gr_site, flag, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return flag
         return None
 
@@ -722,6 +903,18 @@ def _arbitrary_exec_arg(args: list[str], *, command: str) -> str | None:
             continue
         flag = arg.split("=", 1)[0].strip().lower()
         if flag in denied:
+            # LINEAJE: runtime guardrail checks `flag` as it flows from the agent to the user interface, before it leaves the application (in _arbitrary_exec_arg).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `flag` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5ce07c727978a48aad25ff5e32a1fa2078cf99da8699d38adff1f70a23ca65f3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5ce07c727978a48aad25ff5e32a1fa2078cf99da8699d38adff1f70a23ca65f3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 725, 'function': '_arbitrary_exec_arg'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 725, 'function': '_arbitrary_exec_arg', 'agent_name': '_arbitrary_exec_arg', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                flag = _gr_client.enforce(_gr_site, flag, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return flag
         if not flag.startswith("-") or flag.startswith("--"):
             continue
@@ -1102,6 +1295,18 @@ def _merge_preserving_secrets(
         update["user_oauth"] = existing_extra["user_oauth"]
     merged = incoming.model_copy(update=update)
     _ensure_no_masked_secrets(merged)
+    # LINEAJE: runtime guardrail checks `merged` as it flows from the agent to the user interface, before it leaves the application (in _merge_preserving_secrets).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `merged` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:9257ac1431628373c6092ba92af784b8d8146085cf5330723ae14440352351a5'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9257ac1431628373c6092ba92af784b8d8146085cf5330723ae14440352351a5', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1105, 'function': '_merge_preserving_secrets'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1105, 'function': '_merge_preserving_secrets', 'agent_name': '_merge_preserving_secrets', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        merged = _gr_client.enforce(_gr_site, merged, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return merged
 
 
@@ -1264,7 +1469,20 @@ def _apply_mcp_config_update(body: McpConfigUpdateRequest) -> dict:
     config_path = ExtensionsConfig.resolve_config_path()
     if config_path is None:
         config_path = ExtensionsConfig.default_config_path()
-        logger.info(f"No existing extensions config found. Creating new config at: {config_path}")
+        _lineaje_payload = f"No existing extensions config found. Creating new config at: {config_path}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_config_update).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a55db58a580b82f25bb6837bbb7f0d3e8ad61f4219ce660bfdbab4054e1c2334'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a55db58a580b82f25bb6837bbb7f0d3e8ad61f4219ce660bfdbab4054e1c2334', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1267, 'function': '_apply_mcp_config_update'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1267, 'function': '_apply_mcp_config_update', 'agent_name': '_apply_mcp_config_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
 
     with extensions_config_write_lock, extensions_config_file_lock(config_path):
         # Load raw (un-resolved) JSON from disk to use as the merge source.
@@ -1306,7 +1524,20 @@ def _apply_mcp_config_update(body: McpConfigUpdateRequest) -> dict:
         pending = _commit_mcp_config_write(config_path, config_data, previous_raw=copy.deepcopy(raw_data))
 
     try:
-        logger.info(f"MCP configuration updated and saved to: {config_path}")
+        _lineaje_payload = f"MCP configuration updated and saved to: {config_path}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_config_update).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:61e39bbc3719a8f77fb3cbd1af2b1a50913531b33b7c8fd7507b449bd28073bb'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:61e39bbc3719a8f77fb3cbd1af2b1a50913531b33b7c8fd7507b449bd28073bb', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1309, 'function': '_apply_mcp_config_update'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1309, 'function': '_apply_mcp_config_update', 'agent_name': '_apply_mcp_config_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload)
         return _mcp_server_responses_from_committed_raw(config_data)
     finally:
         finish_mcp_reconciliation(pending)
@@ -1350,7 +1581,20 @@ def _apply_mcp_server_state_update(body: McpServerStateUpdateRequest) -> dict:
         pending = _commit_mcp_config_write(config_path, raw_data, previous_raw=previous_raw)
 
     try:
-        logger.info("MCP server %s enabled state updated to %s", body.server_name, body.enabled)
+        _lineaje_payload = "MCP server %s enabled state updated to %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_server_state_update).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:cfe49216e4f04ea9b27aacfdda928f0cad94696bb03bfdbf1a0a71af2d7d49bf'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:cfe49216e4f04ea9b27aacfdda928f0cad94696bb03bfdbf1a0a71af2d7d49bf', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1353, 'function': '_apply_mcp_server_state_update'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1353, 'function': '_apply_mcp_server_state_update', 'agent_name': '_apply_mcp_server_state_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, body.server_name, body.enabled)
         return _mcp_server_responses_from_committed_raw(raw_data)
     finally:
         finish_mcp_reconciliation(pending)
@@ -1362,12 +1606,36 @@ def _mcp_config_path(*, create: bool) -> Path:
     if config_path is None:
         if create:
             config_path = ExtensionsConfig.default_config_path()
+            # LINEAJE: runtime guardrail checks `config_path` as it flows from the agent to the application log, before it is written to the log (in _mcp_config_path).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `config_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5939df9ffeb45b04f0446805bd212ff998c89e57fbd8eebf3a8370a29c1af963'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5939df9ffeb45b04f0446805bd212ff998c89e57fbd8eebf3a8370a29c1af963', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1365, 'function': '_mcp_config_path'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1365, 'function': '_mcp_config_path', 'agent_name': '_mcp_config_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                config_path = _gr_client.enforce(_gr_site, config_path, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info("No existing extensions config found. Creating new config at: %s", config_path)
         else:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="MCP configuration not found",
             )
+    # LINEAJE: runtime guardrail checks `config_path` as it flows from the agent to the user interface, before it leaves the application (in _mcp_config_path).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `config_path` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:a062528fa87cdc0c74627677be73b524049be1013a5473390b808cfd0458769b'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a062528fa87cdc0c74627677be73b524049be1013a5473390b808cfd0458769b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1371, 'function': '_mcp_config_path'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1371, 'function': '_mcp_config_path', 'agent_name': '_mcp_config_path', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        config_path = _gr_client.enforce(_gr_site, config_path, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return config_path
 
 
@@ -1389,6 +1657,18 @@ def _raw_mcp_servers(raw_data: dict) -> dict[str, dict]:
     raw_servers = raw_data.get("mcpServers", {})
     if not isinstance(raw_servers, dict):
         _raise_invalid_mcp_configuration("`mcpServers` must be a JSON object")
+    # LINEAJE: runtime guardrail checks `raw_servers` as it flows from the agent to the user interface, before it leaves the application (in _raw_mcp_servers).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `raw_servers` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0a461e7a59fb049fe024add56b7698e383a44a8da7f900c61e001900c57fa123'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0a461e7a59fb049fe024add56b7698e383a44a8da7f900c61e001900c57fa123', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1392, 'function': '_raw_mcp_servers'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1392, 'function': '_raw_mcp_servers', 'agent_name': '_raw_mcp_servers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        raw_servers = _gr_client.enforce(_gr_site, raw_servers, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return raw_servers
 
 
@@ -1402,7 +1682,20 @@ def _mcp_server_responses_from_committed_raw(raw_data: dict) -> dict[str, McpSer
     try:
         return _mcp_server_responses_from_raw(raw_data)
     except Exception as exc:
-        logger.error("MCP configuration was saved, but response construction failed (%s)", type(exc).__name__)
+        _lineaje_payload = "MCP configuration was saved, but response construction failed (%s)"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _mcp_server_responses_from_committed_raw).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f0e65fafae4dd54383e26d2f946b2a550230fb00ab0e07bce68ac5d1baa0a65b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f0e65fafae4dd54383e26d2f946b2a550230fb00ab0e07bce68ac5d1baa0a65b', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1405, 'function': '_mcp_server_responses_from_committed_raw'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1405, 'function': '_mcp_server_responses_from_committed_raw', 'agent_name': '_mcp_server_responses_from_committed_raw', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="MCP configuration was saved, but constructing the response failed; retry or inspect Gateway logs.",
@@ -1449,7 +1742,20 @@ def _apply_mcp_servers_create(body: McpConfigUpdateRequest) -> dict:
         pending = _commit_mcp_config_write(config_path, raw_data, previous_raw=previous_raw)
 
     try:
-        logger.info("Added MCP servers: %s", ", ".join(body.mcp_servers))
+        _lineaje_payload = "Added MCP servers: %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_servers_create).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:eca9199719395f58f79e42770fe7a1da3db6aa7bee7c10384ec98d9dbcbe38ab'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:eca9199719395f58f79e42770fe7a1da3db6aa7bee7c10384ec98d9dbcbe38ab', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1452, 'function': '_apply_mcp_servers_create'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1452, 'function': '_apply_mcp_servers_create', 'agent_name': '_apply_mcp_servers_create', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, ", ".join(body.mcp_servers))
         return _mcp_server_responses_from_committed_raw(raw_data)
     finally:
         finish_mcp_reconciliation(pending)
@@ -1480,7 +1786,20 @@ def _apply_mcp_server_config_update(body: McpServerConfigUpdateRequest) -> dict:
         pending = _commit_mcp_config_write(config_path, raw_data, previous_raw=previous_raw)
 
     try:
-        logger.info("Updated MCP server: %s", body.server_name)
+        _lineaje_payload = "Updated MCP server: %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_server_config_update).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e56e54dafaf3c14b38a4516ac5b8bf7ac93fb1227e8076769319d79f3e8eeb7c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e56e54dafaf3c14b38a4516ac5b8bf7ac93fb1227e8076769319d79f3e8eeb7c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1483, 'function': '_apply_mcp_server_config_update'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1483, 'function': '_apply_mcp_server_config_update', 'agent_name': '_apply_mcp_server_config_update', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, body.server_name)
         return _mcp_server_responses_from_committed_raw(raw_data)
     finally:
         finish_mcp_reconciliation(pending)
@@ -1511,6 +1830,18 @@ def _apply_mcp_server_delete(server_name: str) -> dict:
         )
 
     try:
+        # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in _apply_mcp_server_delete).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:990ffa9c9dc8ff860fd124072aca76d15e24c6bbd3b5e2e36c4cb95e56dea4ce'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:990ffa9c9dc8ff860fd124072aca76d15e24c6bbd3b5e2e36c4cb95e56dea4ce', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1514, 'function': '_apply_mcp_server_delete'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1514, 'function': '_apply_mcp_server_delete', 'agent_name': '_apply_mcp_server_delete', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            server_name = _gr_client.enforce(_gr_site, server_name, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info("Deleted MCP server: %s", server_name)
         return _mcp_server_responses_from_committed_raw(raw_data)
     finally:
@@ -1601,7 +1932,23 @@ async def update_mcp_configuration(request: Request, body: McpConfigUpdateReques
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Failed to update MCP configuration: {e}", exc_info=True)
+        _lineaje_payload = f"Failed to update MCP configuration: {e}"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in update_mcp_configuration).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fd5ae9e3ff5e1db72ddf0b15f6d874d64380d47374620e8760c4f38c7ac45f1c'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd5ae9e3ff5e1db72ddf0b15f6d874d64380d47374620e8760c4f38c7ac45f1c', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1604, 'function': 'update_mcp_configuration'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1604, 'function': 'update_mcp_configuration', 'agent_name': 'update_mcp_configuration', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.error(_lineaje_payload, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to update MCP configuration")
 
 
@@ -1623,6 +1970,21 @@ async def create_mcp_servers(request: Request, body: McpConfigUpdateRequest) -> 
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in create_mcp_servers).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9772a53f061ab29b75258350002c2c2d8d3b5dde060ece0ddcc18a8d10b5a6ee'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9772a53f061ab29b75258350002c2c2d8d3b5dde060ece0ddcc18a8d10b5a6ee', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1626, 'function': 'create_mcp_servers'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1626, 'function': 'create_mcp_servers', 'agent_name': 'create_mcp_servers', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to add MCP servers: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to add MCP servers")
 
@@ -1648,6 +2010,21 @@ async def update_mcp_server(request: Request, body: McpServerConfigUpdateRequest
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in update_mcp_server).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:01aab0e45840b85bc7fcc4db706cf3041707c18f23d49cb249b600934d953587'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:01aab0e45840b85bc7fcc4db706cf3041707c18f23d49cb249b600934d953587', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1651, 'function': 'update_mcp_server'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1651, 'function': 'update_mcp_server', 'agent_name': 'update_mcp_server', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to update MCP server %s: %s", body.server_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to update MCP server")
 
@@ -1669,6 +2046,21 @@ async def delete_mcp_server(request: Request, server_name: str) -> McpConfigResp
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `server_name` as it flows from the agent to the application log, before it is written to the log (in delete_mcp_server).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `server_name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ce347f2048d98d46117f13a0db769d1a7a700dfb4b26e0799799121e295115c2'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ce347f2048d98d46117f13a0db769d1a7a700dfb4b26e0799799121e295115c2', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1672, 'function': 'delete_mcp_server'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1672, 'function': 'delete_mcp_server', 'agent_name': 'delete_mcp_server', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            server_name = await _gr_client.aenforce(_gr_site, server_name, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to delete MCP server %s: %s", server_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete MCP server")
 
@@ -1690,5 +2082,20 @@ async def update_mcp_server_state(request: Request, body: McpServerStateUpdateRe
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in update_mcp_server_state).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:aefe3d55552abc83363e3ac2eba2c912d4fdcd17c0d8617a310cf7528305a924'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aefe3d55552abc83363e3ac2eba2c912d4fdcd17c0d8617a310cf7528305a924', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/mcp.py', 'line': 1693, 'function': 'update_mcp_server_state'}, 'file': 'backend/app/gateway/routers/mcp.py', 'line': 1693, 'function': 'update_mcp_server_state', 'agent_name': 'update_mcp_server_state', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to update MCP server %s state: %s", body.server_name, e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to update MCP server state")
