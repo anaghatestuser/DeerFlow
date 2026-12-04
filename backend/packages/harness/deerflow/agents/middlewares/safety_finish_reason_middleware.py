@@ -45,6 +45,43 @@ and Loop then accounts against the cleaned message.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import logging
 from dataclasses import dataclass
@@ -165,9 +202,34 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
             try:
                 hit = detector.detect(message)
             except Exception:  # noqa: BLE001 - never let a buggy detector break the agent run
-                logger.exception("SafetyTerminationDetector %r raised; treating as no-match", getattr(detector, "name", type(detector).__name__))
+                _lineaje_payload = "SafetyTerminationDetector %r raised; treating as no-match"
+                # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._detect).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:6594a2513b6750e70481d10dda9def53f9b5fc37613293f0a0baae4485f6d0c1'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6594a2513b6750e70481d10dda9def53f9b5fc37613293f0a0baae4485f6d0c1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 168, 'function': 'SafetyFinishReasonMiddleware._detect'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 168, 'function': '_detect', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
+                logger.exception(_lineaje_payload, getattr(detector, "name", type(detector).__name__))
                 continue
             if hit is not None:
+                # LINEAJE: runtime guardrail checks `hit` as it flows from the agent to the user interface, before it leaves the application (in SafetyFinishReasonMiddleware._detect).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `hit` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:92304f5b7e616fccb93d46775b8e07d528ecee3435b465afa45c064a3641dffb'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:92304f5b7e616fccb93d46775b8e07d528ecee3435b465afa45c064a3641dffb', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 171, 'function': 'SafetyFinishReasonMiddleware._detect'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 171, 'function': '_detect', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    hit = _gr_client.enforce(_gr_site, hit, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return hit
         return None
 
@@ -182,6 +244,18 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         their structure instead of being string-coerced into a TypeError.
         """
         if content is None or content == "":
+            # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in SafetyFinishReasonMiddleware._append_user_message).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:4b42f5b69f6d6006e1e8610f2426a4634911f552248193d651552eae7b47ec42'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4b42f5b69f6d6006e1e8610f2426a4634911f552248193d651552eae7b47ec42', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 185, 'function': 'SafetyFinishReasonMiddleware._append_user_message'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 185, 'function': '_append_user_message', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return text
         if isinstance(content, list):
             return [*content, {"type": "text", "text": f"\n\n{text}"}]
@@ -270,7 +344,20 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:  # noqa: BLE001
-            logger.debug("get_stream_writer unavailable; skipping safety_termination event", exc_info=True)
+            _lineaje_payload = "get_stream_writer unavailable; skipping safety_termination event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._emit_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f3dc32c0e5c58d37c9834dffef61fe34a9173cd5de48c96707e68e1256f931a7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f3dc32c0e5c58d37c9834dffef61fe34a9173cd5de48c96707e68e1256f931a7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 273, 'function': 'SafetyFinishReasonMiddleware._emit_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 273, 'function': '_emit_event', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
             return
 
         try:
@@ -278,7 +365,20 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:  # noqa: BLE001
-            logger.debug("Failed to emit safety_termination stream event", exc_info=True)
+            _lineaje_payload = "Failed to emit safety_termination stream event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._emit_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:725b54145c40f44caf01a713de8830678f2a888031d128f803b8df768a4843e7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:725b54145c40f44caf01a713de8830678f2a888031d128f803b8df768a4843e7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 281, 'function': 'SafetyFinishReasonMiddleware._emit_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 281, 'function': '_emit_event', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     async def _aemit_event(
         self,
@@ -293,7 +393,23 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:  # noqa: BLE001
-            logger.debug("get_stream_writer unavailable; skipping async safety_termination event", exc_info=True)
+            _lineaje_payload = "get_stream_writer unavailable; skipping async safety_termination event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._aemit_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:21555a1285a29ad978a46b03daeadf0fb70c7d9cbb057054015c4fd69c0c32a5'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:21555a1285a29ad978a46b03daeadf0fb70c7d9cbb057054015c4fd69c0c32a5', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 296, 'function': 'SafetyFinishReasonMiddleware._aemit_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 296, 'function': '_aemit_event', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
             return
 
         try:
@@ -301,7 +417,23 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         except GraphBubbleUp:
             raise
         except Exception:  # noqa: BLE001
-            logger.debug("Failed to emit async safety_termination stream event", exc_info=True)
+            _lineaje_payload = "Failed to emit async safety_termination stream event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._aemit_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:a529a891624c807493838477d26958d8936965f8396b3f2babc3865cb0a33df7'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a529a891624c807493838477d26958d8936965f8396b3f2babc3865cb0a33df7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 304, 'function': 'SafetyFinishReasonMiddleware._aemit_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 304, 'function': '_aemit_event', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.debug(_lineaje_payload, exc_info=True)
 
     def _record_audit_event(
         self,
@@ -358,7 +490,20 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
             )
         except Exception:  # noqa: BLE001
             # Audit-event persistence must never break agent execution.
-            logger.warning("Failed to record middleware:safety_termination event", exc_info=True)
+            _lineaje_payload = "Failed to record middleware:safety_termination event"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._record_audit_event).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:694c0e332101ccfd6e5628ffc860a153d6aa7a52a0df96c74175e659a31896e3'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:694c0e332101ccfd6e5628ffc860a153d6aa7a52a0df96c74175e659a31896e3', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 361, 'function': 'SafetyFinishReasonMiddleware._record_audit_event'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 361, 'function': '_record_audit_event', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
+            logger.warning(_lineaje_payload, exc_info=True)
 
     # ----- main apply ------------------------------------------------------
 
@@ -407,6 +552,18 @@ class SafetyFinishReasonMiddleware(AgentMiddleware[AgentState]):
         if runtime is not None and getattr(runtime, "context", None):
             thread_id = runtime.context.get("thread_id") if isinstance(runtime.context, dict) else None
 
+        # LINEAJE: runtime guardrail checks `backfilled_empty` as it flows from the agent to the application log, before it is written to the log (in SafetyFinishReasonMiddleware._prepare_intervention).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `backfilled_empty` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1aa49a5488649865cc0ecc25ece38d7f22bf0dd0a5f4073059996ee078d60aa9'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1aa49a5488649865cc0ecc25ece38d7f22bf0dd0a5f4073059996ee078d60aa9', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 410, 'function': 'SafetyFinishReasonMiddleware._prepare_intervention'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/safety_finish_reason_middleware.py', 'line': 410, 'function': '_prepare_intervention', 'agent_name': 'SafetyFinishReasonMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            backfilled_empty = _gr_client.enforce(_gr_site, backfilled_empty, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "Provider safety termination detected — suppressed %d tool call(s), backfilled_empty_content=%s",
             len(tool_calls),

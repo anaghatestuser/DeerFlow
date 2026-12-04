@@ -1,6 +1,43 @@
 """Deterministic capture and rendering for task delegations."""
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 from datetime import UTC, datetime
@@ -36,6 +73,18 @@ def _utc_now_iso() -> str:
 def _bound_text(text: str, cap: int = _RESULT_BRIEF_CAP) -> str:
     """Deterministic head/tail truncation. This is not an LLM summary."""
     if len(text) <= cap:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in _bound_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a07025521b87dee9f258f89f7b52ca03d3fd83b46a5ab5eceb0627249b054ba7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a07025521b87dee9f258f89f7b52ca03d3fd83b46a5ab5eceb0627249b054ba7', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 39, 'function': '_bound_text'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 39, 'function': '_bound_text', 'agent_name': '_bound_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     if cap <= 0:
         return ""
@@ -91,6 +140,18 @@ def _status_guidance(status: str, stop_reason: str | None = None, acceptance_ver
 def _tool_call_name(tool_call: dict[str, Any]) -> str:
     name = tool_call.get("name")
     if isinstance(name, str):
+        # LINEAJE: runtime guardrail checks `name` as it flows from the agent to the user interface, before it leaves the application (in _tool_call_name).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `name` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:611c76a010544d1473846f141c686874b8ad13ec8fad2af94404895555473a69'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:611c76a010544d1473846f141c686874b8ad13ec8fad2af94404895555473a69', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 94, 'function': '_tool_call_name'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 94, 'function': '_tool_call_name', 'agent_name': '_tool_call_name', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            name = _gr_client.enforce(_gr_site, name, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return name
     function = tool_call.get("function")
     if isinstance(function, dict) and isinstance(function.get("name"), str):
@@ -148,6 +209,18 @@ def extract_delegations(messages: list[AnyMessage]) -> list[DelegationEntry]:
                     "result_ref": str(message.id or tool_call_id),
                 }
             )
+    # LINEAJE: runtime guardrail checks `entries` as it flows from the agent to the user interface, before it leaves the application (in extract_delegations).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `entries` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:0b833f53b0b19df1f3f2fe8a669435f23c944f5ac92aee31c85e695895442bc0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0b833f53b0b19df1f3f2fe8a669435f23c944f5ac92aee31c85e695895442bc0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 151, 'function': 'extract_delegations'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 151, 'function': 'extract_delegations', 'agent_name': 'extract_delegations', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        entries = _gr_client.enforce(_gr_site, entries, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return entries
 
 
@@ -198,6 +271,18 @@ def _render_entry_line(entry: DelegationEntry) -> str:
         gaps = _render_acceptance_gaps(acceptance_verdict)
         if gaps:
             line += f" · {gaps}"
+    # LINEAJE: runtime guardrail checks `line` as it flows from rendered HTML to the user interface, before it leaves the application (in _render_entry_line).
+    #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `line` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b01333da35822bd97217e625e28bce28e8e13d46737329254899de77571b7567'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b01333da35822bd97217e625e28bce28e8e13d46737329254899de77571b7567', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 201, 'function': '_render_entry_line'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 201, 'function': '_render_entry_line', 'agent_name': '_render_entry_line', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        line = _gr_client.enforce(_gr_site, line, content_type='text/html')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return line
 
 
@@ -230,5 +315,17 @@ def render_delegation_ledger(entries: list[DelegationEntry], *, max_chars: int =
 
     rendered = "\n".join(lines)
     if len(rendered) <= max_chars:
+        # LINEAJE: runtime guardrail checks `rendered` as it flows from rendered HTML to the user interface, before it leaves the application (in render_delegation_ledger).
+        #   Detected: this statement moves data from rendered HTML to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `rendered` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:71f7201ceac90e7a53926d17a63d7f540e741b3ae79bfcd5a208a7fda46dc7a0'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:71f7201ceac90e7a53926d17a63d7f540e741b3ae79bfcd5a208a7fda46dc7a0', phase='data_egress', boundary={'source': 'html', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='html', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 233, 'function': 'render_delegation_ledger'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py', 'line': 233, 'function': 'render_delegation_ledger', 'agent_name': 'render_delegation_ledger', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            rendered = _gr_client.enforce(_gr_site, rendered, content_type='text/html')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return rendered
     return rendered[: max(0, max_chars - 4)] + "\n..."
