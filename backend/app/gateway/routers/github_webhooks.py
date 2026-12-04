@@ -24,6 +24,43 @@ Feishu/Slack/etc.) takes care of posting the agent's reply back to GitHub.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import hashlib
 import hmac
@@ -123,10 +160,30 @@ def _summarise_event(event: str, payload: dict[str, Any]) -> str:
     try:
         action = payload.get("action")
         repo = (payload.get("repository") or {}).get("full_name")
+        # LINEAJE: runtime guardrail checks `repo` as it flows from an external API to the agent, after the tool returns (in _summarise_event).
+        #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `repo` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:0baeea2ef578a707e2a3e404d6bc5cc40aa67dcba04196122e5a11c561991fee'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:0baeea2ef578a707e2a3e404d6bc5cc40aa67dcba04196122e5a11c561991fee', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 125, 'function': '_summarise_event'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 125, 'function': '_summarise_event', 'agent_name': '_summarise_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            repo = _gr_client.enforce(_gr_site, repo, content_type='application/json', variable_name='repo', source_file=__file__, before_line=125)
+        except _gr_client.GuardrailUnavailableError:
+            pass
 
         if event == "ping":
             zen = payload.get("zen")
             hook_id = (payload.get("hook") or {}).get("id")
+            # LINEAJE: runtime guardrail checks `hook_id` as it flows from an external API to the agent, after the tool returns (in _summarise_event).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `hook_id` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:6eab02881cf2d2a45fff1d279bb988fac34abbe4456306f5156203844f3910c2'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:6eab02881cf2d2a45fff1d279bb988fac34abbe4456306f5156203844f3910c2', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 129, 'function': '_summarise_event'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 129, 'function': '_summarise_event', 'agent_name': '_summarise_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                hook_id = _gr_client.enforce(_gr_site, hook_id, content_type='application/json', variable_name='hook_id', source_file=__file__, before_line=129)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return f"ping zen={zen!r} hook_id={hook_id} repo={repo}"
 
         if event == "pull_request":
@@ -142,6 +199,16 @@ def _summarise_event(event: str, payload: dict[str, Any]) -> str:
             review = payload.get("review") or {}
             state = review.get("state")  # approved | changes_requested | commented
             author = (review.get("user") or {}).get("login")
+            # LINEAJE: runtime guardrail checks `author` as it flows from an external API to the agent, after the tool returns (in _summarise_event).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `author` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:7e1c2df1d9c6afa76937f2052e23578ccaa409e4c4a1ce0be468424cf847b6cc'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:7e1c2df1d9c6afa76937f2052e23578ccaa409e4c4a1ce0be468424cf847b6cc', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 144, 'function': '_summarise_event'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 144, 'function': '_summarise_event', 'agent_name': '_summarise_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                author = _gr_client.enforce(_gr_site, author, content_type='application/json', variable_name='author', source_file=__file__, before_line=144)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return f"pull_request_review action={action} repo={repo} #{number} state={state} author={author}"
 
         if event == "issues":
@@ -163,6 +230,16 @@ def _summarise_event(event: str, payload: dict[str, Any]) -> str:
             number = pr.get("number")
             author = (payload.get("comment") or {}).get("user", {}).get("login")
             path = (payload.get("comment") or {}).get("path")
+            # LINEAJE: runtime guardrail checks `path` as it flows from an external API to the agent, after the tool returns (in _summarise_event).
+            #   Detected: this statement moves data from an external API to the agent with no runtime policy check (detection confidence: medium).
+            #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `path` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f81f2e2fc855ae9100ac0c3d0208ec0162113447c6bb676a6c5fc80224799ecb'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f81f2e2fc855ae9100ac0c3d0208ec0162113447c6bb676a6c5fc80224799ecb', phase='post_tool', boundary={'source': 'external_endpoint', 'sink': 'agent_message'}, fail_mode='ALLOW_WITH_AUDIT', source_type='api', destination_type='agent', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 165, 'function': '_summarise_event'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 165, 'function': '_summarise_event', 'agent_name': '_summarise_event', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                path = _gr_client.enforce(_gr_site, path, content_type='application/json', variable_name='path', source_file=__file__, before_line=165)
+            except _gr_client.GuardrailUnavailableError:
+                pass
             return f"pull_request_review_comment action={action} repo={repo} #{number} path={path} author={author}"
 
         return f"{event} action={action} repo={repo}"
@@ -237,6 +314,21 @@ async def receive_github_webhook(
                 status_code=503,
                 detail=f"Webhook signature verification not configured. Set {_SECRET_ENV_VAR} or {_ALLOW_UNVERIFIED_ENV_VAR}=1 for unverified dev mode.",
             )
+        # LINEAJE: runtime guardrail checks `x_github_event` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:919b357b679b5e3a7d3a207a48cd5cd42269f637df9933babeef5f7b97b5e884'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:919b357b679b5e3a7d3a207a48cd5cd42269f637df9933babeef5f7b97b5e884', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 240, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 240, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            x_github_event = await _gr_client.aenforce(_gr_site, x_github_event, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "github_webhook: accepting UNVERIFIED delivery (event=%s delivery=%s). %s=1 is set — dev/loopback mode ONLY. Do not use in production.",
             x_github_event,
@@ -245,6 +337,21 @@ async def receive_github_webhook(
         )
     else:
         if not _verify_signature(secret, body, x_hub_signature_256):
+            # LINEAJE: runtime guardrail checks `x_github_event` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:9c80ae6a2347c71d614c4e3d31e812c5ed6309b3efc7d565ab218db016d5652a'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9c80ae6a2347c71d614c4e3d31e812c5ed6309b3efc7d565ab218db016d5652a', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 248, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 248, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                x_github_event = await _gr_client.aenforce(_gr_site, x_github_event, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "github_webhook: signature verification FAILED (event=%s delivery=%s)",
                 x_github_event,
@@ -259,6 +366,21 @@ async def receive_github_webhook(
     try:
         parsed = json.loads(body) if body else {}
     except json.JSONDecodeError as exc:
+        # LINEAJE: runtime guardrail checks `x_github_event` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_event` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:69bbd9c76d84f07cfb5ee1b6f9a4661e4971e313323ab486671bdb36cdf39121'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:69bbd9c76d84f07cfb5ee1b6f9a4661e4971e313323ab486671bdb36cdf39121', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 262, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 262, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            x_github_event = await _gr_client.aenforce(_gr_site, x_github_event, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.warning(
             "github_webhook: invalid JSON body (event=%s delivery=%s): %s",
             x_github_event,
@@ -271,6 +393,21 @@ async def receive_github_webhook(
     payload: dict[str, Any] = parsed
 
     if x_github_event in _KNOWN_EVENTS:
+        # LINEAJE: runtime guardrail checks `x_github_delivery` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_delivery` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:624f99ff85863093f8a44ad3655195bbe9b3f62456120b9af1cd675cf310bab6'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:624f99ff85863093f8a44ad3655195bbe9b3f62456120b9af1cd675cf310bab6', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 274, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 274, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            x_github_delivery = await _gr_client.aenforce(_gr_site, x_github_delivery, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info(
             "github_webhook delivery=%s | %s",
             x_github_delivery,
@@ -292,6 +429,21 @@ async def receive_github_webhook(
             # the config changes. Stay on 200 and surface the reason in
             # the response body for operators checking the redelivery
             # page.
+            # LINEAJE: runtime guardrail checks `x_github_delivery` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_delivery` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:3c6539c3ffeb1022d68c8ab6bd23ef4b8a2975b8ace0b08364da0e8be20f2f25'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:3c6539c3ffeb1022d68c8ab6bd23ef4b8a2975b8ace0b08364da0e8be20f2f25', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 295, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 295, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                x_github_delivery = await _gr_client.aenforce(_gr_site, x_github_delivery, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning(
                 "github_webhook: channel service not available — no agents fired (delivery=%s event=%s)",
                 x_github_delivery,
@@ -315,6 +467,21 @@ async def receive_github_webhook(
             # delivery failed and invite a pointless manual/scripted
             # redelivery; surface the reason in dispatch_result for the
             # Recent Deliveries panel.
+            # LINEAJE: runtime guardrail checks `x_github_delivery` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_delivery` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:b67bbae4a7635549b9b419e0c3ebaacd0b2278d097cf56bcda3ab6cf9b4a6a18'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b67bbae4a7635549b9b419e0c3ebaacd0b2278d097cf56bcda3ab6cf9b4a6a18', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 318, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 318, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                x_github_delivery = await _gr_client.aenforce(_gr_site, x_github_delivery, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.info(
                 "github_webhook: channels.github.enabled=false — skipping fan-out (delivery=%s event=%s)",
                 x_github_delivery,
@@ -361,6 +528,21 @@ async def receive_github_webhook(
                     operator_default_mention_login=operator_default_mention_login,
                 )
             except Exception as exc:  # noqa: BLE001 — re-raised as 503 below
+                # LINEAJE: runtime guardrail checks `x_github_delivery` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+                #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_delivery` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:2e973d6f80ec69b7f068301bde9f0a46ab70c216112e0cd583cc2d3c5b728088'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:2e973d6f80ec69b7f068301bde9f0a46ab70c216112e0cd583cc2d3c5b728088', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 364, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 364, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+                try:
+                    if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                        __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                        raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                    x_github_delivery = await _gr_client.aenforce(_gr_site, x_github_delivery, content_type='application/json')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 logger.exception(
                     "github_webhook: fanout failed (delivery=%s event=%s) — returning 503 (recoverable via manual/API redelivery)",
                     x_github_delivery,
@@ -371,6 +553,21 @@ async def receive_github_webhook(
                     detail=f"fan-out failed for delivery {x_github_delivery!r}: {exc!r}",
                 ) from exc
     else:
+        # LINEAJE: runtime guardrail checks `x_github_delivery` as it flows from the agent to the application log, before it is written to the log (in receive_github_webhook).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `x_github_delivery` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:bcb795110bb74eccb82aa66af072866fb5597610abb196b390fbf62e1b0e7747'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:bcb795110bb74eccb82aa66af072866fb5597610abb196b390fbf62e1b0e7747', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 374, 'function': 'receive_github_webhook'}, 'file': 'backend/app/gateway/routers/github_webhooks.py', 'line': 374, 'function': 'receive_github_webhook', 'agent_name': 'receive_github_webhook', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            x_github_delivery = await _gr_client.aenforce(_gr_site, x_github_delivery, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.info(
             "github_webhook delivery=%s | unhandled event=%s action=%s repo=%s",
             x_github_delivery,

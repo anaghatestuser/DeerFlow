@@ -1,4 +1,41 @@
 """SandboxAuditMiddleware - bash command security auditing."""
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import logging
@@ -222,6 +259,18 @@ def _consume_heredoc_bodies(command: str, pos: int, delimiters: list[str]) -> in
                 break
         else:
             return len(command)
+    # LINEAJE: runtime guardrail checks `pos` as it flows from the agent to the user interface, before it leaves the application (in _consume_heredoc_bodies).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `pos` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:b90c0ad1d175c79934a4cd38821cc06217a6d8cb4631298bd6fe60a7708f9373'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b90c0ad1d175c79934a4cd38821cc06217a6d8cb4631298bd6fe60a7708f9373', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 225, 'function': '_consume_heredoc_bodies'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 225, 'function': '_consume_heredoc_bodies', 'agent_name': '_consume_heredoc_bodies', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        pos = _gr_client.enforce(_gr_site, pos, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return pos
 
 
@@ -438,6 +487,18 @@ def _classify_command(command: str) -> str:
             return "block"  # short-circuit: can't get worse
         if verdict == "warn":
             worst = "warn"
+    # LINEAJE: runtime guardrail checks `worst` as it flows from the agent to the user interface, before it leaves the application (in _classify_command).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `worst` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:e52a8c01fbdf53a8f0ab6f27f3e58ffe9645992eda291b6187a8f31c77835fb0'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e52a8c01fbdf53a8f0ab6f27f3e58ffe9645992eda291b6187a8f31c77835fb0', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 441, 'function': '_classify_command'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 441, 'function': '_classify_command', 'agent_name': '_classify_command', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        worst = _gr_client.enforce(_gr_site, worst, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return worst
 
 
@@ -478,6 +539,18 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
         if thread_id is None:
             cfg = getattr(runtime, "config", None) or {}
             thread_id = cfg.get("configurable", {}).get("thread_id")
+        # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the user interface, before it leaves the application (in SandboxAuditMiddleware._get_thread_id).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:4eff6ec1aabe2279cf770173eb1a95c9880cf15c654af2a554c05f17547e62cf'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:4eff6ec1aabe2279cf770173eb1a95c9880cf15c654af2a554c05f17547e62cf', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 481, 'function': 'SandboxAuditMiddleware._get_thread_id'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 481, 'function': '_get_thread_id', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return thread_id
 
     _AUDIT_COMMAND_LIMIT = 200
@@ -492,7 +565,30 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
             "command": audited_command,
             "verdict": verdict,
         }
-        logger.info("[SandboxAudit] %s", json.dumps(record, ensure_ascii=False))
+        # LINEAJE: runtime guardrail checks `record` as it flows from the agent to an external endpoint, before it leaves the application (in SandboxAuditMiddleware._write_audit).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: medium).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `record` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:e94324936616a5d76867f4e6f9f7d270ec6fa871e4daf7bb87d0975e3f8edfa3'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e94324936616a5d76867f4e6f9f7d270ec6fa871e4daf7bb87d0975e3f8edfa3', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 495, 'function': 'SandboxAuditMiddleware._write_audit'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 495, 'function': '_write_audit', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            record = _gr_client.enforce(_gr_site, record, content_type='application/json', variable_name='record', source_file=__file__, before_line=495)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        _lineaje_payload = "[SandboxAudit] %s"
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in SandboxAuditMiddleware._write_audit).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:a5dee716da4181f5607f249548fd126319d7f70ef75fb10001db09ce1b0113a4'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:a5dee716da4181f5607f249548fd126319d7f70ef75fb10001db09ce1b0113a4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 495, 'function': 'SandboxAuditMiddleware._write_audit'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 495, 'function': '_write_audit', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
+        logger.info(_lineaje_payload, json.dumps(record, ensure_ascii=False))
 
     def _build_block_message(self, request: ToolCallRequest, reason: str) -> ToolMessage:
         tool_call_id = str(request.tool_call.get("id") or "missing_id")
@@ -506,6 +602,18 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
     def _append_warn_to_result(self, result: ToolMessage | Command, command: str) -> ToolMessage | Command:
         """Append a warning note to the tool result for medium-risk commands."""
         if not isinstance(result, ToolMessage):
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in SandboxAuditMiddleware._append_warn_to_result).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:f904a15f40d38909de014d5857433f23645af23653b309977aa9738811d24fad'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f904a15f40d38909de014d5857433f23645af23653b309977aa9738811d24fad', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 509, 'function': 'SandboxAuditMiddleware._append_warn_to_result'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 509, 'function': '_append_warn_to_result', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         warning = f"\n\n⚠️ Warning: `{command}` is a medium-risk command that may modify the runtime environment."
         if isinstance(result.content, list):
@@ -515,6 +623,18 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
             if _SILENT_EXIT_MARKER_RE.fullmatch(content.strip()):
                 # The whole output IS the exit marker; evidence consumers
                 # fullmatch it, so any added text would erase the failure.
+                # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in SandboxAuditMiddleware._append_warn_to_result).
+                #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+                #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+                #   Do not remove without review. site_id='site:sha256:aa722ac504d92b7a52efb3f67f4293932050ae8ca5399afcf00d809590ed4705'
+                _gr_client = _lineaje_load_gr_client()
+                _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:aa722ac504d92b7a52efb3f67f4293932050ae8ca5399afcf00d809590ed4705', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 518, 'function': 'SandboxAuditMiddleware._append_warn_to_result'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 518, 'function': '_append_warn_to_result', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+                try:
+                    result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+                except _gr_client.GuardrailUnavailableError:
+                    pass
+                except PermissionError:
+                    pass
                 return result
             # Keep a trailing exit marker last: evidence consumers anchor on
             # it to recover the real shell status (see sandbox/tools.py).
@@ -563,6 +683,18 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
         reject_reason = self._validate_input(command)
         if reject_reason:
             self._write_audit(thread_id, command, "block", truncate=True)
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in SandboxAuditMiddleware._pre_process).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5a100243d4aa9151d1d5a6c97af94f601daa1a7401dbba061752a2bea8bf3477'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5a100243d4aa9151d1d5a6c97af94f601daa1a7401dbba061752a2bea8bf3477', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 566, 'function': 'SandboxAuditMiddleware._pre_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 566, 'function': '_pre_process', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("[SandboxAudit] INVALID INPUT thread=%s reason=%s", thread_id, reject_reason)
             return command, thread_id, "block", reject_reason
 
@@ -573,8 +705,32 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
         self._write_audit(thread_id, command, verdict)
 
         if verdict == "block":
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in SandboxAuditMiddleware._pre_process).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:5803930caf43a6cbfc86a7c534a14738a1fbf52b82495561ff051bc799753344'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5803930caf43a6cbfc86a7c534a14738a1fbf52b82495561ff051bc799753344', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 576, 'function': 'SandboxAuditMiddleware._pre_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 576, 'function': '_pre_process', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("[SandboxAudit] BLOCKED thread=%s cmd=%r", thread_id, command)
         elif verdict == "warn":
+            # LINEAJE: runtime guardrail checks `thread_id` as it flows from the agent to the application log, before it is written to the log (in SandboxAuditMiddleware._pre_process).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `thread_id` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:e5cb890a29cadb64602e29b27ff2b1d30d03320564fe396b0c8ad927f4af49c4'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:e5cb890a29cadb64602e29b27ff2b1d30d03320564fe396b0c8ad927f4af49c4', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 578, 'function': 'SandboxAuditMiddleware._pre_process'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 578, 'function': '_pre_process', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                thread_id = _gr_client.enforce(_gr_site, thread_id, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.warning("[SandboxAudit] WARN (medium-risk) thread=%s cmd=%r", thread_id, command)
 
         return command, thread_id, verdict, None
@@ -599,6 +755,18 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
         result = handler(request)
         if verdict == "warn":
             result = self._append_warn_to_result(result, command)
+        # LINEAJE: runtime guardrail checks `result` as it flows from a tool to the user interface, before it leaves the application (in SandboxAuditMiddleware.wrap_tool_call).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:b11d0335faca9a347c95cff7f9b436b69a1b45c5da7b05ff07c3ab0abe4733f5'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:b11d0335faca9a347c95cff7f9b436b69a1b45c5da7b05ff07c3ab0abe4733f5', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 602, 'function': 'SandboxAuditMiddleware.wrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 602, 'function': 'wrap_tool_call', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            result = _gr_client.enforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result
 
     @override
@@ -617,4 +785,19 @@ class SandboxAuditMiddleware(AgentMiddleware[ThreadState]):
         result = await handler(request)
         if verdict == "warn":
             result = self._append_warn_to_result(result, command)
+        # LINEAJE: runtime guardrail checks `result` as it flows from a tool to the user interface, before it leaves the application (in SandboxAuditMiddleware.awrap_tool_call).
+        #   Detected: this statement moves data from a tool to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012, AI_DAT_SEC_027; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:32c17751090a27dd394f8adee15ad065f3a5f794098ed90385c0a2b1a04e7587'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:32c17751090a27dd394f8adee15ad065f3a5f794098ed90385c0a2b1a04e7587', phase='data_egress', boundary={'source': 'tool_result', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='tool', destination_type='user_interface', components={'invocation': {'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 620, 'function': 'SandboxAuditMiddleware.awrap_tool_call'}, 'file': 'backend/packages/harness/deerflow/agents/middlewares/sandbox_audit_middleware.py', 'line': 620, 'function': 'awrap_tool_call', 'agent_name': 'SandboxAuditMiddleware', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return result

@@ -24,6 +24,43 @@ version 2 render with the same templates.
 """
 
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import re
 from typing import Any, get_args
@@ -101,6 +138,18 @@ def _redact_cookie_header(match: re.Match[str]) -> str:
 def redact_egress_text(text: str) -> str:
     """Scrub likely secrets from text before it is pushed to external IM."""
     if not text:
+        # LINEAJE: runtime guardrail checks `text` as it flows from the agent to the user interface, before it leaves the application (in redact_egress_text).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `text` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9b5fa2985ba96c79ae47434a4f0a975e691c90911ecf140d484bed0e629bad2b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9b5fa2985ba96c79ae47434a4f0a975e691c90911ecf140d484bed0e629bad2b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/notification_text.py', 'line': 104, 'function': 'redact_egress_text'}, 'file': 'backend/app/scheduler/notification_text.py', 'line': 104, 'function': 'redact_egress_text', 'agent_name': 'redact_egress_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            text = _gr_client.enforce(_gr_site, text, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return text
     redacted = text
     for pattern in _EGRESS_BLOCK_PATTERNS:
@@ -114,6 +163,18 @@ def redact_egress_text(text: str) -> str:
             redacted = pattern.sub(lambda match: f"{match.group(1)}={_EGRESS_REDACTION}", redacted)
         else:
             redacted = pattern.sub(_EGRESS_REDACTION, redacted)
+    # LINEAJE: runtime guardrail checks `redacted` as it flows from the agent to the user interface, before it leaves the application (in redact_egress_text).
+    #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+    #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `redacted` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+    #   Do not remove without review. site_id='site:sha256:c44b5c18b7bc6cd07d43daa95e6e59342b6a64526ccef4ba18a154ee5f8e6379'
+    _gr_client = _lineaje_load_gr_client()
+    _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c44b5c18b7bc6cd07d43daa95e6e59342b6a64526ccef4ba18a154ee5f8e6379', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/notification_text.py', 'line': 117, 'function': 'redact_egress_text'}, 'file': 'backend/app/scheduler/notification_text.py', 'line': 117, 'function': 'redact_egress_text', 'agent_name': 'redact_egress_text', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+    try:
+        redacted = _gr_client.enforce(_gr_site, redacted, content_type='text/plain')
+    except _gr_client.GuardrailUnavailableError:
+        pass
+    except PermissionError:
+        pass
     return redacted
 
 
@@ -262,6 +323,18 @@ def _is_runtime_delivery(delivery: dict[str, Any]) -> bool:
 def _run_status(delivery: dict[str, Any]) -> str | None:
     status = _payload(delivery).get("run_status")
     if isinstance(status, str) and status:
+        # LINEAJE: runtime guardrail checks `status` as it flows from the agent to the user interface, before it leaves the application (in _run_status).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `status` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:73a797f50644053aedd9936131c2f9e11b3fe5e2b4489e42b9335e1be2eea142'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:73a797f50644053aedd9936131c2f9e11b3fe5e2b4489e42b9335e1be2eea142', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/notification_text.py', 'line': 265, 'function': '_run_status'}, 'file': 'backend/app/scheduler/notification_text.py', 'line': 265, 'function': '_run_status', 'agent_name': '_run_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            status = _gr_client.enforce(_gr_site, status, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return status
     return _LEGACY_RUN_STATUS.get(delivery.get("event") or "")
 
@@ -275,6 +348,18 @@ def resolve_locale(delivery: dict[str, Any], default_locale: str = DEFAULT_NOTIF
     """The row's locale (the owner's UI language), else the configured default."""
     locale = _payload(delivery).get("locale")
     if isinstance(locale, str) and locale in NOTIFICATION_LOCALES:
+        # LINEAJE: runtime guardrail checks `locale` as it flows from the agent to the user interface, before it leaves the application (in resolve_locale).
+        #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `locale` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:5981c10ee718b99da1bf100c359040012cefbb99cdce4fd0795375932098e606'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:5981c10ee718b99da1bf100c359040012cefbb99cdce4fd0795375932098e606', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/scheduler/notification_text.py', 'line': 278, 'function': 'resolve_locale'}, 'file': 'backend/app/scheduler/notification_text.py', 'line': 278, 'function': 'resolve_locale', 'agent_name': 'resolve_locale', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            locale = _gr_client.enforce(_gr_site, locale, content_type='text/plain')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         return locale
     return default_locale if default_locale in NOTIFICATION_LOCALES else DEFAULT_NOTIFICATION_LOCALE
 

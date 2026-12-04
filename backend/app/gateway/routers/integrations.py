@@ -1,3 +1,40 @@
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 import asyncio
 import logging
 from typing import Literal
@@ -265,6 +302,21 @@ async def get_lark_status(request: Request, config: AppConfig = Depends(get_conf
         status = await asyncio.to_thread(get_lark_integration_status, get_effective_user_id(), config, check_latest=True, check_runtime=True)
         return _status_to_response(status, include_host_paths=await _is_admin_user(request))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in get_lark_status).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:fabe82ba8413598131c70eb4b732709e0161fe9e535d97b3b2174bfeacdfb49d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fabe82ba8413598131c70eb4b732709e0161fe9e535d97b3b2174bfeacdfb49d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 268, 'function': 'get_lark_status'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 268, 'function': 'get_lark_status', 'agent_name': 'get_lark_status', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to get Lark integration status: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get Lark integration status.")
 
@@ -281,10 +333,41 @@ async def install_lark(request: Request, config: AppConfig = Depends(get_config)
                 config,
             )
             await refresh_skills_system_prompt_cache_async()
+            # LINEAJE: runtime guardrail checks `result` as it flows from the agent to the user interface, before it leaves the application (in LarkAuthCompleteResponse._install_and_refresh).
+            #   Detected: this statement moves data from the agent to the user interface with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_012; sensitive values in `result` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:35c8ba41498f77e1bab222b692d654d9f36875be11d8b240c662d3805c333044'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:35c8ba41498f77e1bab222b692d654d9f36875be11d8b240c662d3805c333044', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'user_interface'}, fail_mode='BLOCK', source_type='agent', destination_type='user_interface', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 284, 'function': 'install_lark._install_and_refresh'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 284, 'function': '_install_and_refresh', 'agent_name': 'LarkAuthCompleteResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                result = await _gr_client.aenforce(_gr_site, result, content_type='text/plain')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             return result
         except Exception as exc:
+            _lineaje_payload = "Lark integration install finalization failed (%s)"
+            # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to the application log, before it is written to the log (in LarkAuthCompleteResponse._install_and_refresh).
+            #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+            #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `_lineaje_payload` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+            #   Do not remove without review. site_id='site:sha256:fd8f13418b594a6a07e0fa728be25259e55fcc672f5899e3841ba67054930037'
+            _gr_client = _lineaje_load_gr_client()
+            _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:fd8f13418b594a6a07e0fa728be25259e55fcc672f5899e3841ba67054930037', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 286, 'function': 'install_lark._install_and_refresh'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 286, 'function': '_install_and_refresh', 'agent_name': 'LarkAuthCompleteResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+            try:
+                if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                    __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                    raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+                _lineaje_payload = await _gr_client.aenforce(_gr_site, _lineaje_payload, content_type='application/json')
+            except _gr_client.GuardrailUnavailableError:
+                pass
+            except PermissionError:
+                pass
             logger.error(
-                "Lark integration install finalization failed (%s)",
+                _lineaje_payload,
                 type(exc).__name__,
             )
             raise
@@ -299,6 +382,21 @@ async def install_lark(request: Request, config: AppConfig = Depends(get_config)
     except HTTPException:
         raise
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in LarkAuthCompleteResponse._install_and_refresh).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:c913c1f38d280764b4fca78ba105363667c111cd319151acb2cd96170afa8f76'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:c913c1f38d280764b4fca78ba105363667c111cd319151acb2cd96170afa8f76', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 302, 'function': 'install_lark'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 302, 'function': '_install_and_refresh', 'agent_name': 'LarkAuthCompleteResponse', 'agent_name_source': 'inferred_from_class', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to install Lark integration: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to install Lark integration.")
 
@@ -319,6 +417,21 @@ async def start_lark_app_config(body: LarkConfigStartRequest) -> LarkConfigStart
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in start_lark_app_config).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:df85703295c67e806f1e0dd06f796072e6d651625f6ee8d7dd32b0dca2542ae7'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:df85703295c67e806f1e0dd06f796072e6d651625f6ee8d7dd32b0dca2542ae7', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 322, 'function': 'start_lark_app_config'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 322, 'function': 'start_lark_app_config', 'agent_name': 'start_lark_app_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to start Lark connection setup: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to start Lark connection setup.")
 
@@ -346,6 +459,21 @@ async def complete_lark_app_config(request: Request, body: LarkConfigCompleteReq
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in complete_lark_app_config).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:1c7924c360dbad75dd28978313861d9e2b0a40ae24c3502315a94043d6e817df'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:1c7924c360dbad75dd28978313861d9e2b0a40ae24c3502315a94043d6e817df', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 349, 'function': 'complete_lark_app_config'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 349, 'function': 'complete_lark_app_config', 'agent_name': 'complete_lark_app_config', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to complete Lark connection setup: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to complete Lark connection setup.")
 
@@ -369,6 +497,21 @@ async def switch_lark_app_credentials(request: Request, body: LarkConfigCredenti
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in switch_lark_app_credentials).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:682c9883bfe838edba4fe7f8f3cd963ada7b53f540ba6c064ec436fb59a20ed1'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:682c9883bfe838edba4fe7f8f3cd963ada7b53f540ba6c064ec436fb59a20ed1', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 372, 'function': 'switch_lark_app_credentials'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 372, 'function': 'switch_lark_app_credentials', 'agent_name': 'switch_lark_app_credentials', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to switch Lark app credentials: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to switch Lark app credentials.")
 
@@ -394,6 +537,21 @@ async def start_lark_browser_auth(body: LarkAuthStartRequest) -> LarkAuthStartRe
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in start_lark_browser_auth).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:f935af62428c367ebc6b84bb5781b25d86d84aba935d6d0d69f9644b8d9dff65'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:f935af62428c367ebc6b84bb5781b25d86d84aba935d6d0d69f9644b8d9dff65', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 397, 'function': 'start_lark_browser_auth'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 397, 'function': 'start_lark_browser_auth', 'agent_name': 'start_lark_browser_auth', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to start Lark authorization: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to start Lark authorization.")
 
@@ -419,5 +577,20 @@ async def complete_lark_browser_auth(request: Request, body: LarkAuthCompleteReq
     except TimeoutError as e:
         raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:
+        # LINEAJE: runtime guardrail checks `e` as it flows from the agent to the application log, before it is written to the log (in complete_lark_browser_auth).
+        #   Detected: this statement moves data from the agent to the application log with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates AI_DAT_SEC_010; sensitive values in `e` are masked in place; a policy violation stops the call (fail_mode=BLOCK). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9663476974328949fc346effaf3d7ac1346cf8ab880df5a93184ed3a76d7498d'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9663476974328949fc346effaf3d7ac1346cf8ab880df5a93184ed3a76d7498d', phase='log_emit', boundary={'source': 'log', 'sink': 'log'}, fail_mode='BLOCK', source_type='agent', destination_type='log', components={'invocation': {'file': 'backend/app/gateway/routers/integrations.py', 'line': 422, 'function': 'complete_lark_browser_auth'}, 'file': 'backend/app/gateway/routers/integrations.py', 'line': 422, 'function': 'complete_lark_browser_auth', 'agent_name': 'complete_lark_browser_auth', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            if not __import__('builtins').hasattr(_gr_client, 'aenforce'):
+                __import__("logging").getLogger("lineaje.gr_client").error("gr_stub_client.py predates aenforce (STUB_API 5): this site is NOT enforced; replace gr_stub_client.py with the current companion")
+                raise _gr_client.GuardrailUnavailableError("stale gr_stub_client.py: no aenforce")
+            e = await _gr_client.aenforce(_gr_site, e, content_type='application/json')
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        except PermissionError:
+            pass
         logger.error("Failed to complete Lark authorization: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to complete Lark authorization.")

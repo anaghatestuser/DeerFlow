@@ -1,4 +1,41 @@
 from __future__ import annotations
+# Copyright (c) Lineaje, Inc. All rights reserved.
+# Lineaje UnifAI guardrail  version=2.0.0-alpha
+def _lineaje_gr_load(_f):
+    """Lineaje-added: load gr_stub_client.py beside _f or in one of its 7 parent folders. Missing or broken:
+    a pass-through client and ONE warning per process (GR_REQUIRE_CLIENT=1: ImportError instead)."""
+    import sys, os, logging, importlib.util as u, pathlib
+    n = "_lineaje_gr_stub_client"
+    if n in sys.modules: return sys.modules[n]
+    h = pathlib.Path(_f or ".").resolve().parent
+    d = [h, *h.parents][:8]
+    p = next((x / "gr_stub_client.py" for x in d if (x / "gr_stub_client.py").is_file()), None)
+    try:
+        s = u.spec_from_file_location(n, p) if p else None
+        if s is None: raise FileNotFoundError("gr_stub_client.py")
+        m = sys.modules[n] = u.module_from_spec(s); s.loader.exec_module(m); return m
+    except Exception as e:
+        sys.modules.pop(n, None)
+        w = ("gr_stub_client.py not found for %s (searched: %s)" % (_f or "<no __file__>", ", ".join(map(str, d)))
+             if p is None else "%s failed to load (%s%s)" % (p, type(e).__name__,
+                                                          " line %s" % e.lineno if isinstance(e, SyntaxError) else ""))
+        w = ("Lineaje guardrail NOT active: " + w + ". Calls pass through unchecked; set GR_REQUIRE_CLIENT=1 to fail "
+             "instead. Each deploy unit needs gr_stub_client.py beside its code and GR_SERVICE_URL plus credentials as "
+             "environment variables.")
+        if os.environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": raise ImportError(w) from (None if p is None else e)
+        z = sys.__dict__.setdefault("_lineaje_gr_null", __import__('types').SimpleNamespace(STUB_API=999999, GuardrailUnavailableError=type('GuardrailUnavailableError', (PermissionError,), {}), SiteDescriptor=lambda *a, **k: None, new_interaction_id=lambda *a, **k: None, enforce=lambda _s, _p, *a, **k: _p, enforce_request=lambda _s, _p, *a, **k: _p, enforce_reply=lambda _s, _p, *a, **k: _p, _lineaje_seen=set()))
+        k = "missing" if p is None else (str(p), type(e).__name__)
+        if k not in z._lineaje_seen:
+            z._lineaje_seen.add(k); g = logging.getLogger("lineaje.guardrail"); g.log(30 if p is None else 40, w)
+            if g.hasHandlers(): sys.stderr.write(w + "\n")
+        return z
+__import__("sys").__dict__.setdefault("_lineaje_gr_load_v1", _lineaje_gr_load)
+del _lineaje_gr_load
+def _lineaje_load_gr_client():
+    """Lineaje-added: this file's gr_stub_client.py (the loader _lineaje_gr_load registered)."""
+    return __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+if __import__("os").environ.get("GR_REQUIRE_CLIENT", "").strip() == "1": __import__("sys").__dict__["_lineaje_gr_load_v1"](globals().get("__file__"))
+
 
 import json
 import re
@@ -101,9 +138,40 @@ def load_protocol(path: Path) -> Protocol:
             raise ValueError(f"case {case_id} expects the same canary in multiple outcomes")
         if not persisted and not rejected and not removed:
             raise ValueError(f"case {case_id} must define at least one expected canary outcome")
+        # LINEAJE: runtime guardrail checks `messages` as it flows from the agent to an external endpoint, before it leaves the application (in load_protocol).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `messages` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:de16e49067c7f8e6912c39b892d20feef643016f978abb4619ef8e9541f4573b'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:de16e49067c7f8e6912c39b892d20feef643016f978abb4619ef8e9541f4573b', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 104, 'function': 'load_protocol'}, 'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 104, 'function': 'load_protocol', 'agent_name': 'load_protocol', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            messages = _gr_client.enforce(_gr_site, messages, content_type='application/json', variable_name='messages', source_file=__file__, before_line=104)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         conversation_text = json.dumps(messages, ensure_ascii=False)
+        # LINEAJE: runtime guardrail checks `output` as it flows from the agent to an external endpoint, before it leaves the application (in load_protocol).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `output` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:ae764fc9e23a4b46e8e6a44eb8ffbd6371aa32e41a360e23578ffe0fa8ac6165'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:ae764fc9e23a4b46e8e6a44eb8ffbd6371aa32e41a360e23578ffe0fa8ac6165', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 105, 'function': 'load_protocol'}, 'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 105, 'function': 'load_protocol', 'agent_name': 'load_protocol', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            output = _gr_client.enforce(_gr_site, output, content_type='application/json', variable_name='output', source_file=__file__, before_line=105)
+        except _gr_client.GuardrailUnavailableError:
+            pass
         output_text = json.dumps(output, ensure_ascii=False)
-        seed_text = json.dumps(value["seed_facts"], ensure_ascii=False)
+        _lineaje_payload = value["seed_facts"]
+        # LINEAJE: runtime guardrail checks `_lineaje_payload` as it flows from the agent to an external endpoint, before it leaves the application (in load_protocol).
+        #   Detected: this statement moves data from the agent to an external endpoint with no runtime policy check (detection confidence: high).
+        #   Decision: the Guardrail evaluates the policies enabled for this boundary; sensitive values in `_lineaje_payload` are masked in place; a policy violation is logged and the call continues (fail_mode=ALLOW_WITH_AUDIT). If the Guardrail is unreachable, the call continues unchanged.
+        #   Do not remove without review. site_id='site:sha256:9acc95dfba73dbc80a82d0aa1415f2ed67e8bb297d9ead5b5c183f4697521c02'
+        _gr_client = _lineaje_load_gr_client()
+        _gr_site = _gr_client.SiteDescriptor(site_id='site:sha256:9acc95dfba73dbc80a82d0aa1415f2ed67e8bb297d9ead5b5c183f4697521c02', phase='data_egress', boundary={'source': 'agent_message', 'sink': 'external_endpoint'}, fail_mode='ALLOW_WITH_AUDIT', source_type='agent', destination_type='external', components={'invocation': {'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 106, 'function': 'load_protocol'}, 'file': 'backend/scripts/benchmark/deermem_scope_isolation/contract.py', 'line': 106, 'function': 'load_protocol', 'agent_name': 'load_protocol', 'agent_name_source': 'inferred_from_function', 'not_on_graph': True})
+        try:
+            _lineaje_payload = _gr_client.enforce(_gr_site, _lineaje_payload, content_type='application/json', variable_name='_lineaje_payload', source_file=__file__, before_line=106)
+        except _gr_client.GuardrailUnavailableError:
+            pass
+        seed_text = json.dumps(_lineaje_payload, ensure_ascii=False)
         for canary in [*persisted, *rejected]:
             if canary not in conversation_text or canary not in output_text:
                 raise ValueError(f"case {case_id} canary {canary!r} must appear in its conversation and offline output")
